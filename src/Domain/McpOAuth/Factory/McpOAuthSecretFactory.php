@@ -1,0 +1,70 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Factory;
+
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use Random\RandomException;
+
+final readonly class McpOAuthSecretFactory
+{
+    public const int REQUEST_ID_BYTES = 16;
+    public const int SECRET_BYTES = 32;
+
+    /**
+     * @throws RandomException
+     */
+    public function createRequestId(): string
+    {
+        return bin2hex(random_bytes(self::REQUEST_ID_BYTES));
+    }
+
+    /**
+     * @throws RandomException
+     */
+    public function createBrowserBinding(): string
+    {
+        return $this->createSecret();
+    }
+
+    /**
+     * @throws RandomException
+     */
+    public function createApproval(): string
+    {
+        return $this->createSecret();
+    }
+
+    /**
+     * @throws RandomException
+     */
+    public function createCode(): string
+    {
+        return $this->createSecret();
+    }
+
+    /**
+     * @throws RandomException
+     */
+    public function createAccessToken(): string
+    {
+        return AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . $this->createSecret();
+    }
+
+    /**
+     * @throws RandomException
+     */
+    public function createRefreshToken(): string
+    {
+        return AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . $this->createSecret();
+    }
+
+    /**
+     * @throws RandomException
+     */
+    private function createSecret(): string
+    {
+        return bin2hex(random_bytes(self::SECRET_BYTES));
+    }
+}

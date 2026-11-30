@@ -1,0 +1,272 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Tests;
+
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthTokenResponseDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use DateTimeImmutable;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Types\Types;
+use LogicException;
+use Redis;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * Grants come from the real flow, so a test holds the plain access and refresh tokens of its grant.
+ */
+trait McpOAuthTestTrait
+{
+    protected const string CODE_VERIFIER = 'example-code-verifier-0123456789-abcdefghijklmnop';
+    protected const string STATE = 'example-state';
+    protected const string LOOPBACK_REDIRECT_URI = 'http://localhost:43123/callback';
+    protected const string AUTHORIZE_URI = McpOAuthTestConfiguration::ISSUER . '/oauth/authorize';
+    protected const string TOKEN_URI = McpOAuthTestConfiguration::ISSUER . '/oauth/token';
+    protected const string MCP_URI = McpOAuthTestConfiguration::ISSUER . McpOAuthTestConfiguration::RESOURCE_PATH;
+    protected const string APPROVE_URI_FORMAT = '/mcp-oauth-authorization-request/%s/approve';
+    protected const string FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
+
+    private const string GRANT_TABLE = 'mcp_oauth_grant';
+
+    /**
+     * @param array<string, string|null> $query null leaves the parameter out
+     */
+    protected function startAuthorization(array $query = [], string $appendedQueryString = ''): Response
+    {
+        $parameters = array_filter(
+            $query + $this->createAuthorizationQuery(),
+            static fn (?string $value): bool => is_string($value),
+        );
+        self::$client->request(
+            Request::METHOD_GET,
+            self::AUTHORIZE_URI . '?' . http_build_query(data: $parameters, encoding_type: PHP_QUERY_RFC3986) . $appendedQueryString,
+        );
+
+        return self::$client->getResponse();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function createAuthorizationQuery(): array
+    {
+        return [
+            McpOAuthParameters::RESPONSE_TYPE => 'code',
+            McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            McpOAuthParameters::REDIRECT_URI => self::LOOPBACK_REDIRECT_URI,
+            McpOAuthParameters::CODE_CHALLENGE => $this->createCodeChallenge(self::CODE_VERIFIER),
+            McpOAuthParameters::CODE_CHALLENGE_METHOD => 'S256',
+            McpOAuthParameters::STATE => self::STATE,
+            McpOAuthParameters::RESOURCE => McpOAuthTestConfiguration::RESOURCE,
+        ];
+    }
+
+    /**
+     * @param array<string, string|null> $query
+     */
+    protected function startAuthorizationRequest(array $query = []): string
+    {
+        $response = $this->startAuthorization($query);
+        self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
+
+        return $this->extractRequestId((string) $response->headers->get('Location'));
+    }
+
+    protected function extractRequestId(string $consentUrl): string
+    {
+        $requestId = substr($consentUrl, strlen(McpOAuthTestConfiguration::CONSENT_URL_PREFIX));
+        self::assertMatchesRegularExpression('~^' . McpOAuthAuthorizationRequestStore::REQUEST_ID_REQUIREMENT . '$~', $requestId);
+
+        return $requestId;
+    }
+
+    protected function approveRequest(string $requestId, int $userId, McpOAuthConsentDto $consent = new McpOAuthConsentDto()): string
+    {
+        $this->loginUser($userId);
+        $response = $this->requestJson(Request::METHOD_POST, sprintf(self::APPROVE_URI_FORMAT, $requestId), [
+            'readTools' => $consent->readTools,
+            'explicitReadTools' => $consent->explicitReadTools,
+            'writeTools' => $consent->writeTools,
+        ]);
+        self::assertResponseIsSuccessful();
+
+        return (string) $response['redirectUrl'];
+    }
+
+    protected function completeAuthorization(string $redirectUrl): string
+    {
+        self::$client->request(Request::METHOD_GET, $redirectUrl);
+        $response = self::$client->getResponse();
+        self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
+        parse_str((string) parse_url((string) $response->headers->get('Location'), PHP_URL_QUERY), $query);
+        $code = $query['code'] ?? null;
+        if (false === is_string($code)) {
+            throw new LogicException('The authorization did not end with a code.');
+        }
+
+        return $code;
+    }
+
+    protected function runAuthorizationFlow(int $userId, McpOAuthConsentDto $consent = new McpOAuthConsentDto()): McpOAuthTokenResponseDto
+    {
+        $code = $this->startAuthorizationRequest()
+            |> (fn (string $requestId): string => $this->approveRequest(requestId: $requestId, userId: $userId, consent: $consent))
+            |> $this->completeAuthorization(...);
+        $response = $this->requestToken($this->createCodeExchangeFields($code));
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+
+        return $this->createTokenResponse($response);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function createCodeExchangeFields(string $code): array
+    {
+        return [
+            McpOAuthParameters::GRANT_TYPE => 'authorization_code',
+            McpOAuthParameters::CODE => $code,
+            McpOAuthParameters::REDIRECT_URI => self::LOOPBACK_REDIRECT_URI,
+            McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            McpOAuthParameters::CODE_VERIFIER => self::CODE_VERIFIER,
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function createRefreshFields(string $refreshToken): array
+    {
+        return [
+            McpOAuthParameters::GRANT_TYPE => 'refresh_token',
+            McpOAuthParameters::REFRESH_TOKEN => $refreshToken,
+            McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+        ];
+    }
+
+    /**
+     * @param array<string, string> $fields
+     */
+    protected function requestToken(array $fields, string $contentType = self::FORM_CONTENT_TYPE, string $appendedContent = ''): Response
+    {
+        self::$client->request(
+            method: Request::METHOD_POST,
+            uri: self::TOKEN_URI,
+            server: ['CONTENT_TYPE' => $contentType],
+            content: http_build_query(data: $fields, encoding_type: PHP_QUERY_RFC3986) . $appendedContent,
+        );
+
+        return self::$client->getResponse();
+    }
+
+    protected function createTokenResponse(Response $response): McpOAuthTokenResponseDto
+    {
+        $body = json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR);
+
+        return new McpOAuthTokenResponseDto(
+            accessToken: $body['access_token'],
+            expiresIn: $body['expires_in'],
+            refreshToken: $body['refresh_token'],
+        );
+    }
+
+    protected function logout(): void
+    {
+        self::$client->setServerParameters([]);
+    }
+
+    protected function requestMcpEndpoint(string $token): Response
+    {
+        $this->sendBearerToken($token);
+        self::$client->request(Request::METHOD_GET, self::MCP_URI);
+
+        return self::$client->getResponse();
+    }
+
+    protected function findGrantByRefreshToken(string $refreshToken): AbstractMcpOAuthGrant
+    {
+        $this->getEntityManager()->clear();
+        $grant = self::getContainer()->get(McpOAuthGrantRepository::class)
+            ->findOneByRefreshTokenHash(AbstractMcpOAuthGrant::hashToken($refreshToken));
+        if ($grant instanceof AbstractMcpOAuthGrant) {
+            return $grant;
+        }
+
+        throw new LogicException('No grant holds the refresh token.');
+    }
+
+    protected function getStoredGrant(int $grantId): AbstractMcpOAuthGrant
+    {
+        $this->getEntityManager()->clear();
+        $grant = self::getContainer()->get(McpOAuthGrantRepository::class)->find($grantId);
+        if ($grant instanceof AbstractMcpOAuthGrant) {
+            return $grant;
+        }
+
+        throw new LogicException(sprintf('MCP OAuth grant "%d" is not stored.', $grantId));
+    }
+
+    /**
+     * @param array<string, DateTimeImmutable|int|string|null> $columns
+     */
+    protected function stampGrant(int $grantId, array $columns): void
+    {
+        $types = array_map(
+            static fn (DateTimeImmutable|int|string|null $value): string => match (true) {
+                is_int($value) => Types::INTEGER,
+                is_string($value) => Types::STRING,
+                default => Types::DATETIME_IMMUTABLE,
+            },
+            $columns,
+        );
+        $this->getMcpOAuthConnection()->update(table: self::GRANT_TABLE, data: $columns, criteria: ['id' => $grantId], types: $types);
+        $this->getEntityManager()->clear();
+    }
+
+    /**
+     * @param array<string, int> $permissions
+     */
+    protected function replaceOwnPermissions(int $userId, array $permissions): void
+    {
+        $this->getUser($userId)->setPermissions($permissions);
+        $this->getEntityManager()->flush();
+    }
+
+    protected function getMcpOAuthRedis(): Redis
+    {
+        return self::getContainer()->get(McpOAuthTestConfiguration::REDIS_SERVICE_ID);
+    }
+
+    protected function getClientMetadataCallback(): McpOAuthClientMetadataMockClientCallback
+    {
+        return self::getContainer()->get(McpOAuthClientMetadataMockClientCallback::class);
+    }
+
+    protected function getBrowserBindingCookie(): ?string
+    {
+        return self::$client->getCookieJar()
+            ->get(name: McpOAuthResponseFactory::BROWSER_BINDING_COOKIE, path: '/', domain: McpOAuthTestConfiguration::MCP_HOST)?->getValue();
+    }
+
+    protected function createCodeChallenge(string $codeVerifier): string
+    {
+        return hash(algo: 'sha256', data: $codeVerifier, binary: true)
+            |> base64_encode(...)
+            |> (static fn (string $encoded): string => strtr(string: $encoded, from: '+/', to: '-_'))
+            |> (static fn (string $encoded): string => rtrim($encoded, '='));
+    }
+
+    private function getMcpOAuthConnection(): Connection
+    {
+        return self::getContainer()->get('doctrine.dbal.default_connection');
+    }
+}

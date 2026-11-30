@@ -1,0 +1,152 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Tests\Security\Authentication;
+
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
+use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
+use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestCase
+{
+    use McpOAuthTestTrait;
+
+    private const string AUTHORIZATION_SERVER_PARAMETER = 'HTTP_AUTHORIZATION';
+    private const string WWW_AUTHENTICATE = 'Bearer resource_metadata="' . McpOAuthTestConfiguration::ISSUER
+        . '/.well-known/oauth-protected-resource/mcp", scope="mcp"';
+    private const string INVALID_TOKEN = ', error="invalid_token"';
+
+    #[DataProvider('missingTokenDataProvider')]
+    public function testMissingTokenStartsTheOAuthFlow(?string $authorization): void
+    {
+        if (is_string($authorization)) {
+            self::$client->setServerParameter(self::AUTHORIZATION_SERVER_PARAMETER, $authorization);
+        }
+
+        self::$client->request(Request::METHOD_GET, self::MCP_URI);
+
+        self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
+        self::assertSame(self::WWW_AUTHENTICATE, self::$client->getResponse()->headers->get('WWW-Authenticate'));
+    }
+
+    /**
+     * @return iterable<string, array{string|null}>
+     */
+    public static function missingTokenDataProvider(): iterable
+    {
+        yield 'without the header' => [null];
+        yield 'basic credentials' => ['Basic ZXhhbXBsZTpleGFtcGxl'];
+        yield 'another bearer token' => ['Bearer example'];
+    }
+
+    /**
+     * @param array<string, DateTimeImmutable|string> $columns
+     */
+    #[DataProvider('invalidTokenDataProvider')]
+    public function testInvalidToken(array $columns, bool $disableUser = false, bool $unknownToken = false): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+        if (false === empty($columns)) {
+            $this->stampGrant($grantId, $columns);
+        }
+        if ($disableUser) {
+            $this->getUser(UserFixtures::TOKEN_MANAGER_ID)->setEnabled(false);
+            $this->getEntityManager()->flush();
+        }
+        $accessToken = $unknownToken ? AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . str_repeat('0', 64) : $tokens->accessToken;
+
+        $response = $this->requestMcpEndpoint($accessToken);
+
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
+        self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get('WWW-Authenticate'));
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, DateTimeImmutable|string>, 1?: bool, 2?: bool}>
+     */
+    public static function invalidTokenDataProvider(): iterable
+    {
+        yield 'unknown token' => [[], false, true];
+        yield 'revoked grant' => [['revoked_at' => new DateTimeImmutable('-1 hour')]];
+        yield 'expired grant' => [['expires_at' => new DateTimeImmutable('-1 hour')]];
+        yield 'grant of another resource' => [['resource' => McpOAuthTestConfiguration::ISSUER . '/other']];
+        yield 'disabled user' => [[], true];
+    }
+
+    public function testRevocationAppliesAtOnce(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        self::getContainer()->get(McpOAuthGrantFacade::class)->revoke($this->findGrantByRefreshToken($tokens->refreshToken));
+
+        $response = $this->requestMcpEndpoint($tokens->accessToken);
+
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
+        self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get('WWW-Authenticate'));
+    }
+
+    public function testPersonalAccessTokenKeepsItsOwnAnswer(): void
+    {
+        $response = $this->requestMcpEndpoint(AbstractPersonalAccessToken::TOKEN_PREFIX . str_repeat('0', 64));
+
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
+        self::assertSame('Bearer', $response->headers->get('WWW-Authenticate'));
+    }
+
+    /**
+     * @param list<string>|null $readTools
+     * @param list<string> $explicitReadTools
+     * @param list<string> $writeTools
+     */
+    #[DataProvider('validTokenDataProvider')]
+    public function testValidToken(?array $readTools, array $explicitReadTools, array $writeTools): void
+    {
+        $consent = new McpOAuthConsentDto();
+        $consent->readTools = $readTools;
+        $consent->explicitReadTools = $explicitReadTools;
+        $consent->writeTools = $writeTools;
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID, $consent);
+        $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
+        $lastUsedAt = new DateTimeImmutable('-1 day');
+        $this->stampGrant((int) $grant->getId(), ['last_used_at' => $lastUsedAt]);
+
+        $response = $this->requestMcpEndpoint($tokens->accessToken);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        self::assertSame(
+            [
+                'userId' => UserFixtures::TOKEN_MANAGER_ID,
+                'readTools' => $readTools,
+                'writeTools' => $writeTools,
+                'explicitToolNames' => $explicitReadTools,
+            ],
+            json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR),
+        );
+        self::assertSame(
+            $lastUsedAt->getTimestamp(),
+            $this->getStoredGrant((int) $grant->getId())->getLastUsedAt()->getTimestamp(),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{list<string>|null, list<string>, list<string>}>
+     */
+    public static function validTokenDataProvider(): iterable
+    {
+        yield 'every read tool' => [null, [], []];
+        yield 'some read tools' => [[ExampleTool::READ], [], []];
+        yield 'an explicit read tool' => [[], [ExampleTool::EXPLICIT_READ], []];
+        yield 'a write tool' => [null, [], [ExampleTool::WRITE]];
+    }
+}

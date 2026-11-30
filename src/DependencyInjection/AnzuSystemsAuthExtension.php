@@ -10,43 +10,80 @@ use AnzuSystems\AuthBundle\Command\ListPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\NotifyExpiringPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\RevokePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\UpdatePersonalAccessTokenToolsCommand;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
 use AnzuSystems\AuthBundle\Contracts\OAuth2AuthUserRepositoryInterface;
 use AnzuSystems\AuthBundle\Contracts\PersonalAccessTokenExpiryNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\RefreshTokenStorageInterface;
 use AnzuSystems\AuthBundle\Controller\Api\JsonCredentialsAuthController;
+use AnzuSystems\AuthBundle\Controller\Api\McpOAuthAuthorizationRequestController;
+use AnzuSystems\AuthBundle\Controller\Api\McpOAuthGrantController;
+use AnzuSystems\AuthBundle\Controller\Api\McpOAuthServerController;
 use AnzuSystems\AuthBundle\Controller\Api\OAuth2AuthController;
-use AnzuSystems\AuthBundle\Controller\Api\PersonalAccessTokenController;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\Handler\McpOAuthRequestDecidedExceptionHandler;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthParametersFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthRedirectUrlFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthSecretFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\HttpClient\McpOAuthClientMetadataClient;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Mapper\McpOAuthAuthorizationRequestAdmMapper;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthCodeStore;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthUsedRefreshTokenStore;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Notification\NoopPersonalAccessTokenExpiryNotifier;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\Constraints\PersonalAccessTokenToolsValidator;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
 use AnzuSystems\AuthBundle\Domain\Process\OAuth2\GrantAccessByOAuth2TokenProcess;
 use AnzuSystems\AuthBundle\Domain\Process\OAuth2\ValidateOAuth2AccessTokenProcess;
 use AnzuSystems\AuthBundle\HttpClient\OAuth2HttpClient;
 use AnzuSystems\AuthBundle\Model\Enum\AuthType;
 use AnzuSystems\AuthBundle\RefreshTokenStorage\RedisRefreshTokenStorage;
+use AnzuSystems\AuthBundle\Security\Authentication\McpOAuthAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Security\PersonalAccessTokenToolScopeProvider;
-use AnzuSystems\AuthBundle\Security\Voter\PersonalAccessTokenVoter;
+use AnzuSystems\AuthBundle\Security\Voter\McpVoter;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\JwtHandler;
 use AnzuSystems\AuthBundle\Util\HttpUtil;
 use AnzuSystems\AuthBundle\Util\StatelessTokenUtil;
 use AnzuSystems\CommonBundle\DependencyInjection\AnzuSystemsCommonExtension;
+use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScopeProviderInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use InvalidArgumentException;
+use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
 use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Component\HttpClient\HttpClient;
 
 final class AnzuSystemsAuthExtension extends Extension
 {
+    private const array MCP_OAUTH_REQUIRED_OPTIONS = [
+        'entity_class',
+        'issuer',
+        'resource_route',
+        'resource_name',
+        'consent_url',
+        'redis_service_id',
+    ];
+
     /**
      * @throws Exception
      */
@@ -182,6 +219,7 @@ final class AnzuSystemsAuthExtension extends Extension
         }
 
         $this->loadPersonalAccessToken($container, $processedConfig['personal_access_token']);
+        $this->loadMcpOAuth($container, $processedConfig['mcp_oauth'], $processedConfig['personal_access_token']);
     }
 
     private function loadPersonalAccessToken(ContainerBuilder $container, array $config): void
@@ -228,6 +266,10 @@ final class AnzuSystemsAuthExtension extends Extension
         ;
 
         $container
+            ->register(PersonalAccessTokenGrantableToolsValidator::class)
+        ;
+
+        $container
             ->register(NoopPersonalAccessTokenExpiryNotifier::class)
         ;
         $container->setAlias(PersonalAccessTokenExpiryNotifierInterface::class, NoopPersonalAccessTokenExpiryNotifier::class);
@@ -235,13 +277,6 @@ final class AnzuSystemsAuthExtension extends Extension
         $container
             ->register(PersonalAccessTokenAuthenticator::class)
             ->setAutowired(true)
-        ;
-
-        $container
-            ->register(PersonalAccessTokenVoter::class)
-            ->setAutowired(true)
-            ->setAutoconfigured(true)
-            ->setArgument('$createRole', $config['create_role'])
         ;
 
         $container
@@ -281,11 +316,127 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setAutowired(true)
             ->setAutoconfigured(true)
         ;
+    }
+
+    private function loadMcpOAuth(ContainerBuilder $container, array $config, array $personalAccessTokenConfig): void
+    {
+        if (false === $config['enabled']) {
+            return;
+        }
+        if (false === $personalAccessTokenConfig['enabled']) {
+            throw new InvalidArgumentException('The "mcp_oauth" config section requires the "personal_access_token" section to be enabled.');
+        }
+        if (false === class_exists(TwigBundle::class)) {
+            throw new InvalidArgumentException('The "mcp_oauth" config section requires the "symfony/twig-bundle" package.');
+        }
+        if (false === class_exists(HttpClient::class)) {
+            throw new InvalidArgumentException('The "mcp_oauth" config section requires the "symfony/http-client" package.');
+        }
+        foreach (self::MCP_OAUTH_REQUIRED_OPTIONS as $option) {
+            if (false === is_string($config[$option]) || StringHelper::isEmpty($config[$option])) {
+                throw new InvalidArgumentException(sprintf('Required %s at path "anzu_systems_auth.mcp_oauth.%s".', $option, $option));
+            }
+        }
+        if (empty($config['client_metadata']['allowed_hosts'])) {
+            throw new InvalidArgumentException('Required non-empty allowed_hosts at path "anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts", otherwise every client is refused.');
+        }
+        $entityClass = $config['entity_class'];
 
         $container
-            ->register(PersonalAccessTokenController::class)
+            ->register(McpOAuthConfiguration::class)
+            ->setArgument('$issuer', $config['issuer'])
+            ->setArgument('$resourceRoute', $config['resource_route'])
+            ->setArgument('$resourceName', $config['resource_name'])
+            ->setArgument('$consentUrl', $config['consent_url'])
+            ->setArgument('$accessTokenLifetime', $config['access_token_lifetime'])
+            ->setArgument('$refreshTokenLifetime', $config['refresh_token_lifetime'])
+            ->setArgument('$grantLifetime', $config['grant_lifetime'])
+            ->setArgument('$allowedClientHosts', array_values($config['client_metadata']['allowed_hosts']))
+        ;
+
+        $container
+            ->register(McpOAuthGrantRepository::class)
+            ->setAutowired(true)
+            ->setAutoconfigured(true)
+            ->setArgument('$entityClass', $entityClass)
+        ;
+
+        $container
+            ->register(McpOAuthGrantManager::class)
             ->setAutowired(true)
             ->setAutoconfigured(true)
         ;
+
+        $container
+            ->register(McpOAuthGrantFactory::class)
+            ->setAutowired(true)
+            ->setArgument('$entityClass', $entityClass)
+        ;
+
+        foreach ([McpOAuthSecretFactory::class, McpOAuthParametersFactory::class, McpOAuthRedirectUriChecker::class] as $serviceClass) {
+            $container->register($serviceClass);
+        }
+
+        foreach ([
+            McpOAuthRedirectUrlFactory::class,
+            McpOAuthResponseFactory::class,
+            McpOAuthServerMetadataProvider::class,
+            McpOAuthAuthorizationRequestAdmMapper::class,
+            McpOAuthAuthorizationFacade::class,
+            McpOAuthGrantFacade::class,
+            McpOAuthAccessTokenAuthenticator::class,
+        ] as $serviceClass) {
+            $container
+                ->register($serviceClass)
+                ->setAutowired(true)
+            ;
+        }
+
+        $container
+            ->register(McpOAuthClientMetadataClient::class)
+            ->setAutowired(true)
+            ->setAutoconfigured(true)
+            ->setArgument('$httpClient', new Reference($config['client_metadata']['http_client']))
+        ;
+
+        $container
+            ->register(McpOAuthClientResolver::class)
+            ->setAutowired(true)
+            ->setArgument('$cache', new Reference($config['client_metadata']['cache_pool']))
+        ;
+
+        foreach ([
+            McpOAuthAuthorizationRequestStore::class,
+            McpOAuthCodeStore::class,
+            McpOAuthAccessTokenStore::class,
+            McpOAuthUsedRefreshTokenStore::class,
+        ] as $storeClass) {
+            $container
+                ->register($storeClass)
+                ->setAutowired(true)
+                ->setAutoconfigured(true)
+                ->setArgument('$redis', new Reference($config['redis_service_id']))
+            ;
+        }
+
+        $container
+            ->register(McpOAuthTokenFacade::class)
+            ->setAutowired(true)
+            ->setArgument('$userEntityClass', '%' . AnzuSystemsCommonExtension::USER_ENTITY_CLASS_PARAM . '%')
+        ;
+
+        foreach ([
+            McpVoter::class,
+            McpOAuthRequestDecidedExceptionHandler::class,
+            McpOAuthServerController::class,
+            McpOAuthAuthorizationRequestController::class,
+            McpOAuthGrantController::class,
+        ] as $serviceClass) {
+            $container
+                ->register($serviceClass)
+                ->setAutowired(true)
+                ->setAutoconfigured(true)
+            ;
+        }
     }
 }

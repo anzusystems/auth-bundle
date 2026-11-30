@@ -12,6 +12,7 @@ use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\MonologBundle\MonologBundle;
 use Symfony\Bundle\SecurityBundle\SecurityBundle;
+use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 
@@ -30,6 +31,7 @@ final class AnzuTestKernel extends AnzuKernel
         yield new DoctrineBundle();
         yield new AnzuSystemsSerializerBundle();
         yield new MonologBundle();
+        yield new TwigBundle();
         yield new AnzuSystemsCommonBundle();
         yield new AnzuSystemsAuthBundle();
     }

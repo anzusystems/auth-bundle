@@ -1,0 +1,275 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Facade;
+
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthPageException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRedirectException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRequestDecidedException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthRedirectUrlFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthSecretFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthDecision;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthPageError;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationRequestDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationServerMetadataDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizeResultDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentResultDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthCodeStore;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\CommonBundle\Exception\ValidationException;
+use AnzuSystems\CommonBundle\Helper\StringHelper;
+use AnzuSystems\CommonBundle\Validator\Validator;
+use AnzuSystems\Contracts\AnzuApp;
+use AnzuSystems\Contracts\Entity\AnzuUser;
+use AnzuSystems\SerializerBundle\Exception\SerializerException;
+use Random\RandomException;
+use RedisException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+
+final readonly class McpOAuthAuthorizationFacade
+{
+    public const int MAX_STATE_LENGTH = 2_048;
+
+    private const string CODE_CHALLENGE_PATTERN = '~^[A-Za-z0-9_-]{43}$~';
+    private const string BROWSER_BINDING_PATTERN = '~^[0-9a-f]{64}$~';
+
+    public function __construct(
+        private McpOAuthClientResolver $clientResolver,
+        private McpOAuthRedirectUriChecker $redirectUriChecker,
+        private McpOAuthServerMetadataProvider $metadataProvider,
+        private McpOAuthRedirectUrlFactory $redirectUrlFactory,
+        private McpOAuthSecretFactory $secretFactory,
+        private McpOAuthAuthorizationRequestStore $requestStore,
+        private McpOAuthCodeStore $codeStore,
+        private PersonalAccessTokenToolResolver $toolResolver,
+        private PersonalAccessTokenGrantableToolsValidator $grantableToolsValidator,
+        private Validator $validator,
+    ) {
+    }
+
+    /**
+     * @throws McpOAuthPageException
+     * @throws McpOAuthRedirectException
+     * @throws RandomException
+     * @throws SerializerException
+     */
+    public function authorize(McpOAuthParameters $parameters, ?string $browserBinding): McpOAuthAuthorizeResultDto
+    {
+        if ($parameters->isDuplicated(McpOAuthParameters::CLIENT_ID) || $parameters->isDuplicated(McpOAuthParameters::REDIRECT_URI)) {
+            throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient);
+        }
+        $clientId = (string) $parameters->findOne(McpOAuthParameters::CLIENT_ID);
+        $client = $this->clientResolver->resolveByClientId($clientId);
+        $redirectUri = $parameters->findOne(McpOAuthParameters::REDIRECT_URI);
+        if (null === $redirectUri || false === $this->redirectUriChecker->isRegistered($client, $redirectUri)) {
+            throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient);
+        }
+
+        $state = $parameters->findOne(McpOAuthParameters::STATE);
+        $error = $this->findAuthorizationError($parameters);
+        if (is_string($error)) {
+            throw new McpOAuthRedirectException(error: $error, redirectUri: $redirectUri, state: $state);
+        }
+
+        if (false === is_string($browserBinding) || 1 !== preg_match(self::BROWSER_BINDING_PATTERN, $browserBinding)) {
+            $browserBinding = $this->secretFactory->createBrowserBinding();
+        }
+        $requestId = $this->secretFactory->createRequestId();
+
+        try {
+            $this->requestStore->create(new McpOAuthAuthorizationRequestDto(
+                requestId: $requestId,
+                clientId: $clientId,
+                clientName: $this->clientResolver->resolveClientName($client),
+                redirectUri: $redirectUri,
+                codeChallenge: (string) $parameters->findOne(McpOAuthParameters::CODE_CHALLENGE),
+                resource: $this->metadataProvider->provideResource(),
+                browserBindingHash: AbstractMcpOAuthGrant::hashToken($browserBinding),
+                expiresAt: AnzuApp::date()->modify(sprintf('+%d seconds', McpOAuthAuthorizationRequestStore::LIFETIME_SECONDS)),
+                state: $state,
+            ));
+        } catch (RedisException $exception) {
+            throw new McpOAuthRedirectException(
+                error: McpOAuthException::ERROR_TEMPORARILY_UNAVAILABLE,
+                redirectUri: $redirectUri,
+                state: $state,
+                previous: $exception,
+            );
+        }
+
+        return new McpOAuthAuthorizeResultDto(requestId: $requestId, browserBinding: $browserBinding);
+    }
+
+    /**
+     * @throws ValidationException
+     * @throws McpOAuthRequestDecidedException
+     * @throws NotFoundHttpException
+     * @throws RandomException
+     * @throws RedisException
+     * @throws SerializerException
+     */
+    public function approve(string $requestId, McpOAuthConsentDto $consent, AnzuUser $user): McpOAuthConsentResultDto
+    {
+        $this->validator->validate($consent);
+        $this->grantableToolsValidator->validate(
+            readTools: $consent->readTools,
+            explicitReadTools: $consent->explicitReadTools,
+            writeTools: $consent->writeTools,
+            grantableToolNames: $this->toolResolver->resolveGrantableToolNames(),
+        );
+        $request = $this->claimPendingRequest($requestId);
+        $request->decision = McpOAuthDecision::Approved;
+        $request->userId = $user->getId();
+        $request->tools = $consent;
+
+        return $this->storeDecision($request);
+    }
+
+    /**
+     * @throws McpOAuthRequestDecidedException
+     * @throws NotFoundHttpException
+     * @throws RandomException
+     * @throws RedisException
+     * @throws SerializerException
+     */
+    public function deny(string $requestId): McpOAuthConsentResultDto
+    {
+        $request = $this->claimPendingRequest($requestId);
+        $request->decision = McpOAuthDecision::Denied;
+
+        return $this->storeDecision($request);
+    }
+
+    /**
+     * @throws McpOAuthPageException
+     * @throws RandomException
+     * @throws SerializerException
+     */
+    public function complete(string $requestId, ?string $browserBinding, ?string $approval): string
+    {
+        try {
+            $request = $this->requestStore->consumeOneByRequestId($requestId);
+        } catch (RedisException $exception) {
+            throw new McpOAuthPageException(McpOAuthPageError::Unavailable, $exception);
+        }
+        if (null === $request || null === $request->approvalHash) {
+            throw new McpOAuthPageException(McpOAuthPageError::RequestExpired);
+        }
+        if (false === $this->isSecretMatching($request->browserBindingHash, $browserBinding)
+            || false === $this->isSecretMatching($request->approvalHash, $approval)
+        ) {
+            throw new McpOAuthPageException(McpOAuthPageError::BrowserMismatch);
+        }
+        if ($request->decision->isNot(McpOAuthDecision::Approved) || null === $request->userId) {
+            return $this->redirectUrlFactory->createErrorUrl(
+                redirectUri: $request->redirectUri,
+                error: McpOAuthException::ERROR_ACCESS_DENIED,
+                state: $request->state,
+            );
+        }
+
+        $code = $this->secretFactory->createCode();
+        try {
+            $this->codeStore->create(
+                codeHash: AbstractMcpOAuthGrant::hashToken($code),
+                code: new McpOAuthCodeDto(
+                    clientId: $request->clientId,
+                    clientName: $request->clientName,
+                    redirectUri: $request->redirectUri,
+                    codeChallenge: $request->codeChallenge,
+                    resource: $request->resource,
+                    userId: $request->userId,
+                    tools: $request->tools,
+                ),
+            );
+        } catch (RedisException $exception) {
+            throw new McpOAuthPageException(McpOAuthPageError::Unavailable, $exception);
+        }
+
+        return $this->redirectUrlFactory->createCodeUrl(
+            redirectUri: $request->redirectUri,
+            code: $code,
+            state: $request->state,
+        );
+    }
+
+    private function findAuthorizationError(McpOAuthParameters $parameters): ?string
+    {
+        if ($parameters->hasDuplicates()) {
+            return McpOAuthException::ERROR_INVALID_REQUEST;
+        }
+        $responseType = $parameters->findOne(McpOAuthParameters::RESPONSE_TYPE);
+        if (null === $responseType) {
+            return McpOAuthException::ERROR_INVALID_REQUEST;
+        }
+        if (StringHelper::isNotSame($responseType, McpOAuthAuthorizationServerMetadataDto::RESPONSE_TYPE_CODE)) {
+            return McpOAuthException::ERROR_UNSUPPORTED_RESPONSE_TYPE;
+        }
+        if (1 !== preg_match(self::CODE_CHALLENGE_PATTERN, (string) $parameters->findOne(McpOAuthParameters::CODE_CHALLENGE))
+            || StringHelper::isNotSame((string) $parameters->findOne(McpOAuthParameters::CODE_CHALLENGE_METHOD), McpOAuthAuthorizationServerMetadataDto::CODE_CHALLENGE_METHOD_S256)
+            || mb_strlen((string) $parameters->findOne(McpOAuthParameters::STATE)) > self::MAX_STATE_LENGTH
+        ) {
+            return McpOAuthException::ERROR_INVALID_REQUEST;
+        }
+        $resource = $parameters->findOne(McpOAuthParameters::RESOURCE);
+        if (is_string($resource) && false === $this->metadataProvider->isResource($resource)) {
+            return McpOAuthException::ERROR_INVALID_TARGET;
+        }
+
+        return null;
+    }
+
+    /**
+     * @throws McpOAuthRequestDecidedException
+     * @throws NotFoundHttpException
+     * @throws RedisException
+     * @throws SerializerException
+     */
+    private function claimPendingRequest(string $requestId): McpOAuthAuthorizationRequestDto
+    {
+        $request = $this->requestStore->findOneByRequestId($requestId);
+        if (null === $request) {
+            throw new NotFoundHttpException();
+        }
+        if ($request->decision->isNot(McpOAuthDecision::Pending) || false === $this->requestStore->claimDecision($requestId)) {
+            throw new McpOAuthRequestDecidedException();
+        }
+
+        return $request;
+    }
+
+    /**
+     * @throws NotFoundHttpException
+     * @throws RandomException
+     * @throws RedisException
+     * @throws SerializerException
+     */
+    private function storeDecision(McpOAuthAuthorizationRequestDto $request): McpOAuthConsentResultDto
+    {
+        $approval = $this->secretFactory->createApproval();
+        $request->approvalHash = AbstractMcpOAuthGrant::hashToken($approval);
+        if (false === $this->requestStore->updateDecision($request)) {
+            throw new NotFoundHttpException();
+        }
+
+        return new McpOAuthConsentResultDto(
+            $this->metadataProvider->provideAuthorizationCompleteUrl(requestId: $request->requestId, approval: $approval),
+        );
+    }
+
+    private function isSecretMatching(string $expectedHash, ?string $secret): bool
+    {
+        return is_string($secret) && hash_equals($expectedHash, AbstractMcpOAuthGrant::hashToken($secret));
+    }
+}

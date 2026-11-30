@@ -5,18 +5,23 @@ declare(strict_types=1);
 namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
 use AnzuSystems\AuthBundle\Tests\AnzuTestKernel;
+use AnzuSystems\AuthBundle\Tests\Data\Controller\McpEndpointController;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\Data\RefreshTokenStorage\InMemoryRefreshTokenStorage;
 use AnzuSystems\AuthBundle\Tests\Data\Repository\UserRepository;
 use AnzuSystems\AuthBundle\Tests\Data\Security\ExampleToolVoter;
 use AnzuSystems\CommonBundle\AnzuSystemsCommonBundle;
 use AnzuSystems\CommonBundle\Mcp\McpToolDefinitions;
 use AnzuSystems\CommonBundle\Mcp\Model\McpToolDefinition;
+use AnzuSystems\CommonBundle\Mcp\Security\McpHostChecker;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolAccessChecker;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Redis;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
@@ -25,6 +30,32 @@ return static function (ContainerConfigurator $configurator): void {
 
     // common-bundle requires a Redis service for its locks; nothing here takes a lock, so it never connects.
     $services->set('TestRedis', Redis::class);
+
+    $services->set(McpOAuthTestConfiguration::REDIS_SERVICE_ID, Redis::class)
+        ->call('connect', [env('REDIS_HOST')])
+        ->call('setOption', [Redis::OPT_PREFIX, McpOAuthTestConfiguration::REDIS_PREFIX])
+    ;
+
+    // The common-bundle mcp section is disabled in the tests, so its host checker is defined here.
+    $services->set(McpHostChecker::class)
+        ->arg('$allowedHosts', [McpOAuthTestConfiguration::MCP_HOST])
+    ;
+
+    // A framework array pool is cleared by kernel.reset before every request, a filesystem pool keeps the previous run.
+    $services->set(McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL, ArrayAdapter::class);
+
+    $services->set(McpOAuthClientMetadataMockClientCallback::class)
+        ->public()
+    ;
+    $services->set(McpOAuthTestConfiguration::CLIENT_METADATA_HTTP_CLIENT, MockHttpClient::class)
+        ->arg('$responseFactory', service(McpOAuthClientMetadataMockClientCallback::class))
+        ->public()
+    ;
+
+    $services->set(McpEndpointController::class)
+        ->autowire()
+        ->autoconfigure()
+    ;
 
     $services->set(UserRepository::class)
         ->arg('$registry', service(ManagerRegistry::class))

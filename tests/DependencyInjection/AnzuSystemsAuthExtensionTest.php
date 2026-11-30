@@ -9,32 +9,72 @@ use AnzuSystems\AuthBundle\Command\ListPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\NotifyExpiringPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\RevokePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\UpdatePersonalAccessTokenToolsCommand;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
 use AnzuSystems\AuthBundle\Contracts\PersonalAccessTokenExpiryNotifierInterface;
-use AnzuSystems\AuthBundle\Controller\Api\PersonalAccessTokenController;
+use AnzuSystems\AuthBundle\Controller\Api\McpOAuthAuthorizationRequestController;
+use AnzuSystems\AuthBundle\Controller\Api\McpOAuthGrantController;
+use AnzuSystems\AuthBundle\Controller\Api\McpOAuthServerController;
 use AnzuSystems\AuthBundle\DependencyInjection\AnzuSystemsAuthExtension;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\Handler\McpOAuthRequestDecidedExceptionHandler;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\HttpClient\McpOAuthClientMetadataClient;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthCodeStore;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthUsedRefreshTokenStore;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\Constraints\PersonalAccessTokenToolsValidator;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
 use AnzuSystems\AuthBundle\Domain\Process\GrantAccessOnResponseProcess;
 use AnzuSystems\AuthBundle\Domain\Process\OAuth2\GrantAccessByOAuth2TokenProcess;
 use AnzuSystems\AuthBundle\Domain\Process\RefreshTokenProcess;
 use AnzuSystems\AuthBundle\Event\Listener\LogoutListener;
+use AnzuSystems\AuthBundle\Security\Authentication\McpOAuthAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Security\AuthenticationFailureHandler;
 use AnzuSystems\AuthBundle\Security\AuthenticationSuccessHandler;
 use AnzuSystems\AuthBundle\Security\PersonalAccessTokenToolScopeProvider;
-use AnzuSystems\AuthBundle\Security\Voter\PersonalAccessTokenVoter;
+use AnzuSystems\AuthBundle\Security\Voter\McpVoter;
+use AnzuSystems\AuthBundle\Tests\Data\Entity\McpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScopeProviderInterface;
+use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\Yaml\Parser;
+use Throwable;
 
 final class AnzuSystemsAuthExtensionTest extends TestCase
 {
+    private const array PERSONAL_ACCESS_TOKEN_CONFIG = [
+        'enabled' => true,
+        'entity_class' => PersonalAccessToken::class,
+    ];
+    private const array MCP_OAUTH_CONFIG = [
+        'enabled' => true,
+        'entity_class' => McpOAuthGrant::class,
+        'issuer' => 'https://mcp.example.com',
+        'resource_route' => '_mcp_endpoint_example',
+        'resource_name' => 'Example',
+        'consent_url' => 'https://admin.example.com/consent/{requestId}',
+        'redis_service_id' => 'AppRedis',
+        'client_metadata' => [
+            'allowed_hosts' => ['client.example.com'],
+        ],
+    ];
+
     private ?ContainerBuilder $configuration;
 
     protected function tearDown(): void
@@ -77,7 +117,8 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         $this->assertNotHasDefinition(PersonalAccessTokenFacade::class);
         $this->assertNotHasDefinition(PersonalAccessTokenAuthenticator::class);
         $this->assertNotHasDefinition(PersonalAccessTokenExpiryNotifierInterface::class);
-        $this->assertNotHasDefinition(PersonalAccessTokenController::class);
+        $this->assertNotHasDefinition(McpOAuthConfiguration::class);
+        $this->assertNotHasDefinition(McpVoter::class);
     }
 
     public function testPersonalAccessTokenConfiguration(): void
@@ -88,7 +129,6 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         $config['personal_access_token'] = [
             'enabled' => true,
             'entity_class' => PersonalAccessToken::class,
-            'create_role' => 'ROLE_INTEGRATION',
         ];
         $loader->load([$config], $this->configuration);
 
@@ -97,13 +137,13 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         $this->assertHasDefinition(PersonalAccessTokenFacade::class);
         $this->assertHasDefinition(PersonalAccessTokenExpiryNotifierInterface::class);
         $this->assertHasDefinition(PersonalAccessTokenAuthenticator::class);
-        $this->assertHasDefinition(PersonalAccessTokenVoter::class);
         $this->assertHasDefinition(CreatePersonalAccessTokenCommand::class);
         $this->assertHasDefinition(ListPersonalAccessTokensCommand::class);
         $this->assertHasDefinition(RevokePersonalAccessTokenCommand::class);
         $this->assertHasDefinition(UpdatePersonalAccessTokenToolsCommand::class);
         $this->assertHasDefinition(NotifyExpiringPersonalAccessTokensCommand::class);
-        $this->assertHasDefinition(PersonalAccessTokenController::class);
+        $this->assertHasDefinition(PersonalAccessTokenGrantableToolsValidator::class);
+        $this->assertNotHasDefinition(McpVoter::class);
         $this->assertHasDefinition(PersonalAccessTokenToolResolver::class);
         $this->assertHasDefinition(PersonalAccessTokenToolsValidator::class);
         $this->assertHasDefinition(PersonalAccessTokenToolScopeProvider::class);
@@ -117,9 +157,135 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
 
         $facadeArguments = $this->configuration->getDefinition(PersonalAccessTokenFacade::class)->getArguments();
         self::assertSame(PersonalAccessToken::class, $facadeArguments['$entityClass']);
+    }
 
-        $voterArguments = $this->configuration->getDefinition(PersonalAccessTokenVoter::class)->getArguments();
-        self::assertSame('ROLE_INTEGRATION', $voterArguments['$createRole']);
+    public function testCreateRoleIsRefused(): void
+    {
+        $this->configuration = new ContainerBuilder();
+        $config = $this->getEmptyConfig();
+        $config['personal_access_token'] = [
+            'enabled' => true,
+            'entity_class' => PersonalAccessToken::class,
+            'create_role' => 'ROLE_INTEGRATION',
+        ];
+
+        $this->expectException(InvalidConfigurationException::class);
+
+        new AnzuSystemsAuthExtension()->load([$config], $this->configuration);
+    }
+
+    public function testMcpOAuthConfiguration(): void
+    {
+        $this->configuration = new ContainerBuilder();
+        $config = $this->getEmptyConfig();
+        $config['personal_access_token'] = self::PERSONAL_ACCESS_TOKEN_CONFIG;
+        $config['mcp_oauth'] = self::MCP_OAUTH_CONFIG;
+        new AnzuSystemsAuthExtension()->load([$config], $this->configuration);
+
+        foreach ([
+            McpOAuthConfiguration::class,
+            McpOAuthGrantRepository::class,
+            McpOAuthGrantFactory::class,
+            McpOAuthResponseFactory::class,
+            McpOAuthClientMetadataClient::class,
+            McpOAuthClientResolver::class,
+            McpOAuthAuthorizationRequestStore::class,
+            McpOAuthCodeStore::class,
+            McpOAuthAccessTokenStore::class,
+            McpOAuthUsedRefreshTokenStore::class,
+            McpOAuthAuthorizationFacade::class,
+            McpOAuthTokenFacade::class,
+            McpOAuthGrantFacade::class,
+            McpOAuthAccessTokenAuthenticator::class,
+            McpVoter::class,
+            McpOAuthRequestDecidedExceptionHandler::class,
+            McpOAuthServerController::class,
+            McpOAuthAuthorizationRequestController::class,
+            McpOAuthGrantController::class,
+        ] as $serviceId) {
+            $this->assertHasDefinition($serviceId);
+        }
+
+        $configurationArguments = $this->configuration->getDefinition(McpOAuthConfiguration::class)->getArguments();
+        self::assertSame('https://mcp.example.com', $configurationArguments['$issuer']);
+        self::assertSame('_mcp_endpoint_example', $configurationArguments['$resourceRoute']);
+        self::assertSame('Example', $configurationArguments['$resourceName']);
+        self::assertSame('https://admin.example.com/consent/{requestId}', $configurationArguments['$consentUrl']);
+        self::assertSame(3_600, $configurationArguments['$accessTokenLifetime']);
+        self::assertSame(2_592_000, $configurationArguments['$refreshTokenLifetime']);
+        self::assertSame(7_776_000, $configurationArguments['$grantLifetime']);
+        self::assertSame(['client.example.com'], $configurationArguments['$allowedClientHosts']);
+
+        self::assertSame(McpOAuthGrant::class, $this->configuration->getDefinition(McpOAuthGrantRepository::class)->getArgument('$entityClass'));
+        self::assertSame(McpOAuthGrant::class, $this->configuration->getDefinition(McpOAuthGrantFactory::class)->getArgument('$entityClass'));
+        self::assertSame('AppRedis', (string) $this->configuration->getDefinition(McpOAuthCodeStore::class)->getArgument('$redis'));
+        self::assertSame('cache.app', (string) $this->configuration->getDefinition(McpOAuthClientResolver::class)->getArgument('$cache'));
+        self::assertSame('http_client', (string) $this->configuration->getDefinition(McpOAuthClientMetadataClient::class)->getArgument('$httpClient'));
+    }
+
+    /**
+     * @param array<string, mixed> $mcpOAuthConfig
+     * @param array<string, mixed> $personalAccessTokenConfig
+     * @param class-string<Throwable> $expectedException
+     */
+    #[DataProvider('invalidMcpOAuthConfigurationDataProvider')]
+    public function testInvalidMcpOAuthConfiguration(
+        array $mcpOAuthConfig,
+        array $personalAccessTokenConfig,
+        string $expectedException,
+        string $expectedMessage,
+    ): void {
+        $this->configuration = new ContainerBuilder();
+        $config = $this->getEmptyConfig();
+        $config['personal_access_token'] = $personalAccessTokenConfig;
+        $config['mcp_oauth'] = $mcpOAuthConfig;
+
+        $this->expectException($expectedException);
+        $this->expectExceptionMessage($expectedMessage);
+
+        new AnzuSystemsAuthExtension()->load([$config], $this->configuration);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, array<string, mixed>, class-string<Throwable>, string}>
+     */
+    public static function invalidMcpOAuthConfigurationDataProvider(): iterable
+    {
+        yield 'without personal access tokens' => [
+            self::MCP_OAUTH_CONFIG,
+            ['enabled' => false],
+            InvalidArgumentException::class,
+            '"personal_access_token" section to be enabled',
+        ];
+        foreach (['entity_class', 'issuer', 'resource_route', 'resource_name', 'consent_url', 'redis_service_id'] as $option) {
+            $config = self::MCP_OAUTH_CONFIG;
+            unset($config[$option]);
+
+            yield 'without ' . $option => [
+                $config,
+                self::PERSONAL_ACCESS_TOKEN_CONFIG,
+                InvalidArgumentException::class,
+                sprintf('"anzu_systems_auth.mcp_oauth.%s"', $option),
+            ];
+        }
+        yield 'without allowed hosts' => [
+            ['client_metadata' => ['allowed_hosts' => []]] + self::MCP_OAUTH_CONFIG,
+            self::PERSONAL_ACCESS_TOKEN_CONFIG,
+            InvalidArgumentException::class,
+            '"anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts"',
+        ];
+        yield 'consent url without the request id placeholder' => [
+            ['consent_url' => 'https://admin.example.com/consent'] + self::MCP_OAUTH_CONFIG,
+            self::PERSONAL_ACCESS_TOKEN_CONFIG,
+            InvalidConfigurationException::class,
+            'has no request id placeholder',
+        ];
+        yield 'entity class of another kind' => [
+            ['entity_class' => PersonalAccessToken::class] + self::MCP_OAUTH_CONFIG,
+            self::PERSONAL_ACCESS_TOKEN_CONFIG,
+            InvalidConfigurationException::class,
+            'Invalid mcp_oauth entity_class',
+        ];
     }
 
     public function testFullConfiguration(): void

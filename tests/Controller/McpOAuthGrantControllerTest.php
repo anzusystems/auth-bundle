@@ -1,0 +1,221 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Tests\Controller;
+
+use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
+use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
+use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
+use AnzuSystems\Contracts\Security\Grant;
+use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
+{
+    use LogAssertionsTrait;
+    use McpOAuthTestTrait;
+
+    private const string URI = '/mcp-oauth-grant';
+    private const string TOOLS_URI = self::URI . '/tools';
+    private const string REVOKE_URI_FORMAT = self::URI . '/%d/revoke';
+    private const string TOKEN_API_PREFIX = '/token-api';
+    private const int UNKNOWN_GRANT_ID = 999_999;
+
+    public function testGetListReturnsOwnActiveGrants(): void
+    {
+        $olderGrantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
+        $newerGrantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
+        $this->stampGrant($olderGrantId, ['last_used_at' => new DateTimeImmutable('-2 days')]);
+        $this->stampGrant($newerGrantId, ['last_used_at' => new DateTimeImmutable('-1 day')]);
+        $this->stampGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID), ['revoked_at' => new DateTimeImmutable('-1 hour')]);
+        $this->stampGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID), ['expires_at' => new DateTimeImmutable('-1 hour')]);
+        $this->stampGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID), ['refresh_token_expires_at' => new DateTimeImmutable('-1 hour')]);
+        $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
+
+        $response = $this->requestJson(Request::METHOD_GET, self::URI);
+
+        self::assertResponseIsSuccessful();
+        self::assertSame([$newerGrantId, $olderGrantId], array_column($response, 'id'));
+        self::assertSame('mcpOAuthGrant', $response[0]['_resourceName']);
+        foreach (['refreshTokenHash', 'previousRefreshTokenHash', 'resource', 'user', 'revokedAt', 'lockingVersion'] as $hiddenField) {
+            self::assertArrayNotHasKey($hiddenField, $response[0]);
+        }
+        foreach (['clientId', 'clientName', 'readTools', 'explicitReadTools', 'writeTools', 'expiresAt', 'lastUsedAt', 'createdBy'] as $field) {
+            self::assertArrayHasKey($field, $response[0]);
+        }
+    }
+
+    public function testUserWithoutPermissionListsAndRevokesOwnGrant(): void
+    {
+        $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
+        $this->replaceOwnPermissions(UserFixtures::TOKEN_MANAGER_ID, [ExampleTool::READ => Grant::ALLOW]);
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
+
+        $list = $this->requestJson(Request::METHOD_GET, self::URI);
+
+        self::assertResponseIsSuccessful();
+        self::assertSame([$grantId], array_column($list, 'id'));
+
+        $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
+
+        self::assertResponseIsSuccessful();
+        self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
+    }
+
+    public function testRevokeOwnGrant(): void
+    {
+        $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
+
+        $response = $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
+
+        self::assertResponseIsSuccessful();
+        self::assertSame($grantId, $response['id']);
+        self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
+        $this->assertAuditLogSent();
+    }
+
+    public function testRevokeKeepsTheTimeOfARevokedGrant(): void
+    {
+        $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
+        $revokedAt = new DateTimeImmutable('-1 year');
+        $this->stampGrant($grantId, ['revoked_at' => $revokedAt]);
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
+
+        $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
+
+        self::assertResponseIsSuccessful();
+        self::assertSame($revokedAt->getTimestamp(), $this->getStoredGrant($grantId)->getRevokedAt()?->getTimestamp());
+    }
+
+    #[DataProvider('revokeNotFoundDataProvider')]
+    public function testRevokeOfAnotherGrantIsNotFound(int $userId, bool $unknownGrant): void
+    {
+        $grantId = $unknownGrant ? self::UNKNOWN_GRANT_ID : $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
+        $this->loginUser($userId);
+
+        $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
+
+        self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
+        if (false === $unknownGrant) {
+            self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
+        }
+    }
+
+    /**
+     * @return iterable<string, array{int, bool}>
+     */
+    public static function revokeNotFoundDataProvider(): iterable
+    {
+        yield 'grant of another user' => [UserFixtures::TOKEN_MANAGER_ID, false];
+        yield 'grant of another user by a super admin' => [UserFixtures::SUPER_ADMIN_ID, false];
+        yield 'unknown grant' => [UserFixtures::TOKEN_MANAGER_ID, true];
+    }
+
+    #[DataProvider('withoutLoginDataProvider')]
+    public function testRequestWithoutLoginIsUnauthorized(string $method, string $uri): void
+    {
+        $this->requestJson($method, $uri);
+
+        self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function withoutLoginDataProvider(): iterable
+    {
+        yield 'get_list' => [Request::METHOD_GET, self::URI];
+        yield 'get_tools' => [Request::METHOD_GET, self::TOOLS_URI];
+        yield 'revoke' => [Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, self::UNKNOWN_GRANT_ID)];
+    }
+
+    /**
+     * @param list<array{name: string, writeTool: bool, category: string, explicitGrant: bool}> $expectedTools
+     */
+    #[DataProvider('toolsDataProvider')]
+    public function testGetTools(int $userId, array $expectedTools): void
+    {
+        $this->loginUser($userId);
+
+        $response = $this->requestJson(Request::METHOD_GET, self::TOOLS_URI);
+
+        self::assertResponseIsSuccessful();
+        self::assertSame($expectedTools, $response);
+    }
+
+    /**
+     * @return iterable<string, array{int, list<array{name: string, writeTool: bool, category: string, explicitGrant: bool}>}>
+     */
+    public static function toolsDataProvider(): iterable
+    {
+        $read = self::createTool(ExampleTool::READ, false, false);
+        $explicitRead = self::createTool(ExampleTool::EXPLICIT_READ, false, true);
+        $write = self::createTool(ExampleTool::WRITE, true, false);
+
+        yield 'with connectWithWriteTools' => [UserFixtures::TOKEN_MANAGER_ID, [$read, $explicitRead, $write]];
+        yield 'without connectWithWriteTools' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, [$read, $explicitRead]];
+        yield 'super admin' => [
+            UserFixtures::SUPER_ADMIN_ID,
+            [
+                $read,
+                $explicitRead,
+                self::createTool(ExampleTool::RESTRICTED_READ, false, false),
+                $write,
+                self::createTool(ExampleTool::RESTRICTED_WRITE, true, false),
+            ],
+        ];
+    }
+
+    public function testGetToolsWithoutPermissionIsForbidden(): void
+    {
+        $this->loginUser(UserFixtures::WITHOUT_PERMISSIONS_ID);
+
+        $this->requestJson(Request::METHOD_GET, self::TOOLS_URI);
+
+        self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
+    }
+
+    #[DataProvider('tokenKindDataProvider')]
+    public function testGetToolsWithATokenIsForbidden(bool $personalAccessToken): void
+    {
+        $token = $personalAccessToken
+            ? $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->token
+            : $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID)->accessToken;
+        $this->sendBearerToken($token);
+
+        $this->requestJson(Request::METHOD_GET, self::TOKEN_API_PREFIX . self::TOOLS_URI);
+
+        self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function tokenKindDataProvider(): iterable
+    {
+        yield 'personal access token' => [true];
+        yield 'OAuth access token' => [false];
+    }
+
+    /**
+     * @return array{name: string, writeTool: bool, category: string, explicitGrant: bool}
+     */
+    private static function createTool(string $name, bool $writeTool, bool $explicitGrant): array
+    {
+        return ['name' => $name, 'writeTool' => $writeTool, 'category' => ExampleTool::CATEGORY, 'explicitGrant' => $explicitGrant];
+    }
+
+    private function createGrantId(int $userId): int
+    {
+        $tokens = $this->runAuthorizationFlow($userId);
+        $this->logout();
+
+        return (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+    }
+}

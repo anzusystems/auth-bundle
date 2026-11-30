@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade;
 
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
-use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenCreateDto;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenCreateResult;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenToolsUpdateDto;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenToolsUpdateResult;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Validator\Validator;
@@ -23,9 +23,6 @@ final readonly class PersonalAccessTokenFacade
     public const int TOKEN_BYTES_LENGTH = 32;
     public const string LOG_MESSAGE_TOOLS_UPDATED = 'Personal access token tools updated.';
 
-    private const string FIELD_READ_TOOLS = 'readTools';
-    private const string FIELD_EXPLICIT_READ_TOOLS = 'explicitReadTools';
-    private const string FIELD_WRITE_TOOLS = 'writeTools';
     private const string FIELD_REVOKED_AT = 'revokedAt';
     private const string FIELD_EXPIRES_AT = 'expiresAt';
 
@@ -37,34 +34,9 @@ final readonly class PersonalAccessTokenFacade
         private PersonalAccessTokenManager $manager,
         private PersonalAccessTokenRepository $repository,
         private PersonalAccessTokenToolResolver $toolResolver,
+        private PersonalAccessTokenGrantableToolsValidator $grantableToolsValidator,
         private string $entityClass,
     ) {
-    }
-
-    /**
-     * The tools are checked against the permissions of the logged-in user, not of $user: call it only for a user
-     * creating their own token. create() checks only that each name is a known read or write tool.
-     *
-     * @throws ValidationException
-     * @throws RandomException
-     */
-    public function createGranted(AnzuUser $user, PersonalAccessTokenCreateDto $dto): PersonalAccessTokenCreateResult
-    {
-        $this->validateGrantableTools(
-            readTools: $dto->getReadTools(),
-            explicitReadTools: $dto->getExplicitReadTools(),
-            writeTools: $dto->getWriteTools(),
-            grantableToolNames: $this->toolResolver->resolveGrantableToolNames(),
-        );
-
-        return $this->create(
-            user: $user,
-            name: $dto->getName(),
-            expiresAt: $dto->getExpiresAt(),
-            writeTools: $dto->getWriteTools(),
-            readTools: $dto->getReadTools(),
-            explicitReadTools: $dto->getExplicitReadTools(),
-        );
     }
 
     /**
@@ -139,9 +111,9 @@ final readonly class PersonalAccessTokenFacade
         $writeTools = $dto->writeTools;
         if (null === $writeTools) {
             throw new ValidationException()
-                ->addFormattedError(self::FIELD_WRITE_TOOLS, ValidationException::ERROR_FIELD_EMPTY);
+                ->addFormattedError(PersonalAccessTokenGrantableToolsValidator::FIELD_WRITE_TOOLS, ValidationException::ERROR_FIELD_EMPTY);
         }
-        $this->validateGrantableTools(
+        $this->grantableToolsValidator->validate(
             readTools: $dto->readTools,
             explicitReadTools: $dto->explicitReadTools,
             writeTools: $writeTools,
@@ -184,46 +156,5 @@ final readonly class PersonalAccessTokenFacade
         if (false === empty($exception->getFormattedErrors())) {
             throw $exception;
         }
-    }
-
-    /**
-     * @param array<mixed>|null $readTools
-     * @param array<mixed> $explicitReadTools
-     * @param array<mixed> $writeTools
-     * @param list<string> $grantableToolNames
-     *
-     * @throws ValidationException
-     */
-    private function validateGrantableTools(
-        ?array $readTools,
-        array $explicitReadTools,
-        array $writeTools,
-        array $grantableToolNames,
-    ): void {
-        $exception = new ValidationException();
-        if ($this->hasUngrantableTool($readTools ?? [], $grantableToolNames)) {
-            $exception->addFormattedError(self::FIELD_READ_TOOLS, ValidationException::ERROR_FIELD_INVALID);
-        }
-        if ($this->hasUngrantableTool($explicitReadTools, $grantableToolNames)) {
-            $exception->addFormattedError(self::FIELD_EXPLICIT_READ_TOOLS, ValidationException::ERROR_FIELD_INVALID);
-        }
-        if ($this->hasUngrantableTool($writeTools, $grantableToolNames)) {
-            $exception->addFormattedError(self::FIELD_WRITE_TOOLS, ValidationException::ERROR_FIELD_INVALID);
-        }
-        if (false === empty($exception->getFormattedErrors())) {
-            throw $exception;
-        }
-    }
-
-    /**
-     * @param array<mixed> $tools
-     * @param list<string> $grantableToolNames
-     */
-    private function hasUngrantableTool(array $tools, array $grantableToolNames): bool
-    {
-        return array_any(
-            $tools,
-            static fn (mixed $tool): bool => false === in_array(needle: $tool, haystack: $grantableToolNames, strict: true),
-        );
     }
 }

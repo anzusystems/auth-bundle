@@ -1,0 +1,81 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Controller\Api;
+
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenTool;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Security\McpPermission;
+use AnzuSystems\CommonBundle\Controller\AbstractAnzuApiController;
+use AnzuSystems\CommonBundle\Log\Helper\AuditLogResourceHelper;
+use AnzuSystems\CommonBundle\Model\OpenApi\Parameter\OAParameterPath;
+use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponse;
+use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponseForbidden;
+use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponseNotFound;
+use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponseUnauthorized;
+use AnzuSystems\Contracts\AnzuApp;
+use AnzuSystems\Contracts\Exception\AppReadOnlyModeException;
+use AnzuSystems\SerializerBundle\Exception\SerializerException;
+use OpenApi\Attributes as OA;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Routing\Requirement\Requirement;
+
+#[Route('/mcp-oauth-grant', name: 'auth_mcp_oauth_grant_')]
+#[OA\Tag('McpOAuth')]
+final class McpOAuthGrantController extends AbstractAnzuApiController
+{
+    public function __construct(
+        private readonly McpOAuthGrantRepository $grantRepository,
+        private readonly McpOAuthGrantFacade $grantFacade,
+        private readonly PersonalAccessTokenToolResolver $toolResolver,
+    ) {
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    #[Route('', name: 'get_list', methods: [Request::METHOD_GET])]
+    #[OAResponse([AbstractMcpOAuthGrant::class]), OAResponseUnauthorized]
+    public function getList(): JsonResponse
+    {
+        return $this->okResponse($this->grantRepository->findAllActiveByUser($this->getUser(), AnzuApp::date()));
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    #[Route('/tools', name: 'get_tools', methods: [Request::METHOD_GET])]
+    #[OAResponse([PersonalAccessTokenTool::class]), OAResponseUnauthorized, OAResponseForbidden]
+    public function getTools(): JsonResponse
+    {
+        $this->denyAccessUnlessGranted(McpPermission::MCP_CONNECT);
+
+        return $this->okResponse(
+            $this->toolResolver->resolveGrantableTools(
+                withWriteTools: $this->isGranted(McpPermission::MCP_CONNECT_WITH_WRITE_TOOLS),
+            )
+        );
+    }
+
+    /**
+     * @throws AppReadOnlyModeException
+     * @throws SerializerException
+     */
+    #[Route('/{id}/revoke', name: 'revoke', requirements: ['id' => Requirement::POSITIVE_INT], methods: [Request::METHOD_PATCH])]
+    #[OAParameterPath('id'), OAResponse(AbstractMcpOAuthGrant::class), OAResponseNotFound, OAResponseUnauthorized]
+    public function revoke(Request $request, int $id): JsonResponse
+    {
+        AnzuApp::throwOnReadOnlyMode();
+        // No permission: a user sees and disconnects only own connections, also after losing auth_mcp_connect.
+        $grant = $this->grantRepository->findOneByIdAndUser($id, $this->getUser()) ?? throw $this->createNotFoundException();
+        AuditLogResourceHelper::setResourceByEntity(request: $request, entity: $grant);
+
+        return $this->okResponse($this->grantFacade->revoke($grant));
+    }
+}

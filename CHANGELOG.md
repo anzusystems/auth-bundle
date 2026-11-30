@@ -1,6 +1,27 @@
 ## Unreleased
 
 ### Features
+* New opt-in `mcp_oauth` config section: an OAuth 2.1 authorization server for the MCP endpoint of the application. MCP clients find it through `/.well-known/oauth-protected-resource` (RFC 9728) and `/.well-known/oauth-authorization-server` (RFC 8414), register through a client ID metadata document from an allowlisted host, and connect without a personal access token.
+* `/oauth/authorize` binds the flow to the browser that started it with the `__Host-anzu_mcp_oauth` cookie and sends the user to the consent page of the host admin (`consent_url`). `/oauth/authorize/complete` issues the code only when the cookie and the one-time `approval` secret of the decision both match.
+* `/oauth/token` exchanges the code with PKCE (S256) for an access token `anzu_mat_…` (1 hour by default, kept in Redis) and a refresh token `anzu_mrt_…` (rotated on every use, 30 days after the last one by default). A refresh token used again more than 60 seconds after its rotation revokes the connection. A connection ends 90 days after the consent by default.
+* New `AbstractMcpOAuthGrant` mapped superclass. The host subclasses it, owns the table and its index and adds a migration.
+* New `McpOAuthAccessTokenAuthenticator`: it accepts `anzu_mat_` tokens with the tools of the consent on `TOOL_SCOPE_ATTRIBUTE`, as personal access tokens do, and as entry point answers 401 with `resource_metadata` and `scope` in `WWW-Authenticate`.
+* New `McpPermission` with the permissions `auth_mcp_connect` (read and approve a consent request, list the tools to grant) and `auth_mcp_connectWithWriteTools` (write tools in the list and in the consent), voted by the new `McpVoter`. "Owner only" counts as allowed. A request authenticated by a personal access token or an OAuth access token gets neither, a super admin included. A host may use `auth_mcp_connect` as its rule for who may use MCP.
+* New admin routes from `McpOAuthAuthorizationRequestController` (read, approve and deny a consent request) and `McpOAuthGrantController` (list own connections, list the tools to grant, revoke an own connection). Denying needs no permission. Listing and revoking connections need none either: a user sees and revokes only own connections, and a connection of another user answers 404, also to a super admin.
+* `GET mcp-oauth-grant/tools` (`auth_mcp_oauth_grant_get_tools`) returns the tools the current user may grant, in the shape of the removed `GET personal-access-token/tools`; write tools only with `auth_mcp_connectWithWriteTools`.
+* The error pages of the authorization flow come from `@AnzuSystemsAuth/McpOAuth/error.html.twig`; a host translates them by overriding the template.
+
+### Changes
+* BC change: the management API of personal access tokens is removed: `PersonalAccessTokenController` and its routes `auth_personal_access_token_get_list`, `_get_tools`, `_create`, `_revoke` and `_update_tools`. Tokens are issued and managed only with the `anzu:personal-access-token:*` commands. Remove the route import from the host.
+* BC change: `PersonalAccessTokenPermission`, `PersonalAccessTokenVoter` and the permissions `auth_personalAccessToken_create`, `_createWithWriteTools`, `_read` and `_revoke` are removed. A host renames stored grants `auth_personalAccessToken_create` to `auth_mcp_connect` and `auth_personalAccessToken_createWithWriteTools` to `auth_mcp_connectWithWriteTools`, drops `_read` and `_revoke`, and declares the resource `auth_mcp` instead of `auth_personalAccessToken` in its permission config.
+* BC change: the `personal_access_token.create_role` option and `PersonalAccessTokenPermission::ROLE_MCP` are removed; remove the option from the host config. Nothing in the bundle checks a role.
+* BC change: `PersonalAccessTokenFacade::createGranted()` and `PersonalAccessTokenCreateDto` are removed; `create()` stays.
+* BC change: `PersonalAccessTokenFacade` requires the new `PersonalAccessTokenGrantableToolsValidator` (autowired); code constructing it by hand has to change.
+* `/oauth/token`, approve and deny are excluded from the audit log, and an unexpected error of `/oauth/token` is logged without the request body.
+
+## [6.1.0](https://github.com/anzusystems/auth-bundle/compare/6.0.0...6.1.0) (2026-11-16)
+
+### Features
 * Personal access tokens keep the read tools declared with `#[AsMcpTool(explicitGrant: true)]` in a list of their own, `explicitReadTools` (`list<string>`, `[]` gives none). `readTools` now holds only the other read tools, so a token can keep every read tool, also ones added later (`readTools: null`), and still get an `explicitGrant` tool by name. Add the nullable JSON column `explicit_read_tools` with a migration.
 * `POST personal-access-token` accepts `explicitReadTools`, a missing field is read as `[]`. Every response with a token returns it. A name that is not an `explicitGrant` read tool of the MCP configuration, or one whose mapped permission the creator does not hold, answers 422 on `explicitReadTools`.
 * `PersonalAccessTokenFacade::create()` takes `array $explicitReadTools = []` as its last parameter.

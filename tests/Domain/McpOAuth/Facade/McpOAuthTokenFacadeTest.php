@@ -21,11 +21,14 @@ use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use Doctrine\DBAL\Connection;
 use Redis;
 
 final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
 {
+    use LogAssertionsTrait;
+
     private const string CODE_VERIFIER = 'example-code-verifier-0123456789-abcdefghijklmnop';
     private const string CODE = 'example-code';
 
@@ -48,6 +51,7 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
             data: ['locking_version' => $grant->getLockingVersion() + 1],
             criteria: ['id' => $grantId],
         );
+        $accessTokenCount = $this->countAccessTokens();
 
         try {
             $this->getFacade()->issue(new McpOAuthParameters([
@@ -68,6 +72,12 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
         );
         self::assertSame(AbstractMcpOAuthGrant::hashToken($tokens->refreshToken), $storedGrant['refresh_token_hash'] ?? null);
         self::assertNull($storedGrant['revoked_at'] ?? null);
+        self::assertSame($accessTokenCount, $this->countAccessTokens());
+        $this->assertInfoLoggedOnce(McpOAuthTokenFacade::LOG_MESSAGE_REFRESH_RACE_LOST, [
+            'userId' => UserFixtures::TOKEN_MANAGER_ID,
+            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            'grantId' => $grantId,
+        ]);
     }
 
     public function testAccessTokenLivesForTheConfiguredLifetime(): void
@@ -84,7 +94,7 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
 
     private function exchangeCode(): McpOAuthTokenResponseDto
     {
-        $code = self::CODE . bin2hex(random_bytes(8));
+        $code = self::CODE . (random_bytes(8) |> bin2hex(...));
         self::getContainer()->get(McpOAuthCodeStore::class)->create(
             codeHash: AbstractMcpOAuthGrant::hashToken($code),
             code: new McpOAuthCodeDto(
@@ -107,6 +117,11 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
             McpOAuthParameters::CLIENT_ID => [McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID],
             McpOAuthParameters::CODE_VERIFIER => [self::CODE_VERIFIER],
         ]));
+    }
+
+    private function countAccessTokens(): int
+    {
+        return $this->getRedis()->keys(McpOAuthAccessTokenStore::KEY_PREFIX . '*') |> count(...);
     }
 
     private function getFacade(): McpOAuthTokenFacade

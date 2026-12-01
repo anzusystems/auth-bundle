@@ -9,6 +9,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthDecision;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationRequestDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Security\McpPermission;
@@ -342,7 +343,7 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         );
         parse_str((string) parse_url($redirectUrl, PHP_URL_QUERY), $query);
 
-        return (string) $query['approval'];
+        return (string) $query[McpOAuthServerMetadataProvider::QUERY_APPROVAL];
     }
 
     private function findRequest(string $requestId): McpOAuthAuthorizationRequestDto

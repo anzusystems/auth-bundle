@@ -71,7 +71,7 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
                 tools: new McpOAuthConsentDto(),
             ),
             user: $user,
-            refreshTokenHash: AbstractMcpOAuthGrant::hashToken(bin2hex(random_bytes(32))),
+            refreshTokenHash: random_bytes(32) |> bin2hex(...) |> AbstractMcpOAuthGrant::hashToken(...),
         );
 
         return self::getContainer()->get(McpOAuthGrantManager::class)->create($grant);

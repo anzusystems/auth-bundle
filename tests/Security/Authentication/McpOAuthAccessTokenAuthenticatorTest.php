@@ -27,6 +27,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     use McpOAuthTestTrait;
 
     private const string AUTHORIZATION_SERVER_PARAMETER = 'HTTP_AUTHORIZATION';
+    private const string WWW_AUTHENTICATE_HEADER = 'WWW-Authenticate';
     private const string WWW_AUTHENTICATE = 'Bearer resource_metadata="' . McpOAuthTestConfiguration::ISSUER
         . '/.well-known/oauth-protected-resource/mcp", scope="mcp"';
     private const string INVALID_TOKEN = ', error="invalid_token"';
@@ -43,7 +44,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::$client->request(Request::METHOD_GET, self::MCP_URI);
 
         self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
-        self::assertSame(self::WWW_AUTHENTICATE, self::$client->getResponse()->headers->get('WWW-Authenticate'));
+        self::assertSame(self::WWW_AUTHENTICATE, self::$client->getResponse()->headers->get(self::WWW_AUTHENTICATE_HEADER));
     }
 
     /**
@@ -76,7 +77,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $response = $this->requestMcpEndpoint($accessToken);
 
         self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
-        self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get('WWW-Authenticate'));
+        self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
     }
 
     /**
@@ -99,7 +100,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $response = $this->requestMcpEndpoint($tokens->accessToken);
 
         self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
-        self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get('WWW-Authenticate'));
+        self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
     }
 
     public function testUnavailableRedisAsksTheClientToRetry(): void
@@ -118,7 +119,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $response = $this->requestMcpEndpoint(AbstractPersonalAccessToken::TOKEN_PREFIX . str_repeat('0', 64));
 
         self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
-        self::assertSame('Bearer', $response->headers->get('WWW-Authenticate'));
+        self::assertSame('Bearer', $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
     }
 
     /**
@@ -224,7 +225,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     private function connectRedisToAClosedPort(): void
     {
         try {
-            self::getContainer()->get(McpOAuthTestConfiguration::REDIS_SERVICE_ID)->connect(host: self::CLOSED_REDIS_HOST, port: self::CLOSED_REDIS_PORT);
+            $this->getMcpOAuthRedis()->connect(host: self::CLOSED_REDIS_HOST, port: self::CLOSED_REDIS_PORT);
         } catch (RedisException) {
             return;
         }

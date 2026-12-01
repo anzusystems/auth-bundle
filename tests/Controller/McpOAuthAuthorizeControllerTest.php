@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthDecision;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
@@ -227,7 +228,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         $longState = str_repeat('s', 2_049);
         yield 'state of 2049 characters' => [[McpOAuthParameters::STATE => $longState], McpOAuthException::ERROR_INVALID_REQUEST, $longState];
         yield 'duplicated state' => [[], McpOAuthException::ERROR_INVALID_REQUEST, self::STATE, '&state=other'];
-        yield 'another resource' => [[McpOAuthParameters::RESOURCE => 'https://mcp.localhost/other'], McpOAuthException::ERROR_INVALID_TARGET];
+        yield 'another resource' => [[McpOAuthParameters::RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE], McpOAuthException::ERROR_INVALID_TARGET];
     }
 
     public function testValidClientMetadataIsCached(): void
@@ -327,7 +328,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         if (is_string($cookieValue) && StringHelper::isNotEmpty($cookieValue)) {
             $this->setBrowserBindingCookie($cookieValue);
         }
-        $approval = $keepApproval ? (string) $query['approval'] : null;
+        $approval = $keepApproval ? (string) $query[McpOAuthServerMetadataProvider::QUERY_APPROVAL] : null;
         if ($wrongApproval) {
             $approval = self::WRONG_APPROVAL;
         }
@@ -417,7 +418,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
 
     private function requestComplete(string $requestId, ?string $approval): void
     {
-        $query = array_filter(['request' => $requestId, 'approval' => $approval], is_string(...));
+        $query = array_filter([McpOAuthServerMetadataProvider::QUERY_REQUEST => $requestId, McpOAuthServerMetadataProvider::QUERY_APPROVAL => $approval], is_string(...));
         self::$client->request(Request::METHOD_GET, self::COMPLETE_URI . '?' . http_build_query($query));
     }
 

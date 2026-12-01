@@ -108,14 +108,14 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         yield 'another redirect_uri' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123/other'], McpOAuthException::ERROR_INVALID_GRANT];
         yield 'another client_id' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::WEB_CLIENT_ID], McpOAuthException::ERROR_INVALID_GRANT];
         yield 'wrong code_verifier' => [[McpOAuthParameters::CODE_VERIFIER => str_repeat('v', 43)], McpOAuthException::ERROR_INVALID_GRANT];
-        yield 'unknown code' => [[McpOAuthParameters::CODE => str_repeat('0', 64)], McpOAuthException::ERROR_INVALID_GRANT];
+        yield 'unknown code' => [[McpOAuthParameters::CODE => self::UNKNOWN_CODE], McpOAuthException::ERROR_INVALID_GRANT];
         yield 'without code' => [[McpOAuthParameters::CODE => ''], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'without client_id' => [[McpOAuthParameters::CLIENT_ID => ''], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'without code_verifier' => [[McpOAuthParameters::CODE_VERIFIER => ''], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'code_verifier of 42 characters' => [[McpOAuthParameters::CODE_VERIFIER => str_repeat('v', 42)], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'code_verifier with a forbidden character' => [[McpOAuthParameters::CODE_VERIFIER => str_repeat('v', 42) . '+'], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'another grant_type' => [[McpOAuthParameters::GRANT_TYPE => 'password'], McpOAuthException::ERROR_UNSUPPORTED_GRANT_TYPE];
-        yield 'another resource' => [[McpOAuthParameters::RESOURCE => 'https://mcp.localhost/other'], McpOAuthException::ERROR_INVALID_TARGET];
+        yield 'another resource' => [[McpOAuthParameters::RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE], McpOAuthException::ERROR_INVALID_TARGET];
     }
 
     public function testCodeIsUsedOnce(): void
@@ -134,7 +134,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
 
         $response = $this->requestToken($this->createCodeExchangeFields(self::UNKNOWN_CODE));
 
-        $this->assertTokenError($response, McpOAuthException::ERROR_TEMPORARILY_UNAVAILABLE, Response::HTTP_TOO_MANY_REQUESTS);
+        $this->assertTokenError(response: $response, expectedError: McpOAuthException::ERROR_TEMPORARILY_UNAVAILABLE, expectedStatusCode: Response::HTTP_TOO_MANY_REQUESTS);
         self::assertGreaterThan(0, (int) $response->headers->get('Retry-After'));
 
         self::$client->setServerParameter('REMOTE_ADDR', self::OTHER_CLIENT_IP);
@@ -170,7 +170,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     public static function malformedRequestDataProvider(): iterable
     {
         yield 'JSON body' => ['application/json', ''];
-        yield 'duplicated code' => [self::FORM_CONTENT_TYPE, '&code=' . str_repeat('0', 64)];
+        yield 'duplicated code' => [self::FORM_CONTENT_TYPE, '&code=' . self::UNKNOWN_CODE];
     }
 
     public function testRefresh(): void
@@ -287,7 +287,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             $this->getUser(UserFixtures::TOKEN_MANAGER_ID)->setEnabled(false);
             $this->getEntityManager()->flush();
         }
-        $fields = $this->createRefreshFields($unknownToken ? AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . str_repeat('0', 64) : $tokens->refreshToken);
+        $fields = $this->createRefreshFields($unknownToken ? AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . self::UNKNOWN_CODE : $tokens->refreshToken);
         if (is_string($clientId)) {
             $fields[McpOAuthParameters::CLIENT_ID] = $clientId;
         }
@@ -312,7 +312,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         yield 'expired refresh token' => [['refresh_token_expires_at' => new DateTimeImmutable('-1 hour')]];
         yield 'disabled user' => [[], null, true];
         yield 'unknown refresh token' => [[], null, false, true];
-        yield 'grant of another resource' => [['resource' => 'https://mcp.localhost/other']];
+        yield 'grant of another resource' => [['resource' => McpOAuthTestConfiguration::OTHER_RESOURCE]];
     }
 
     public function testOldAndNewAccessTokensWorkAfterARefresh(): void

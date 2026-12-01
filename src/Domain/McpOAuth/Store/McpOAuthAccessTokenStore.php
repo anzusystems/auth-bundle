@@ -11,7 +11,7 @@ use RedisException;
 
 final readonly class McpOAuthAccessTokenStore
 {
-    private const string KEY_PREFIX = 'mcp_oauth_access_token:';
+    public const string KEY_PREFIX = 'mcp_oauth_access_token:';
 
     public function __construct(
         private Redis $redis,

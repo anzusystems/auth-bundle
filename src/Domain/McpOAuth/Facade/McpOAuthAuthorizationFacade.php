@@ -33,6 +33,7 @@ use AnzuSystems\CommonBundle\Validator\Validator;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
+use Psr\Cache\InvalidArgumentException;
 use Random\RandomException;
 use RedisException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -64,6 +65,7 @@ final readonly class McpOAuthAuthorizationFacade
      * @throws McpOAuthRedirectException
      * @throws RandomException
      * @throws SerializerException
+     * @throws InvalidArgumentException
      */
     public function authorize(McpOAuthParameters $parameters, ?string $browserBinding): McpOAuthAuthorizeResultDto
     {

@@ -15,6 +15,7 @@
 * `allowed_hosts` takes a list or an env placeholder such as `%env(csv:MCP_OAUTH_ALLOWED_CLIENT_HOSTS)%`; `McpOAuthConfiguration` refuses a list without any host when the service is built.
 * New `McpOAuthGrantNotifierInterface` (no-op by default) told about a new connection, and the daily `anzu:mcp-oauth:notify-expiring` command that tells it about connections ending in 7 days or in 1 day.
 * The error pages of the authorization flow come from `@AnzuSystemsAuth/McpOAuth/error.html.twig`; a host translates them by overriding the template.
+* The required `mcp_oauth.rate_limiter` option takes the id of a rate limiter factory (`limiter.<name>` of a `framework.rate_limiter` entry). `/oauth/authorize`, `/oauth/authorize/complete` and `/oauth/token` consume it per client IP; over the limit the pages answer 429 with the new `tooManyRequests` error page and `/oauth/token` answers 429 with `temporarily_unavailable`, both with `Retry-After`. The section requires `symfony/rate-limiter`.
 
 ### Changes
 * Requires `anzusystems/common-bundle` 12.3, whose error handler keeps `Retry-After` on the 503 of `McpOAuthAccessTokenAuthenticator` when Redis is down.

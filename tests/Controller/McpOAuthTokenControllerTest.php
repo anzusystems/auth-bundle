@@ -34,6 +34,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     private const string TOKEN_PATTERN_FORMAT = '~^%s[0-9a-f]{64}$~';
     private const string ROTATED_LONG_AGO = '-2 minutes';
     private const int UNKNOWN_USER_ID = 999_999;
+    private const string UNKNOWN_CODE = '0000000000000000000000000000000000000000000000000000000000000000';
 
     public function testExchangeCode(): void
     {
@@ -125,6 +126,19 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $this->requestToken($this->createCodeExchangeFields($code));
 
         $this->assertTokenError($this->requestToken($this->createCodeExchangeFields($code)), McpOAuthException::ERROR_INVALID_GRANT);
+    }
+
+    public function testRequestOverTheRateLimitIsRefused(): void
+    {
+        $this->exhaustRateLimit();
+
+        $response = $this->requestToken($this->createCodeExchangeFields(self::UNKNOWN_CODE));
+
+        $this->assertTokenError($response, McpOAuthException::ERROR_TEMPORARILY_UNAVAILABLE, Response::HTTP_TOO_MANY_REQUESTS);
+        self::assertGreaterThan(0, (int) $response->headers->get('Retry-After'));
+
+        self::$client->setServerParameter('REMOTE_ADDR', self::OTHER_CLIENT_IP);
+        $this->assertTokenError($this->requestToken($this->createCodeExchangeFields(self::UNKNOWN_CODE)), McpOAuthException::ERROR_INVALID_GRANT);
     }
 
     public function testCodeOfADisabledUserIsRefused(): void
@@ -329,7 +343,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $redis = $this->getMcpOAuthRedis();
         self::assertIsString($redis->get($key));
         $usedRefreshToken = new McpOAuthUsedRefreshTokenDto(grantId: $grantId, rotatedAt: new DateTimeImmutable(self::ROTATED_LONG_AGO));
-        $redis->set($key, self::getContainer()->get(Serializer::class)->serialize($usedRefreshToken), ['keepttl']);
+        $redis->set(key: $key, value: self::getContainer()->get(Serializer::class)->serialize($usedRefreshToken), options: ['keepttl']);
     }
 
     private function assertTokenError(Response $response, string $expectedError, int $expectedStatusCode = Response::HTTP_BAD_REQUEST): void

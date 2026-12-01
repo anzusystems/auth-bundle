@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Controller\Api;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthPageException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRateLimitException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRedirectException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
@@ -12,11 +13,13 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthParametersFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
 use AnzuSystems\CommonBundle\Controller\AbstractAnzuApiController;
 use AnzuSystems\CommonBundle\Log\Helper\AuditLogResourceHelper;
 use AnzuSystems\CommonBundle\Mcp\Event\Listener\McpHostRouteListener;
 use AnzuSystems\CommonBundle\Mcp\Security\McpHostChecker;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
+use Psr\Cache\InvalidArgumentException;
 use Psr\Log\LoggerInterface;
 use Random\RandomException;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -39,6 +42,7 @@ final class McpOAuthServerController extends AbstractAnzuApiController
         private readonly McpOAuthTokenFacade $tokenFacade,
         private readonly McpOAuthParametersFactory $parametersFactory,
         private readonly McpOAuthResponseFactory $responseFactory,
+        private readonly McpOAuthRateLimiter $rateLimiter,
         private readonly LoggerInterface $logger,
     ) {
     }
@@ -46,7 +50,7 @@ final class McpOAuthServerController extends AbstractAnzuApiController
     /**
      * @throws SerializerException
      */
-    #[Route('/.well-known/oauth-protected-resource', 'auth_mcp_oauth_protected_resource', methods: [Request::METHOD_GET])]
+    #[Route('/.well-known/oauth-protected-resource', name: 'auth_mcp_oauth_protected_resource', methods: [Request::METHOD_GET])]
     public function protectedResource(Request $request): JsonResponse
     {
         $this->denyUnlessMcpHost($request);
@@ -59,7 +63,7 @@ final class McpOAuthServerController extends AbstractAnzuApiController
      */
     #[Route(
         '/.well-known/oauth-protected-resource/{resourcePath}',
-        McpOAuthServerMetadataProvider::ROUTE_PROTECTED_RESOURCE_PATH,
+        name: McpOAuthServerMetadataProvider::ROUTE_PROTECTED_RESOURCE_PATH,
         requirements: ['resourcePath' => Requirement::CATCH_ALL],
         methods: [Request::METHOD_GET],
     )]
@@ -76,7 +80,7 @@ final class McpOAuthServerController extends AbstractAnzuApiController
     /**
      * @throws SerializerException
      */
-    #[Route('/.well-known/oauth-authorization-server', 'auth_mcp_oauth_authorization_server', methods: [Request::METHOD_GET])]
+    #[Route('/.well-known/oauth-authorization-server', name: 'auth_mcp_oauth_authorization_server', methods: [Request::METHOD_GET])]
     public function authorizationServer(Request $request): JsonResponse
     {
         $this->denyUnlessMcpHost($request);
@@ -87,16 +91,20 @@ final class McpOAuthServerController extends AbstractAnzuApiController
     /**
      * @throws RandomException
      * @throws SerializerException
+     * @throws InvalidArgumentException
      */
-    #[Route('/oauth/authorize', McpOAuthServerMetadataProvider::ROUTE_AUTHORIZE, methods: [Request::METHOD_GET])]
+    #[Route('/oauth/authorize', name: McpOAuthServerMetadataProvider::ROUTE_AUTHORIZE, methods: [Request::METHOD_GET])]
     public function authorize(Request $request): Response
     {
         $this->denyUnlessMcpHost($request);
         try {
+            $this->rateLimiter->consume($request);
             $result = $this->authorizationFacade->authorize(
                 parameters: $this->parametersFactory->createFromQueryString((string) $request->server->get(self::QUERY_STRING)),
                 browserBinding: $request->cookies->get(McpOAuthResponseFactory::BROWSER_BINDING_COOKIE),
             );
+        } catch (McpOAuthRateLimitException $exception) {
+            return $this->responseFactory->createPageRateLimitResponse($exception);
         } catch (McpOAuthPageException $exception) {
             return $this->responseFactory->createPageErrorResponse($exception);
         } catch (McpOAuthRedirectException $exception) {
@@ -113,16 +121,19 @@ final class McpOAuthServerController extends AbstractAnzuApiController
      * @throws RandomException
      * @throws SerializerException
      */
-    #[Route('/oauth/authorize/complete', McpOAuthServerMetadataProvider::ROUTE_AUTHORIZE_COMPLETE, methods: [Request::METHOD_GET])]
+    #[Route('/oauth/authorize/complete', name: McpOAuthServerMetadataProvider::ROUTE_AUTHORIZE_COMPLETE, methods: [Request::METHOD_GET])]
     public function complete(Request $request): Response
     {
         $this->denyUnlessMcpHost($request);
         try {
+            $this->rateLimiter->consume($request);
             $redirectUrl = $this->authorizationFacade->complete(
                 requestId: (string) $request->query->get(McpOAuthServerMetadataProvider::QUERY_REQUEST),
                 browserBinding: $request->cookies->get(McpOAuthResponseFactory::BROWSER_BINDING_COOKIE),
                 approval: $request->query->get(McpOAuthServerMetadataProvider::QUERY_APPROVAL),
             );
+        } catch (McpOAuthRateLimitException $exception) {
+            return $this->responseFactory->createPageRateLimitResponse($exception);
         } catch (McpOAuthPageException $exception) {
             return $this->responseFactory->createPageErrorResponse($exception);
         }
@@ -133,15 +144,19 @@ final class McpOAuthServerController extends AbstractAnzuApiController
     /**
      * @throws SerializerException
      */
-    #[Route('/oauth/token', McpOAuthServerMetadataProvider::ROUTE_TOKEN, methods: [Request::METHOD_POST])]
+    #[Route('/oauth/token', name: McpOAuthServerMetadataProvider::ROUTE_TOKEN, methods: [Request::METHOD_POST])]
     public function token(Request $request): JsonResponse
     {
         AuditLogResourceHelper::excludeFromAuditLogs($request);
         $this->denyUnlessMcpHost($request);
         try {
+            $this->rateLimiter->consume($request);
+
             return $this->responseFactory->createTokenResponse(
                 $this->tokenFacade->issue($this->parametersFactory->createFromTokenRequest($request))
             );
+        } catch (McpOAuthRateLimitException $exception) {
+            return $this->responseFactory->createTokenRateLimitResponse($exception);
         } catch (McpOAuthTokenException $exception) {
             return $this->responseFactory->createTokenErrorResponse($exception);
         } catch (Throwable $exception) {

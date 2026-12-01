@@ -161,12 +161,10 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
 
     /**
      * The consent checks the permission only once, so a user who lost it keeps no write tools in older connections.
-     * The super admin role is checked apart: the voters see it on the current token, which does not exist yet.
      */
     private function canConnectWithWriteTools(AnzuUser $user): bool
     {
-        return $this->userAuthorizationChecker->isGrantedForUser($user, AnzuUser::ROLE_SUPER_ADMIN)
-            || $this->userAuthorizationChecker->isGrantedForUser($user, McpPermission::MCP_CONNECT_WITH_WRITE_TOOLS);
+        return $this->userAuthorizationChecker->isGrantedForUser($user, McpPermission::MCP_CONNECT_WITH_WRITE_TOOLS);
     }
 
     private function updateLastUsedAtThrottled(AbstractMcpOAuthGrant $grant, DateTimeImmutable $now): void

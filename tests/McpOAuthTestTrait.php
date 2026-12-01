@@ -37,6 +37,8 @@ trait McpOAuthTestTrait
     protected const string UNKNOWN_REQUEST_ID = '0123456789abcdef0123456789abcdef';
     protected const string TOKEN_API_PREFIX = '/token-api';
     protected const string FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
+    protected const string CLIENT_IP = '127.0.0.1';
+    protected const string OTHER_CLIENT_IP = '192.0.2.10';
 
     private const string GRANT_TABLE = 'mcp_oauth_grant';
 
@@ -180,6 +182,13 @@ trait McpOAuthTestTrait
             expiresIn: $body['expires_in'],
             refreshToken: $body['refresh_token'],
         );
+    }
+
+    protected function exhaustRateLimit(): void
+    {
+        self::getContainer()->get(McpOAuthTestConfiguration::RATE_LIMITER_SERVICE_ID)
+            ->create(self::CLIENT_IP)
+            ->consume(McpOAuthTestConfiguration::RATE_LIMIT);
     }
 
     protected function logout(): void

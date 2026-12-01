@@ -37,6 +37,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Mapper\McpOAuthAuthorizationRequestAdmMapper;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Notification\NoopMcpOAuthGrantNotifier;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
@@ -75,6 +76,7 @@ use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 
 final class AnzuSystemsAuthExtension extends Extension
 {
@@ -85,6 +87,7 @@ final class AnzuSystemsAuthExtension extends Extension
         'resource_name',
         'consent_url',
         'redis_service_id',
+        'rate_limiter',
     ];
 
     /**
@@ -339,6 +342,9 @@ final class AnzuSystemsAuthExtension extends Extension
         if (false === class_exists(HttpClient::class)) {
             throw new InvalidArgumentException('The "mcp_oauth" config section requires the "symfony/http-client" package.');
         }
+        if (false === interface_exists(RateLimiterFactoryInterface::class)) {
+            throw new InvalidArgumentException('The "mcp_oauth" config section requires the "symfony/rate-limiter" package.');
+        }
         foreach (self::MCP_OAUTH_REQUIRED_OPTIONS as $option) {
             if (false === is_string($config[$option]) || StringHelper::isEmpty($config[$option])) {
                 throw new InvalidArgumentException(sprintf('Required %s at path "anzu_systems_auth.mcp_oauth.%s".', $option, $option));
@@ -407,6 +413,11 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setAutowired(true)
             ->setAutoconfigured(true)
             ->setArgument('$httpClient', new Reference($config['client_metadata']['http_client']))
+        ;
+
+        $container
+            ->register(McpOAuthRateLimiter::class)
+            ->setArgument('$rateLimiterFactory', new Reference($config['rate_limiter']))
         ;
 
         $container

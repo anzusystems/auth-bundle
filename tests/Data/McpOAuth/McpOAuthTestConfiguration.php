@@ -21,4 +21,6 @@ final class McpOAuthTestConfiguration
     public const string REDIS_PREFIX = 'authbundle_test_';
     public const string CLIENT_METADATA_CACHE_POOL = 'test.mcp_oauth_client_metadata.cache';
     public const string CLIENT_METADATA_HTTP_CLIENT = 'test.mcp_oauth_client_metadata_client';
+    public const string RATE_LIMITER_SERVICE_ID = 'test.mcp_oauth_rate_limiter';
+    public const int RATE_LIMIT = 50;
 }

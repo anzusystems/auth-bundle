@@ -121,7 +121,7 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         $requestId = $this->startAuthorizationRequest();
         $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
-        $this->requestJson(Request::METHOD_POST, sprintf(self::APPROVE_URI_FORMAT, $requestId), ['readTools' => null]);
+        $this->requestJson(method: Request::METHOD_POST, uri: sprintf(self::APPROVE_URI_FORMAT, $requestId), payload: ['readTools' => null]);
 
         self::assertResponseIsSuccessful();
         $request = $this->findRequest($requestId);
@@ -145,9 +145,9 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         $this->loginUser($userId);
 
         $this->requestJson(
-            Request::METHOD_POST,
-            sprintf(self::APPROVE_URI_FORMAT, $requestId),
-            ['readTools' => null, 'explicitReadTools' => [], 'writeTools' => $writeTools],
+            method: Request::METHOD_POST,
+            uri: sprintf(self::APPROVE_URI_FORMAT, $requestId),
+            payload: ['readTools' => null, 'explicitReadTools' => [], 'writeTools' => $writeTools],
         );
 
         self::assertResponseStatusCodeSame($expectedStatusCode);
@@ -195,7 +195,7 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         $requestId = $this->startAuthorizationRequest();
         $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
-        $response = $this->requestJson(Request::METHOD_POST, sprintf(self::APPROVE_URI_FORMAT, $requestId), $payload);
+        $response = $this->requestJson(method: Request::METHOD_POST, uri: sprintf(self::APPROVE_URI_FORMAT, $requestId), payload: $payload);
 
         self::assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
         $this->assertValidationErrors($response, $expectedValidationErrors);
@@ -227,7 +227,7 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         $this->approveRequest($requestId, UserFixtures::TOKEN_MANAGER_ID);
         $approvalHash = $this->findRequest($requestId)->approvalHash;
 
-        $response = $this->requestJson(Request::METHOD_POST, sprintf(self::APPROVE_URI_FORMAT, $requestId), []);
+        $response = $this->requestJson(method: Request::METHOD_POST, uri: sprintf(self::APPROVE_URI_FORMAT, $requestId), payload: []);
 
         self::assertResponseStatusCodeSame(Response::HTTP_CONFLICT);
         self::assertSame(McpOAuthRequestDecidedException::ERROR_MESSAGE, $response['error']);
@@ -251,7 +251,7 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         self::assertTrue($this->getRequestStore()->claimDecision($requestId));
         $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
-        $this->requestJson(Request::METHOD_POST, sprintf(self::APPROVE_URI_FORMAT, $requestId), []);
+        $this->requestJson(method: Request::METHOD_POST, uri: sprintf(self::APPROVE_URI_FORMAT, $requestId), payload: []);
 
         self::assertResponseStatusCodeSame(Response::HTTP_CONFLICT);
         $request = $this->findRequest($requestId);
@@ -291,7 +291,7 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         $requestId = $this->startAuthorizationRequest();
         $this->sendBearerToken($token);
 
-        $this->requestJson($method, self::TOKEN_API_PREFIX . sprintf($uriFormat, $requestId), Request::METHOD_POST === $method ? [] : null);
+        $this->requestJson(method: $method, uri: self::TOKEN_API_PREFIX . sprintf($uriFormat, $requestId), payload: Request::METHOD_POST === $method ? [] : null);
 
         self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
         self::assertTrue($this->findRequest($requestId)->decision->is(McpOAuthDecision::Pending));

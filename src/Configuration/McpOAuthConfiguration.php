@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Configuration;
 
+use AnzuSystems\CommonBundle\Helper\StringHelper;
 use InvalidArgumentException;
 
 final readonly class McpOAuthConfiguration
@@ -33,7 +34,7 @@ final readonly class McpOAuthConfiguration
      */
     public static function assertAllowedClientHosts(array $allowedClientHosts): void
     {
-        if (array_any($allowedClientHosts, static fn (mixed $host): bool => is_string($host) && '' !== trim($host))) {
+        if (array_any($allowedClientHosts, static fn (mixed $host): bool => is_string($host) && StringHelper::isNotEmpty(trim($host)))) {
             return;
         }
 

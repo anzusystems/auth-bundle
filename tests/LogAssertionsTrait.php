@@ -78,10 +78,10 @@ trait LogAssertionsTrait
             throw new LogicException(sprintf('Service "%s" is not an in-memory transport.', self::LOG_TRANSPORT_ID));
         }
 
-        return count(array_filter(
+        return array_filter(
             $transport->getSent(),
             static fn (Envelope $envelope): bool => $envelope->getMessage() instanceof AuditLogMessage,
-        ));
+        ) |> count(...);
     }
 
     private function getLogHandler(): TestHandler

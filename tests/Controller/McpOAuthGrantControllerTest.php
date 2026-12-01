@@ -229,26 +229,36 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
     }
 
-    #[DataProvider('tokenKindDataProvider')]
-    public function testGetToolsWithATokenIsForbidden(bool $personalAccessToken): void
+    #[DataProvider('tokenDataProvider')]
+    public function testTokenGetsNoToolsAndManagesNoConnections(bool $personalAccessToken, int $userId): void
     {
+        $grantId = $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
+        $this->grantManagePermission($userId);
         $token = $personalAccessToken
-            ? $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->token
-            : $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID)->accessToken;
+            ? $this->createToken($userId)->token
+            : $this->runAuthorizationFlow($userId)->accessToken;
         $this->sendBearerToken($token);
 
         $this->requestJson(Request::METHOD_GET, self::TOKEN_API_PREFIX . self::TOOLS_URI);
-
         self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
+
+        $this->requestJson(Request::METHOD_GET, self::TOKEN_API_PREFIX . sprintf(self::USER_URI_FORMAT, UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID));
+        self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
+
+        $this->requestJson(Request::METHOD_PATCH, self::TOKEN_API_PREFIX . sprintf(self::REVOKE_URI_FORMAT, $grantId));
+        self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
+        self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
     }
 
     /**
-     * @return iterable<string, array{bool}>
+     * @return iterable<string, array{bool, int}>
      */
-    public static function tokenKindDataProvider(): iterable
+    public static function tokenDataProvider(): iterable
     {
-        yield 'personal access token' => [true];
-        yield 'OAuth access token' => [false];
+        yield 'personal access token of a user with the permission' => [true, UserFixtures::TOKEN_MANAGER_ID];
+        yield 'personal access token of a super admin' => [true, UserFixtures::SUPER_ADMIN_ID];
+        yield 'OAuth access token of a user with the permission' => [false, UserFixtures::TOKEN_MANAGER_ID];
+        yield 'OAuth access token of a super admin' => [false, UserFixtures::SUPER_ADMIN_ID];
     }
 
     /**

@@ -28,7 +28,9 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
     private const string TEXT_UNSUPPORTED_CLIENT = 'The application is not supported or sent an invalid return address.';
     private const string TEXT_REQUEST_EXPIRED = 'The connection request expired. Start the connection in the application again.';
     private const string TEXT_BROWSER_MISMATCH = 'The connection was started in another browser. Start it again in this browser.';
+    private const string TEXT_TOO_MANY_REQUESTS = 'There were too many connection attempts from this network. Try again in a few minutes.';
     private const string HEX_64_PATTERN = '~^[0-9a-f]{64}$~';
+    private const string WRONG_APPROVAL = '0000000000000000000000000000000000000000000000000000000000000000';
 
     /**
      * @param array<string, string|null> $query
@@ -175,6 +177,13 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         yield 'redirect_uri not registered' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123/other']];
         yield 'redirect_uri of another host' => [[McpOAuthParameters::REDIRECT_URI => 'https://other.example.com/callback']];
         yield 'redirect_uri with a fragment' => [[McpOAuthParameters::REDIRECT_URI => self::LOOPBACK_REDIRECT_URI . '#fragment']];
+        yield 'loopback redirect_uri with userinfo' => [[McpOAuthParameters::REDIRECT_URI => 'http://user@localhost:43123/callback']];
+        yield 'registered redirect_uri over http off the loopback' => [
+            [
+                McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
+                McpOAuthParameters::REDIRECT_URI => McpOAuthClientMetadataMockClientCallback::WEB_HTTP_REDIRECT_URI,
+            ],
+        ];
         yield 'registered redirect_uri with a custom scheme' => [
             [
                 McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
@@ -277,9 +286,21 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         );
     }
 
+    public function testRequestsOverTheRateLimitShowAnErrorPage(): void
+    {
+        $this->exhaustRateLimit();
+
+        $this->assertRateLimitPage($this->startAuthorization());
+        $this->requestComplete(self::UNKNOWN_REQUEST_ID, self::WRONG_APPROVAL);
+        $this->assertRateLimitPage(self::$client->getResponse());
+
+        self::$client->setServerParameter('REMOTE_ADDR', self::OTHER_CLIENT_IP);
+        self::assertSame(Response::HTTP_FOUND, $this->startAuthorization()->getStatusCode());
+    }
+
     public function testCompleteUnknownRequest(): void
     {
-        $this->requestComplete(self::UNKNOWN_REQUEST_ID, str_repeat('0', 64));
+        $this->requestComplete(self::UNKNOWN_REQUEST_ID, self::WRONG_APPROVAL);
 
         $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
     }
@@ -288,9 +309,9 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
     {
         $requestId = $this->startAuthorizationRequest();
 
-        $this->requestComplete($requestId, str_repeat('0', 64));
+        $this->requestComplete($requestId, self::WRONG_APPROVAL);
         $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
-        $this->requestComplete($requestId, str_repeat('0', 64));
+        $this->requestComplete($requestId, self::WRONG_APPROVAL);
         $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
     }
 
@@ -308,7 +329,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         }
         $approval = $keepApproval ? (string) $query['approval'] : null;
         if ($wrongApproval) {
-            $approval = str_repeat('0', 64);
+            $approval = self::WRONG_APPROVAL;
         }
 
         $this->requestComplete($requestId, $approval);
@@ -412,6 +433,15 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
 
         return $query;
+    }
+
+    private function assertRateLimitPage(Response $response): void
+    {
+        self::assertSame(Response::HTTP_TOO_MANY_REQUESTS, $response->getStatusCode());
+        self::assertGreaterThan(0, (int) $response->headers->get('Retry-After'));
+        self::assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        self::assertStringContainsString(self::TEXT_TOO_MANY_REQUESTS, (string) $response->getContent());
+        self::assertEmpty($response->headers->getCookies());
     }
 
     private function assertErrorPage(string $expectedText): void

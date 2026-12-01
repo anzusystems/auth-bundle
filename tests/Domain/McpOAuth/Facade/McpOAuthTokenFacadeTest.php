@@ -14,6 +14,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthTokenResponseDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthCodeStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
@@ -76,7 +77,7 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
         $tokens = $this->exchangeCode();
 
         self::assertSame($lifetime, $tokens->expiresIn);
-        $ttl = $this->getRedis()->ttl('mcp_oauth_access_token:' . AbstractMcpOAuthGrant::hashToken($tokens->accessToken));
+        $ttl = $this->getRedis()->ttl(McpOAuthAccessTokenStore::KEY_PREFIX . AbstractMcpOAuthGrant::hashToken($tokens->accessToken));
         self::assertGreaterThan(0, $ttl);
         self::assertLessThanOrEqual($lifetime, $ttl);
     }

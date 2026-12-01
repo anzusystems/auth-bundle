@@ -16,6 +16,7 @@ enum McpOAuthPageError: string implements EnumInterface
     case RequestExpired = 'requestExpired';
     case BrowserMismatch = 'browserMismatch';
     case Unavailable = 'unavailable';
+    case TooManyRequests = 'tooManyRequests';
 
     public const Default = self::RequestExpired;
 
@@ -23,6 +24,7 @@ enum McpOAuthPageError: string implements EnumInterface
     {
         return match ($this) {
             self::Unavailable => Response::HTTP_SERVICE_UNAVAILABLE,
+            self::TooManyRequests => Response::HTTP_TOO_MANY_REQUESTS,
             self::UnsupportedClient, self::RequestExpired, self::BrowserMismatch => Response::HTTP_BAD_REQUEST,
         };
     }

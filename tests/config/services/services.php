@@ -25,11 +25,14 @@ use Doctrine\Persistence\ManagerRegistry;
 use Redis;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\RateLimiter\RateLimiterFactory;
+use Symfony\Component\RateLimiter\Storage\InMemoryStorage;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 return static function (ContainerConfigurator $configurator): void {
+    // env(csv:...) keeps the space after a comma, so the web client checks that the allowed hosts are trimmed.
     $configurator->parameters()
-        ->set('env(' . McpOAuthTestConfiguration::ALLOWED_HOSTS_ENV . ')', implode(',', McpOAuthClientMetadataMockClientCallback::ALLOWED_HOSTS))
+        ->set('env(' . McpOAuthTestConfiguration::ALLOWED_HOSTS_ENV . ')', implode(', ', McpOAuthClientMetadataMockClientCallback::ALLOWED_HOSTS))
     ;
 
     $services = $configurator->services();
@@ -49,6 +52,19 @@ return static function (ContainerConfigurator $configurator): void {
 
     // A framework array pool is cleared by kernel.reset before every request, a filesystem pool keeps the previous run.
     $services->set(McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL, ArrayAdapter::class);
+
+    // One authorization flow takes three requests, so the limit lets every test through and a test exhausts it itself.
+    // The in-memory storage lives as long as the kernel of one test and has no kernel.reset tag.
+    $services->set(McpOAuthTestConfiguration::RATE_LIMITER_SERVICE_ID, RateLimiterFactory::class)
+        ->arg('$config', [
+            'id' => McpOAuthTestConfiguration::RATE_LIMITER_SERVICE_ID,
+            'policy' => 'fixed_window',
+            'limit' => McpOAuthTestConfiguration::RATE_LIMIT,
+            'interval' => '1 hour',
+        ])
+        ->arg('$storage', inline_service(InMemoryStorage::class))
+        ->public()
+    ;
 
     $services->set(McpOAuthClientMetadataMockClientCallback::class)
         ->public()

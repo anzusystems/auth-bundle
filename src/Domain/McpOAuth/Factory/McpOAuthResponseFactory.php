@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Factory;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthPageException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRateLimitException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRedirectException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthPageError;
@@ -31,6 +32,7 @@ final readonly class McpOAuthResponseFactory
     private const string HEADER_RETRY_AFTER = 'Retry-After';
     private const string PRAGMA_NO_CACHE = 'no-cache';
     private const int METADATA_MAX_AGE_SECONDS = 300;
+    private const array CACHE_NO_STORE = ['no_store' => true];
 
     public function __construct(
         private Environment $twig,
@@ -70,7 +72,7 @@ final readonly class McpOAuthResponseFactory
     public function createRedirectResponse(string $url): RedirectResponse
     {
         $response = new RedirectResponse($url);
-        $response->setCache(['no_store' => true]);
+        $response->setCache(self::CACHE_NO_STORE);
 
         return $response;
     }
@@ -88,14 +90,18 @@ final readonly class McpOAuthResponseFactory
 
     public function createPageErrorResponse(McpOAuthPageException $exception): Response
     {
-        $response = new Response(
-            content: $this->twig->render(self::ERROR_TEMPLATE, ['pageError' => $exception->pageError->toString()]),
-            status: $exception->pageError->getStatusCode(),
-        );
-        $response->setCache(['no_store' => true]);
+        $response = $this->createPageResponse($exception->pageError);
         if ($exception->pageError->is(McpOAuthPageError::Unavailable)) {
             $response->headers->set(self::HEADER_RETRY_AFTER, (string) self::RETRY_AFTER_SECONDS);
         }
+
+        return $response;
+    }
+
+    public function createPageRateLimitResponse(McpOAuthRateLimitException $exception): Response
+    {
+        $response = $this->createPageResponse(McpOAuthPageError::TooManyRequests);
+        $response->headers->set(self::HEADER_RETRY_AFTER, (string) $exception->retryAfterSeconds);
 
         return $response;
     }
@@ -127,6 +133,20 @@ final readonly class McpOAuthResponseFactory
     /**
      * @throws SerializerException
      */
+    public function createTokenRateLimitResponse(McpOAuthRateLimitException $exception): JsonResponse
+    {
+        $response = $this->createJsonResponse(
+            data: new McpOAuthErrorResponseDto(error: McpOAuthException::ERROR_TEMPORARILY_UNAVAILABLE, errorDescription: $exception->getMessage()),
+            status: Response::HTTP_TOO_MANY_REQUESTS,
+        );
+        $response->headers->set(self::HEADER_RETRY_AFTER, (string) $exception->retryAfterSeconds);
+
+        return $this->withoutTokenCaching($response);
+    }
+
+    /**
+     * @throws SerializerException
+     */
     public function createServerErrorResponse(): JsonResponse
     {
         return $this->createTokenErrorResponse(new McpOAuthTokenException(McpOAuthException::ERROR_SERVER_ERROR));
@@ -144,9 +164,20 @@ final readonly class McpOAuthResponseFactory
         );
     }
 
+    private function createPageResponse(McpOAuthPageError $pageError): Response
+    {
+        $response = new Response(
+            content: $this->twig->render(self::ERROR_TEMPLATE, ['pageError' => $pageError->toString()]),
+            status: $pageError->getStatusCode(),
+        );
+        $response->setCache(self::CACHE_NO_STORE);
+
+        return $response;
+    }
+
     private function withoutTokenCaching(JsonResponse $response): JsonResponse
     {
-        $response->setCache(['no_store' => true]);
+        $response->setCache(self::CACHE_NO_STORE);
         $response->headers->set(self::HEADER_PRAGMA, self::PRAGMA_NO_CACHE);
 
         return $response;

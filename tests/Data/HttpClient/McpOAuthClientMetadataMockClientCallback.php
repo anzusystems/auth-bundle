@@ -9,27 +9,31 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthClientMetadataMockClientCallback
 {
-    public const array ALLOWED_HOSTS = ['client.example.com', 'web.example.com'];
+    public const string CLIENT_HOST = 'client.example.com';
+    public const string WEB_CLIENT_HOST = 'web.example.com';
+    public const array ALLOWED_HOSTS = [self::CLIENT_HOST, self::WEB_CLIENT_HOST];
 
-    public const string LOOPBACK_CLIENT_ID = 'https://client.example.com/oauth/client-metadata';
+    public const string LOOPBACK_CLIENT_ID = self::CLIENT_URL_PREFIX . 'client-metadata';
     public const string LOOPBACK_CLIENT_NAME = 'Example Client';
     public const string LOCALHOST_REDIRECT_URI = 'http://localhost/callback';
     public const string LOOPBACK_IP_REDIRECT_URI = 'http://127.0.0.1/callback';
-    public const string WEB_CLIENT_ID = 'https://web.example.com/oauth/client-metadata';
-    public const string WEB_CLIENT_HOST = 'web.example.com';
-    public const string WEB_REDIRECT_URI = 'https://web.example.com/callback';
-    public const string WRONG_CLIENT_ID_URL = 'https://client.example.com/oauth/wrong-client-id';
-    public const string CLIENT_SECRET_URL = 'https://client.example.com/oauth/client-secret';
-    public const string TOO_LARGE_URL = 'https://client.example.com/oauth/too-large';
-    public const string NOT_FOUND_URL = 'https://client.example.com/oauth/not-found';
-    public const string HTML_URL = 'https://client.example.com/oauth/html';
-    public const string REDIRECT_URL = 'https://client.example.com/oauth/redirect';
-    public const string TOO_LARGE_DECLARED_URL = 'https://client.example.com/oauth/too-large-declared';
-    public const string NON_STRING_REDIRECT_URI_URL = 'https://client.example.com/oauth/non-string-redirect-uri';
-    public const string MIXED_CLIENT_ID = 'https://client.example.com/oauth/mixed-redirect-uris';
+    public const string WEB_CLIENT_ID = 'https://' . self::WEB_CLIENT_HOST . '/oauth/client-metadata';
+    public const string WEB_REDIRECT_URI = 'https://' . self::WEB_CLIENT_HOST . '/callback';
+    public const string WEB_HTTP_REDIRECT_URI = 'http://' . self::WEB_CLIENT_HOST . '/callback';
+    public const string WRONG_CLIENT_ID_URL = self::CLIENT_URL_PREFIX . 'wrong-client-id';
+    public const string CLIENT_SECRET_URL = self::CLIENT_URL_PREFIX . 'client-secret';
+    public const string TOO_LARGE_URL = self::CLIENT_URL_PREFIX . 'too-large';
+    public const string NOT_FOUND_URL = self::CLIENT_URL_PREFIX . 'not-found';
+    public const string HTML_URL = self::CLIENT_URL_PREFIX . 'html';
+    public const string REDIRECT_URL = self::CLIENT_URL_PREFIX . 'redirect';
+    public const string TOO_LARGE_DECLARED_URL = self::CLIENT_URL_PREFIX . 'too-large-declared';
+    public const string NON_STRING_REDIRECT_URI_URL = self::CLIENT_URL_PREFIX . 'non-string-redirect-uri';
+    public const string MIXED_CLIENT_ID = self::CLIENT_URL_PREFIX . 'mixed-redirect-uris';
     public const string CUSTOM_SCHEME_REDIRECT_URI = 'example-editor://client/callback';
     public const string LOOPBACK_IP_ROOT_REDIRECT_URI = 'http://127.0.0.1/';
     public const string LOCALHOST_WITHOUT_PATH_REDIRECT_URI = 'http://localhost';
+
+    private const string CLIENT_URL_PREFIX = 'https://' . self::CLIENT_HOST . '/oauth/';
 
     private const int TOO_LARGE_BYTES = 6_144;
     private const string CONTENT_TYPE_JSON = 'application/json';
@@ -88,6 +92,7 @@ final class McpOAuthClientMetadataMockClientCallback
                     self::CUSTOM_SCHEME_REDIRECT_URI,
                     self::LOOPBACK_IP_ROOT_REDIRECT_URI,
                     self::LOCALHOST_WITHOUT_PATH_REDIRECT_URI,
+                    self::WEB_HTTP_REDIRECT_URI,
                 ],
             ]),
             self::HTML_URL => new MockResponse('<html></html>', [

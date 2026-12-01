@@ -23,6 +23,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\HttpClient\McpOAuthClientMetadataClient;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
@@ -70,6 +71,7 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         'resource_name' => 'Example',
         'consent_url' => 'https://admin.example.com/consent/{requestId}',
         'redis_service_id' => 'AppRedis',
+        'rate_limiter' => 'limiter.mcp_oauth',
         'client_metadata' => [
             'allowed_hosts' => ['client.example.com'],
         ],
@@ -189,6 +191,7 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
             McpOAuthResponseFactory::class,
             McpOAuthClientMetadataClient::class,
             McpOAuthClientResolver::class,
+            McpOAuthRateLimiter::class,
             McpOAuthAuthorizationRequestStore::class,
             McpOAuthCodeStore::class,
             McpOAuthAccessTokenStore::class,
@@ -221,6 +224,7 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         self::assertSame('AppRedis', (string) $this->configuration->getDefinition(McpOAuthCodeStore::class)->getArgument('$redis'));
         self::assertSame('cache.app', (string) $this->configuration->getDefinition(McpOAuthClientResolver::class)->getArgument('$cache'));
         self::assertSame('http_client', (string) $this->configuration->getDefinition(McpOAuthClientMetadataClient::class)->getArgument('$httpClient'));
+        self::assertSame('limiter.mcp_oauth', (string) $this->configuration->getDefinition(McpOAuthRateLimiter::class)->getArgument('$rateLimiterFactory'));
     }
 
     /**
@@ -257,7 +261,7 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
             InvalidArgumentException::class,
             '"personal_access_token" section to be enabled',
         ];
-        foreach (['entity_class', 'issuer', 'resource_route', 'resource_name', 'consent_url', 'redis_service_id'] as $option) {
+        foreach (['entity_class', 'issuer', 'resource_route', 'resource_name', 'consent_url', 'redis_service_id', 'rate_limiter'] as $option) {
             $config = self::MCP_OAUTH_CONFIG;
             unset($config[$option]);
 

@@ -19,7 +19,7 @@ final readonly class McpOAuthSecretFactory
      */
     public function createRequestId(): string
     {
-        return bin2hex(random_bytes(self::REQUEST_ID_BYTES));
+        return random_bytes(self::REQUEST_ID_BYTES) |> bin2hex(...);
     }
 
     /**
@@ -67,6 +67,6 @@ final readonly class McpOAuthSecretFactory
      */
     private function createSecret(): string
     {
-        return bin2hex(random_bytes(self::SECRET_BYTES));
+        return random_bytes(self::SECRET_BYTES) |> bin2hex(...);
     }
 }

@@ -264,7 +264,7 @@ final readonly class McpOAuthTokenFacade
 
     private function isCodeVerifierMatching(McpOAuthCodeDto $code, string $codeVerifier): bool
     {
-        $challenge = new JoseEncoder()->base64UrlEncode(hash(algo: 'sha256', data: $codeVerifier, binary: true));
+        $challenge = hash(algo: 'sha256', data: $codeVerifier, binary: true) |> new JoseEncoder()->base64UrlEncode(...);
 
         return hash_equals($code->codeChallenge, $challenge);
     }

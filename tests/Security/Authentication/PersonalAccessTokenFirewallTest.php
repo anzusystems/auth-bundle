@@ -36,7 +36,7 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
                 'writeTools' => [ExampleTool::WRITE],
                 'explicitToolNames' => [ExampleTool::EXPLICIT_READ],
             ],
-            json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR),
+            json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR),
         );
     }
 
@@ -57,7 +57,7 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         $response = $this->requestMcpEndpoint($token->token);
 
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
-        $body = json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        $body = json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR);
         self::assertSame([], $body['readTools']);
         self::assertSame([], $body['writeTools']);
         self::assertSame([], $body['explicitToolNames']);

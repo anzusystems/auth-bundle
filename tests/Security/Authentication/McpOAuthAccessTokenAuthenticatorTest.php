@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Security\Authentication;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
@@ -17,6 +18,7 @@ use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RedisException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -28,6 +30,8 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     private const string WWW_AUTHENTICATE = 'Bearer resource_metadata="' . McpOAuthTestConfiguration::ISSUER
         . '/.well-known/oauth-protected-resource/mcp", scope="mcp"';
     private const string INVALID_TOKEN = ', error="invalid_token"';
+    private const string CLOSED_REDIS_HOST = '127.0.0.1';
+    private const int CLOSED_REDIS_PORT = 1;
 
     #[DataProvider('missingTokenDataProvider')]
     public function testMissingTokenStartsTheOAuthFlow(?string $authorization): void
@@ -98,6 +102,17 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get('WWW-Authenticate'));
     }
 
+    public function testUnavailableRedisAsksTheClientToRetry(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $this->connectRedisToAClosedPort();
+
+        $response = $this->requestMcpEndpoint($tokens->accessToken);
+
+        self::assertSame(Response::HTTP_SERVICE_UNAVAILABLE, $response->getStatusCode());
+        self::assertSame((string) McpOAuthResponseFactory::RETRY_AFTER_SECONDS, $response->headers->get('Retry-After'));
+    }
+
     public function testPersonalAccessTokenKeepsItsOwnAnswer(): void
     {
         $response = $this->requestMcpEndpoint(AbstractPersonalAccessToken::TOKEN_PREFIX . str_repeat('0', 64));
@@ -133,7 +148,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
                 'writeTools' => $writeTools,
                 'explicitToolNames' => $explicitReadTools,
             ],
-            json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR),
+            json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR),
         );
         self::assertEqualsWithDelta(
             new DateTimeImmutable()->getTimestamp(),
@@ -174,7 +189,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
         self::assertSame(
             $expectedWriteTools,
-            json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR)['writeTools'],
+            json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR)['writeTools'],
         );
     }
 
@@ -201,5 +216,19 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         yield 'some read tools' => [[ExampleTool::READ], [], []];
         yield 'an explicit read tool' => [[], [ExampleTool::EXPLICIT_READ], []];
         yield 'a write tool' => [null, [], [ExampleTool::WRITE]];
+    }
+
+    /**
+     * phpredis reconnects by itself after close(), so only a host that refuses the connection fails every command.
+     */
+    private function connectRedisToAClosedPort(): void
+    {
+        try {
+            self::getContainer()->get(McpOAuthTestConfiguration::REDIS_SERVICE_ID)->connect(host: self::CLOSED_REDIS_HOST, port: self::CLOSED_REDIS_PORT);
+        } catch (RedisException) {
+            return;
+        }
+
+        self::fail('The Redis connection to a closed port succeeded.');
     }
 }

@@ -239,6 +239,8 @@ anzu_systems_auth:
     consent_url: https://admin.example.com/mcp-oauth/authorize/{requestId}
     # Redis connection of the host for requests, codes and access tokens.
     redis_service_id: AppRedis
+    # Rate limiter factory of the host, one limit per client IP (see Rate limit below).
+    rate_limiter: limiter.mcp_oauth
     access_token_lifetime: 3600       # seconds
     refresh_token_lifetime: 2592000   # seconds after the last refresh
     grant_lifetime: 7776000           # seconds after the consent, then the user connects again
@@ -256,6 +258,27 @@ over `https` on port 443 from an allowed host, without redirects, within 5 secon
 `client_id` must be its own URL, `redirect_uris` must be a non-empty list of strings, `token_endpoint_auth_method` must
 be missing or `none`, and `grant_types`, if present, must contain `authorization_code`. The requested `redirect_uri` must
 be one of `redirect_uris` and use `https`, or `http` on a loopback host, where its port may differ.
+
+### Rate limit
+
+`/oauth/authorize`, `/oauth/authorize/complete` and `/oauth/token` take one token per request from the limiter of
+`rate_limiter`, keyed by the client IP (`Request::getClientIp()`, so behind a proxy configure the trusted proxies). The
+option is required and takes the id of any `RateLimiterFactoryInterface` service, usually one from the framework
+config (it requires `symfony/rate-limiter`):
+
+```yaml
+framework:
+  rate_limiter:
+    mcp_oauth:
+      policy: sliding_window
+      limit: 300
+      interval: '1 minute'
+```
+
+The token requests of a web client come from the servers of its vendor, so many users share one IP there; set the
+limit with that in mind. Over the limit a page answers 429 with the error page (`tooManyRequests`) and `/oauth/token`
+answers 429 with `{"error": "temporarily_unavailable"}`, both with `Retry-After` in seconds. The metadata routes are not
+limited.
 
 ### Security
 
@@ -318,7 +341,8 @@ Approve and deny answer 404 for an unknown or expired request and 409 for a deci
 The HTML error pages of `/oauth/authorize` and `/oauth/authorize/complete` come from
 `@AnzuSystemsAuth/McpOAuth/error.html.twig` in English. Override it in
 `templates/bundles/AnzuSystemsAuthBundle/McpOAuth/error.html.twig` to translate it. The template gets one variable,
-`pageError`, a value of `McpOAuthPageError` (`unsupportedClient`, `requestExpired`, `browserMismatch`, `unavailable`).
+`pageError`, a value of `McpOAuthPageError` (`unsupportedClient`, `requestExpired`, `browserMismatch`, `unavailable`,
+`tooManyRequests`).
 
 ### Deleting a user
 
@@ -362,6 +386,7 @@ anzu_systems_common:
       auth_mcp:
         connect:
         connectWithWriteTools:
+        manageConnections:
     translation:
       subjects:
         auth_mcp:

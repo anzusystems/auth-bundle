@@ -34,6 +34,7 @@ final readonly class McpOAuthClientResolver
 
     /**
      * @throws McpOAuthPageException
+     * @throws InvalidArgumentException
      */
     public function resolveByClientId(string $clientId): McpOAuthClientMetadataDto
     {
@@ -41,14 +42,10 @@ final readonly class McpOAuthClientResolver
             throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient);
         }
 
-        try {
-            $client = $this->cache->get(
-                self::CACHE_KEY_PREFIX . hash('sha256', $clientId),
-                fn (ItemInterface $item): ?McpOAuthClientMetadataDto => $this->fetchValidClientMetadata(item: $item, clientId: $clientId),
-            );
-        } catch (InvalidArgumentException $exception) {
-            throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient, $exception);
-        }
+        $client = $this->cache->get(
+            self::CACHE_KEY_PREFIX . hash('sha256', $clientId),
+            fn (ItemInterface $item): ?McpOAuthClientMetadataDto => $this->fetchValidClientMetadata(item: $item, clientId: $clientId),
+        );
 
         return $client ?? throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient);
     }
@@ -82,9 +79,14 @@ final readonly class McpOAuthClientResolver
             return false;
         }
 
+        $allowedHosts = array_map(
+            static fn (string $allowedHost): string => trim($allowedHost) |> strtolower(...),
+            $this->configuration->allowedClientHosts,
+        );
+
         return StringHelper::isSame(strtolower($scheme), McpOAuthRedirectUriChecker::SCHEME_HTTPS)
             && self::HTTPS_PORT === $port
-            && in_array(needle: strtolower($host), haystack: array_map(strtolower(...), $this->configuration->allowedClientHosts), strict: true);
+            && in_array(needle: strtolower($host), haystack: $allowedHosts, strict: true);
     }
 
     /**

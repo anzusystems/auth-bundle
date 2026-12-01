@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
+use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
@@ -22,6 +23,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     private const string URI = '/mcp-oauth-grant';
     private const string TOOLS_URI = self::URI . '/tools';
     private const string REVOKE_URI_FORMAT = self::URI . '/%d/revoke';
+    private const string USER_URI_FORMAT = self::URI . '/user/%d';
     private const int UNKNOWN_GRANT_ID = 999_999;
 
     public function testGetListReturnsOwnActiveGrants(): void
@@ -112,8 +114,54 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     public static function revokeNotFoundDataProvider(): iterable
     {
         yield 'grant of another user' => [UserFixtures::TOKEN_MANAGER_ID, false];
-        yield 'grant of another user by a super admin' => [UserFixtures::SUPER_ADMIN_ID, false];
         yield 'unknown grant' => [UserFixtures::TOKEN_MANAGER_ID, true];
+    }
+
+    #[DataProvider('managerDataProvider')]
+    public function testRevokeGrantOfAnotherUserWithManagePermission(int $userId): void
+    {
+        $grantId = $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
+        $this->grantManagePermission($userId);
+        $this->loginUser($userId);
+
+        $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
+
+        self::assertResponseIsSuccessful();
+        self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
+        $this->assertAuditLogSent();
+    }
+
+    #[DataProvider('managerDataProvider')]
+    public function testGetListByUserReturnsActiveGrantsOfThatUser(int $userId): void
+    {
+        $grantId = $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
+        $this->stampGrant($this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID), ['revoked_at' => new DateTimeImmutable('-1 hour')]);
+        $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
+        $this->grantManagePermission($userId);
+        $this->loginUser($userId);
+
+        $response = $this->requestJson(Request::METHOD_GET, sprintf(self::USER_URI_FORMAT, UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID));
+
+        self::assertResponseIsSuccessful();
+        self::assertSame([$grantId], array_column($response, 'id'));
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function managerDataProvider(): iterable
+    {
+        yield 'user with the permission' => [UserFixtures::TOKEN_MANAGER_ID];
+        yield 'super admin' => [UserFixtures::SUPER_ADMIN_ID];
+    }
+
+    public function testGetListByUserWithoutPermissionIsForbidden(): void
+    {
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
+
+        $this->requestJson(Request::METHOD_GET, sprintf(self::USER_URI_FORMAT, UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID));
+
+        self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
     }
 
     #[DataProvider('withoutLoginDataProvider')]
@@ -131,6 +179,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     {
         yield 'get_list' => [Request::METHOD_GET, self::URI];
         yield 'get_tools' => [Request::METHOD_GET, self::TOOLS_URI];
+        yield 'get_list_by_user' => [Request::METHOD_GET, sprintf(self::USER_URI_FORMAT, UserFixtures::TOKEN_MANAGER_ID)];
         yield 'revoke' => [Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, self::UNKNOWN_GRANT_ID)];
     }
 
@@ -208,6 +257,17 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     private static function createTool(string $name, bool $writeTool, bool $explicitGrant): array
     {
         return ['name' => $name, 'writeTool' => $writeTool, 'category' => ExampleTool::CATEGORY, 'explicitGrant' => $explicitGrant];
+    }
+
+    private function grantManagePermission(int $userId): void
+    {
+        if (UserFixtures::SUPER_ADMIN_ID === $userId) {
+            return;
+        }
+        $this->replaceOwnPermissions($userId, [
+            McpPermission::MCP_CONNECT => Grant::ALLOW,
+            McpPermission::MCP_MANAGE_CONNECTIONS => Grant::ALLOW,
+        ]);
     }
 
     private function createGrantId(int $userId): int

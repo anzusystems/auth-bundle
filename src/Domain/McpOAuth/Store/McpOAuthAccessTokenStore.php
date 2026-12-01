@@ -34,6 +34,14 @@ final readonly class McpOAuthAccessTokenStore
     /**
      * @throws RedisException
      */
+    public function delete(string $tokenHash): void
+    {
+        $this->redis->del(self::KEY_PREFIX . $tokenHash);
+    }
+
+    /**
+     * @throws RedisException
+     */
     public function findGrantIdByTokenHash(string $tokenHash): ?int
     {
         $value = $this->redis->get(self::KEY_PREFIX . $tokenHash);

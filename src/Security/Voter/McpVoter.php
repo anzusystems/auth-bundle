@@ -37,6 +37,7 @@ final class McpVoter extends AbstractVoter
         return [
             McpPermission::MCP_CONNECT,
             McpPermission::MCP_CONNECT_WITH_WRITE_TOOLS,
+            McpPermission::MCP_MANAGE_CONNECTIONS,
         ];
     }
 }

@@ -44,7 +44,19 @@ final class McpOAuthGrantController extends AbstractAnzuApiController
     #[OAResponse([AbstractMcpOAuthGrant::class]), OAResponseUnauthorized]
     public function getList(): JsonResponse
     {
-        return $this->okResponse($this->grantRepository->findAllActiveByUser($this->getUser(), AnzuApp::date()));
+        return $this->okResponse($this->grantRepository->findAllActiveByUserId((int) $this->getUser()->getId(), AnzuApp::date()));
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    #[Route('/user/{userId}', name: 'get_list_by_user', requirements: ['userId' => Requirement::POSITIVE_INT], methods: [Request::METHOD_GET])]
+    #[OAParameterPath('userId'), OAResponse([AbstractMcpOAuthGrant::class]), OAResponseUnauthorized, OAResponseForbidden]
+    public function getListByUser(int $userId): JsonResponse
+    {
+        $this->denyAccessUnlessGranted(McpPermission::MCP_MANAGE_CONNECTIONS);
+
+        return $this->okResponse($this->grantRepository->findAllActiveByUserId($userId, AnzuApp::date()));
     }
 
     /**
@@ -72,8 +84,13 @@ final class McpOAuthGrantController extends AbstractAnzuApiController
     public function revoke(Request $request, int $id): JsonResponse
     {
         AnzuApp::throwOnReadOnlyMode();
-        // No permission: a user sees and disconnects only own connections, also after losing auth_mcp_connect.
-        $grant = $this->grantRepository->findOneByIdAndUser($id, $this->getUser()) ?? throw $this->createNotFoundException();
+        // No permission for own connections: a user disconnects them also after losing auth_mcp_connect.
+        $grant = $this->isGranted(McpPermission::MCP_MANAGE_CONNECTIONS)
+            ? $this->grantRepository->find($id)
+            : $this->grantRepository->findOneByIdAndUser($id, $this->getUser());
+        if (null === $grant) {
+            throw $this->createNotFoundException();
+        }
         AuditLogResourceHelper::setResourceByEntity(request: $request, entity: $grant);
 
         return $this->okResponse($this->grantFacade->revoke($grant));

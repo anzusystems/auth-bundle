@@ -39,6 +39,23 @@ final class McpOAuthGrantManager extends AbstractManager
         return $grant;
     }
 
+    /**
+     * An update query, not a flush: the flush would raise the locking version and fail a refresh running meanwhile.
+     * The loaded entity keeps its value, otherwise any later flush of the request would write the grant after all.
+     */
+    public function updateLastUsedAt(AbstractMcpOAuthGrant $grant, DateTimeImmutable $lastUsedAt): void
+    {
+        $this->entityManager->createQueryBuilder()
+            ->update($grant::class, 'mcpOAuthGrant')
+            ->set('mcpOAuthGrant.lastUsedAt', ':lastUsedAt')
+            ->where('mcpOAuthGrant.id = :id')
+            ->setParameter('lastUsedAt', $lastUsedAt)
+            ->setParameter('id', $grant->getId())
+            ->getQuery()
+            ->execute()
+        ;
+    }
+
     public function revoke(AbstractMcpOAuthGrant $grant, bool $flush = true): AbstractMcpOAuthGrant
     {
         $this->trackModification($grant);

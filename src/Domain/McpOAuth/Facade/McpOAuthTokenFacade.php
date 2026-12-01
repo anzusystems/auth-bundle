@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Facade;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
@@ -38,6 +39,8 @@ final readonly class McpOAuthTokenFacade
     public const int REFRESH_TOKEN_REUSE_GRACE_SECONDS = 60;
     public const string LOG_MESSAGE_GRANT_CREATED = 'MCP OAuth connection created.';
     public const string LOG_MESSAGE_GRANT_REVOKED_ON_REUSE = 'MCP OAuth connection revoked: a rotated refresh token was used again after the grace period.';
+    public const string LOG_MESSAGE_REFRESH_RACE_LOST = 'MCP OAuth refresh refused: another refresh of the connection rotated the token at the same time.';
+    public const string LOG_MESSAGE_REUSED_IN_GRACE = 'MCP OAuth refresh refused: a rotated refresh token was used again within the grace period.';
 
     private const string CODE_VERIFIER_PATTERN = '~^[A-Za-z0-9\-._\~]{43,128}$~';
 
@@ -55,6 +58,7 @@ final readonly class McpOAuthTokenFacade
         private McpOAuthCodeStore $codeStore,
         private McpOAuthAccessTokenStore $accessTokenStore,
         private McpOAuthUsedRefreshTokenStore $usedRefreshTokenStore,
+        private McpOAuthGrantNotifierInterface $grantNotifier,
         private CurrentAnzuUserProvider $currentUserProvider,
         private EntityManagerInterface $entityManager,
         private LoggerInterface $logger,
@@ -146,6 +150,7 @@ final readonly class McpOAuthTokenFacade
             'explicitReadTools' => $grant->getExplicitReadTools(),
             'writeTools' => $grant->getWriteTools(),
         ]);
+        $this->grantNotifier->notifyCreated($grant);
 
         return $this->createTokenResponse($accessToken, $refreshToken);
     }
@@ -182,8 +187,10 @@ final readonly class McpOAuthTokenFacade
         $this->currentUserProvider->setCurrentUser($user);
 
         $accessToken = $this->secretFactory->createAccessToken();
+        $accessTokenHash = AbstractMcpOAuthGrant::hashToken($accessToken);
         $refreshToken = $this->secretFactory->createRefreshToken();
-        $this->accessTokenStore->create(AbstractMcpOAuthGrant::hashToken($accessToken), $grant);
+        // Redis before the rotation: when Redis fails, the client still holds a refresh token that works.
+        $this->accessTokenStore->create($accessTokenHash, $grant);
         $this->usedRefreshTokenStore->create(tokenHash: $refreshTokenHash, grant: $grant, rotatedAt: $now);
         try {
             $this->grantManager->rotateRefreshToken(
@@ -193,6 +200,9 @@ final readonly class McpOAuthTokenFacade
             );
         } catch (OptimisticLockException $exception) {
             // Two refreshes of one client raced; the other one rotated the token, so the grant stays.
+            $this->accessTokenStore->delete($accessTokenHash);
+            $this->logger->info(self::LOG_MESSAGE_REFRESH_RACE_LOST, $this->createGrantLogContext($grant));
+
             throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT, $exception);
         }
 
@@ -224,17 +234,32 @@ final readonly class McpOAuthTokenFacade
     private function revokeAfterReuseGrace(AbstractMcpOAuthGrant $grant, DateTimeImmutable $rotatedAt): void
     {
         $graceEnd = $rotatedAt->modify(sprintf('+%d seconds', self::REFRESH_TOKEN_REUSE_GRACE_SECONDS));
-        if ($grant->isRevoked() || AnzuApp::date() <= $graceEnd) {
+        if ($grant->isRevoked()) {
+            return;
+        }
+        if (AnzuApp::date() <= $graceEnd) {
+            $this->logger->info(self::LOG_MESSAGE_REUSED_IN_GRACE, $this->createGrantLogContext($grant));
+
             return;
         }
         $this->currentUserProvider->setCurrentUser($grant->getUser());
         $this->grantFacade->revoke($grant);
         $this->logger->warning(self::LOG_MESSAGE_GRANT_REVOKED_ON_REUSE, [
+            ...$this->createGrantLogContext($grant),
+            'rotatedAt' => $rotatedAt->format(DATE_ATOM),
+        ]);
+    }
+
+    /**
+     * @return array{userId: int|null, clientId: string, grantId: int|null}
+     */
+    private function createGrantLogContext(AbstractMcpOAuthGrant $grant): array
+    {
+        return [
             'userId' => $grant->getUser()->getId(),
             'clientId' => $grant->getClientId(),
             'grantId' => $grant->getId(),
-            'rotatedAt' => $rotatedAt->format(DATE_ATOM),
-        ]);
+        ];
     }
 
     private function isCodeVerifierMatching(McpOAuthCodeDto $code, string $codeVerifier): bool

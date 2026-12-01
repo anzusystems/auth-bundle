@@ -31,18 +31,38 @@ final class McpOAuthGrantRepository extends AbstractAnzuRepository
     /**
      * @return Collection<int, AbstractMcpOAuthGrant>
      */
-    public function findAllActiveByUser(AnzuUser $user, DateTimeImmutable $now): Collection
+    public function findAllActiveByUserId(int $userId, DateTimeImmutable $now): Collection
     {
         return new ArrayCollection(
             $this->createQueryBuilder('mcpOAuthGrant')
-                ->where('mcpOAuthGrant.user = :user')
+                ->where('IDENTITY(mcpOAuthGrant.user) = :userId')
                 ->andWhere('mcpOAuthGrant.revokedAt IS NULL')
                 ->andWhere('mcpOAuthGrant.expiresAt > :now')
                 ->andWhere('mcpOAuthGrant.refreshTokenExpiresAt > :now')
-                ->setParameter('user', $user)
+                ->setParameter('userId', $userId)
                 ->setParameter('now', $now)
                 ->orderBy('mcpOAuthGrant.lastUsedAt', Order::Descending->value)
                 ->addOrderBy('mcpOAuthGrant.id', Order::Descending->value)
+                ->getQuery()
+                ->getResult()
+        );
+    }
+
+    /**
+     * A connection whose refresh token ends sooner was not used for weeks and ends by itself before the window.
+     *
+     * @return Collection<int, AbstractMcpOAuthGrant>
+     */
+    public function findAllActiveExpiringBetween(DateTimeImmutable $from, DateTimeImmutable $until): Collection
+    {
+        return new ArrayCollection(
+            $this->createQueryBuilder('mcpOAuthGrant')
+                ->where('mcpOAuthGrant.revokedAt IS NULL')
+                ->andWhere('mcpOAuthGrant.expiresAt > :from')
+                ->andWhere('mcpOAuthGrant.expiresAt <= :until')
+                ->andWhere('mcpOAuthGrant.refreshTokenExpiresAt >= mcpOAuthGrant.expiresAt')
+                ->setParameter('from', $from)
+                ->setParameter('until', $until)
                 ->getQuery()
                 ->getResult()
         );

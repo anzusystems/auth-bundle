@@ -111,9 +111,10 @@ final class Configuration implements ConfigurationInterface
                 ->arrayNode('client_metadata')
                     ->addDefaultsIfNotSet()
                     ->children()
-                        ->arrayNode('allowed_hosts')
+                        // A variable node takes a list or an env placeholder such as env(csv:...), an array node only a list.
+                        ->variableNode('allowed_hosts')
                             ->info('Exact hosts of client ID metadata documents, without subdomains.')
-                            ->scalarPrototype()->end()
+                            ->defaultValue([])
                         ->end()
                         ->scalarNode('cache_pool')
                             ->defaultValue('cache.app')

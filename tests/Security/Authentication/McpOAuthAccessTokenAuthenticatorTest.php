@@ -8,11 +8,13 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
+use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
@@ -133,10 +135,61 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             ],
             json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR),
         );
-        self::assertSame(
-            $lastUsedAt->getTimestamp(),
+        self::assertEqualsWithDelta(
+            new DateTimeImmutable()->getTimestamp(),
             $this->getStoredGrant((int) $grant->getId())->getLastUsedAt()->getTimestamp(),
+            60,
         );
+    }
+
+    public function testRecentLastUsedAtIsKept(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+        $lastUsedAt = new DateTimeImmutable('-1 minute');
+        $this->stampGrant($grantId, ['last_used_at' => $lastUsedAt]);
+
+        $response = $this->requestMcpEndpoint($tokens->accessToken);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        self::assertSame($lastUsedAt->getTimestamp(), $this->getStoredGrant($grantId)->getLastUsedAt()->getTimestamp());
+    }
+
+    /**
+     * @param array<string, int>|null $permissions
+     * @param list<string> $expectedWriteTools
+     */
+    #[DataProvider('writeToolsDataProvider')]
+    public function testWriteToolsFollowThePermissionOfTheUser(int $userId, ?array $permissions, array $expectedWriteTools): void
+    {
+        $consent = new McpOAuthConsentDto();
+        $consent->writeTools = [ExampleTool::WRITE];
+        $tokens = $this->runAuthorizationFlow($userId, $consent);
+        if (is_array($permissions)) {
+            $this->replaceOwnPermissions($userId, $permissions);
+        }
+
+        $response = $this->requestMcpEndpoint($tokens->accessToken);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        self::assertSame(
+            $expectedWriteTools,
+            json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR)['writeTools'],
+        );
+    }
+
+    /**
+     * @return iterable<string, array{int, array<string, int>|null, list<string>}>
+     */
+    public static function writeToolsDataProvider(): iterable
+    {
+        yield 'user who keeps the permission' => [UserFixtures::TOKEN_MANAGER_ID, null, [ExampleTool::WRITE]];
+        yield 'user who lost the permission' => [
+            UserFixtures::TOKEN_MANAGER_ID,
+            [McpPermission::MCP_CONNECT => Grant::ALLOW],
+            [],
+        ];
+        yield 'super admin without the permission' => [UserFixtures::SUPER_ADMIN_ID, null, [ExampleTool::WRITE]];
     }
 
     /**

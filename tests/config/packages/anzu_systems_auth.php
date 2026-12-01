@@ -6,7 +6,6 @@ namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
 use AnzuSystems\AuthBundle\Tests\Data\Entity\McpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
-use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 
 return [
@@ -32,7 +31,7 @@ return [
             'consent_url' => McpOAuthTestConfiguration::CONSENT_URL,
             'redis_service_id' => McpOAuthTestConfiguration::REDIS_SERVICE_ID,
             'client_metadata' => [
-                'allowed_hosts' => McpOAuthClientMetadataMockClientCallback::ALLOWED_HOSTS,
+                'allowed_hosts' => env(McpOAuthTestConfiguration::ALLOWED_HOSTS_ENV)->csv(),
                 'cache_pool' => McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL,
                 'http_client' => McpOAuthTestConfiguration::CLIENT_METADATA_HTTP_CLIENT,
             ],

@@ -5,20 +5,24 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Security\Authentication;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
+use DateTimeImmutable;
 use RedisException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
+use Symfony\Component\Security\Core\Authorization\UserAuthorizationCheckerInterface;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Http\Authenticator\AbstractAuthenticator;
 use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
@@ -28,6 +32,7 @@ use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface
 
 final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
+    private const int LAST_USED_THROTTLE_SECONDS = 300;
     private const string AUTHORIZATION_HEADER = 'Authorization';
     private const string BEARER_PREFIX = 'Bearer ';
     private const string WWW_AUTHENTICATE_HEADER = 'WWW-Authenticate';
@@ -42,6 +47,8 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
         private readonly McpOAuthAccessTokenStore $accessTokenStore,
         private readonly McpOAuthGrantRepository $grantRepository,
         private readonly McpOAuthServerMetadataProvider $metadataProvider,
+        private readonly McpOAuthGrantManager $grantManager,
+        private readonly UserAuthorizationCheckerInterface $userAuthorizationChecker,
     ) {
     }
 
@@ -70,8 +77,9 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
             );
         }
         $grant = is_int($grantId) ? $this->grantRepository->find($grantId) : null;
+        $now = AnzuApp::date();
         if (false === $grant instanceof AbstractMcpOAuthGrant
-            || false === $grant->isActive(AnzuApp::date())
+            || false === $grant->isActive($now)
             || StringHelper::isNotSame($grant->getResource(), $this->metadataProvider->provideResource())
         ) {
             throw new AuthenticationException('Invalid MCP OAuth access token!');
@@ -80,6 +88,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
         if (false === $user->isEnabled()) {
             throw new AuthenticationException(sprintf('User (%d) is not active or is disabled!', (int) $user->getId()));
         }
+        $this->updateLastUsedAtThrottled($grant, $now);
 
         $passport = new SelfValidatingPassport(
             new UserBadge((string) $user->getId(), static fn (): AnzuUser => $user)
@@ -88,7 +97,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
             PersonalAccessTokenAuthenticator::TOOL_SCOPE_ATTRIBUTE,
             new McpToolScope(
                 readToolNames: $grant->getReadTools(),
-                writeToolNames: $grant->getWriteTools(),
+                writeToolNames: $this->canConnectWithWriteTools($user) ? $grant->getWriteTools() : [],
                 explicitToolNames: $grant->getExplicitReadTools(),
             ),
         );
@@ -148,6 +157,26 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
                 self::WWW_AUTHENTICATE_HEADER => $wwwAuthenticate,
             ]
         );
+    }
+
+    /**
+     * The consent checks the permission only once, so a user who lost it keeps no write tools in older connections.
+     * The super admin role is checked apart: the voters see it on the current token, which does not exist yet.
+     */
+    private function canConnectWithWriteTools(AnzuUser $user): bool
+    {
+        return $this->userAuthorizationChecker->isGrantedForUser($user, AnzuUser::ROLE_SUPER_ADMIN)
+            || $this->userAuthorizationChecker->isGrantedForUser($user, McpPermission::MCP_CONNECT_WITH_WRITE_TOOLS);
+    }
+
+    private function updateLastUsedAtThrottled(AbstractMcpOAuthGrant $grant, DateTimeImmutable $now): void
+    {
+        if (AnzuApp::isReadOnlyMode()
+            || $grant->getLastUsedAt() > $now->modify(sprintf('-%d seconds', self::LAST_USED_THROTTLE_SECONDS))
+        ) {
+            return;
+        }
+        $this->grantManager->updateLastUsedAt($grant, $now);
     }
 
     private function extractPlainToken(string $header): string

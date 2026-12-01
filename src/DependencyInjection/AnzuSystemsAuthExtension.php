@@ -7,11 +7,13 @@ namespace AnzuSystems\AuthBundle\DependencyInjection;
 use AnzuSystems\AuthBundle\Command\ChangeApiTokenCommand;
 use AnzuSystems\AuthBundle\Command\CreatePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\ListPersonalAccessTokensCommand;
+use AnzuSystems\AuthBundle\Command\NotifyExpiringMcpOAuthGrantsCommand;
 use AnzuSystems\AuthBundle\Command\NotifyExpiringPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\RevokePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\UpdatePersonalAccessTokenToolsCommand;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
+use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\OAuth2AuthUserRepositoryInterface;
 use AnzuSystems\AuthBundle\Contracts\PersonalAccessTokenExpiryNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\RefreshTokenStorageInterface;
@@ -33,6 +35,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthSecretFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\HttpClient\McpOAuthClientMetadataClient;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Mapper\McpOAuthAuthorizationRequestAdmMapper;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Notification\NoopMcpOAuthGrantNotifier;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
@@ -341,8 +344,11 @@ final class AnzuSystemsAuthExtension extends Extension
                 throw new InvalidArgumentException(sprintf('Required %s at path "anzu_systems_auth.mcp_oauth.%s".', $option, $option));
             }
         }
-        if (empty($config['client_metadata']['allowed_hosts'])) {
-            throw new InvalidArgumentException('Required non-empty allowed_hosts at path "anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts", otherwise every client is refused.');
+        $allowedClientHosts = $config['client_metadata']['allowed_hosts'];
+        // An env placeholder (env(csv:...)) is resolved only at runtime, McpOAuthConfiguration checks it then.
+        if (is_array($allowedClientHosts)) {
+            McpOAuthConfiguration::assertAllowedClientHosts($allowedClientHosts);
+            $allowedClientHosts = array_values($allowedClientHosts);
         }
         $entityClass = $config['entity_class'];
 
@@ -355,7 +361,7 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setArgument('$accessTokenLifetime', $config['access_token_lifetime'])
             ->setArgument('$refreshTokenLifetime', $config['refresh_token_lifetime'])
             ->setArgument('$grantLifetime', $config['grant_lifetime'])
-            ->setArgument('$allowedClientHosts', array_values($config['client_metadata']['allowed_hosts']))
+            ->setArgument('$allowedClientHosts', $allowedClientHosts)
         ;
 
         $container
@@ -424,6 +430,11 @@ final class AnzuSystemsAuthExtension extends Extension
         }
 
         $container
+            ->register(NoopMcpOAuthGrantNotifier::class)
+        ;
+        $container->setAlias(McpOAuthGrantNotifierInterface::class, NoopMcpOAuthGrantNotifier::class);
+
+        $container
             ->register(McpOAuthTokenFacade::class)
             ->setAutowired(true)
             ->setArgument('$userEntityClass', '%' . AnzuSystemsCommonExtension::USER_ENTITY_CLASS_PARAM . '%')
@@ -435,6 +446,7 @@ final class AnzuSystemsAuthExtension extends Extension
             McpOAuthServerController::class,
             McpOAuthAuthorizationRequestController::class,
             McpOAuthGrantController::class,
+            NotifyExpiringMcpOAuthGrantsCommand::class,
         ] as $serviceClass) {
             $container
                 ->register($serviceClass)

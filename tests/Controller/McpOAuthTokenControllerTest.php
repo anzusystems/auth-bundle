@@ -15,6 +15,7 @@ use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\RecordingMcpOAuthGrantNotifier;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
@@ -77,6 +78,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             'writeTools' => [ExampleTool::WRITE],
         ]);
         $this->assertNotLogged(secret: $body['refresh_token'], level: Level::Info);
+        self::assertSame([$grant->getId()], self::getContainer()->get(RecordingMcpOAuthGrantNotifier::class)->createdGrantIds);
     }
 
     /**
@@ -204,6 +206,11 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
 
         $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_GRANT);
         self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
+        $this->assertInfoLoggedOnce(McpOAuthTokenFacade::LOG_MESSAGE_REUSED_IN_GRACE, [
+            'userId' => UserFixtures::TOKEN_MANAGER_ID,
+            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            'grantId' => $grantId,
+        ]);
     }
 
     public function testReuseAfterTheGraceRevokesTheGrant(): void

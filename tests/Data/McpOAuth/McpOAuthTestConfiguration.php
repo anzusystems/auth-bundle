@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 
 final class McpOAuthTestConfiguration
 {
+    public const string ALLOWED_HOSTS_ENV = 'TEST_MCP_OAUTH_ALLOWED_CLIENT_HOSTS';
     public const string MCP_HOST = 'mcp.localhost';
     public const string ISSUER = 'https://' . self::MCP_HOST;
     public const string RESOURCE_ROUTE = 'test_mcp_endpoint';

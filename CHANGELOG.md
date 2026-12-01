@@ -8,9 +8,12 @@
 * A connection ends 90 days after the consent by default.
 * New `AbstractMcpOAuthGrant` mapped superclass. The host subclasses it, owns the table and its index and adds a migration.
 * New `McpOAuthAccessTokenAuthenticator`: it accepts `anzu_mat_` tokens with the tools of the consent on `TOOL_SCOPE_ATTRIBUTE`, as personal access tokens do, and as entry point answers 401 with `resource_metadata` and `scope` in `WWW-Authenticate`.
-* New `McpPermission` with the permissions `auth_mcp_connect` (read and approve a consent request, list the tools to grant) and `auth_mcp_connectWithWriteTools` (write tools in the list and in the consent), voted by the new `McpVoter`. "Owner only" counts as allowed. A request authenticated by a personal access token or an OAuth access token gets neither, a super admin included. A host may use `auth_mcp_connect` as its rule for who may use MCP.
-* New admin routes from `McpOAuthAuthorizationRequestController` (read, approve and deny a consent request) and `McpOAuthGrantController` (list own connections, list the tools to grant, revoke an own connection). Denying needs no permission. Listing and revoking connections need none either: a user sees and revokes only own connections, and a connection of another user answers 404, also to a super admin.
+* New `McpPermission` with the permissions `auth_mcp_connect` (read and approve a consent request, list the tools to grant), `auth_mcp_connectWithWriteTools` (write tools in the list, in the consent and in every request of a connection) and `auth_mcp_manageConnections` (list and revoke connections of other users), voted by the new `McpVoter`. "Owner only" counts as allowed. A request authenticated by a personal access token or an OAuth access token gets neither, a super admin included. A host may use `auth_mcp_connect` as its rule for who may use MCP.
+* New admin routes from `McpOAuthAuthorizationRequestController` (read, approve and deny a consent request) and `McpOAuthGrantController` (list own connections, list the tools to grant, revoke an own connection). Denying needs no permission. Listing and revoking own connections need none either. `GET mcp-oauth-grant/user/{userId}` (`auth_mcp_oauth_grant_get_list_by_user`) lists the active connections of another user and revoke accepts them with `auth_mcp_manageConnections`; without it a connection of another user answers 404.
 * `GET mcp-oauth-grant/tools` (`auth_mcp_oauth_grant_get_tools`) returns the tools the current user may grant, in the shape of the removed `GET personal-access-token/tools`; write tools only with `auth_mcp_connectWithWriteTools`.
+* `McpOAuthAccessTokenAuthenticator` gives a connection its write tools only while its user holds `auth_mcp_connectWithWriteTools` or is a super admin, and updates its `lastUsedAt` at most once in 5 minutes with an update query that leaves the locking version alone.
+* `allowed_hosts` takes a list or an env placeholder such as `%env(csv:MCP_OAUTH_ALLOWED_CLIENT_HOSTS)%`; `McpOAuthConfiguration` refuses a list without any host when the service is built.
+* New `McpOAuthGrantNotifierInterface` (no-op by default) told about a new connection, and the daily `anzu:mcp-oauth:notify-expiring` command that tells it about connections ending in 7 days or in 1 day.
 * The error pages of the authorization flow come from `@AnzuSystemsAuth/McpOAuth/error.html.twig`; a host translates them by overriding the template.
 
 ### Changes
@@ -21,7 +24,7 @@
 * BC change: `PersonalAccessTokenFacade::createGranted()` and `PersonalAccessTokenCreateDto` are removed; `create()` stays.
 * BC change: `PersonalAccessTokenFacade` requires the new `PersonalAccessTokenGrantableToolsValidator` (autowired); code constructing it by hand has to change.
 * `/oauth/token`, approve and deny are excluded from the audit log, and an unexpected error of `/oauth/token` is logged without the request body.
-* A new connection is logged at info level and a connection revoked after a reused refresh token at warning level, both without tokens.
+* A new connection is logged at info level and a connection revoked after a reused refresh token at warning level, both without tokens. A refresh that lost a race with another refresh of the connection, and a rotated refresh token used again within the grace, are logged at info level; the access token issued to the lost refresh is deleted.
 
 ## [6.1.0](https://github.com/anzusystems/auth-bundle/compare/6.0.0...6.1.0) (2026-11-16)
 

@@ -243,7 +243,8 @@ anzu_systems_auth:
     refresh_token_lifetime: 2592000   # seconds after the last refresh
     grant_lifetime: 7776000           # seconds after the consent, then the user connects again
     client_metadata:
-      # Exact hosts of client ID metadata documents, without subdomains.
+      # Exact hosts of client ID metadata documents, without subdomains: a list, or an env placeholder
+      # such as '%env(csv:MCP_OAUTH_ALLOWED_CLIENT_HOSTS)%', checked for at least one host when the service is built.
       allowed_hosts:
         - client.example.com
       cache_pool: cache.app           # caches a valid document for 1 hour, a refused one for 1 minute
@@ -330,7 +331,8 @@ transaction as the delete of the user: the `user` foreign key has no `ON DELETE`
 `/oauth/token` is logged without the request body and answers `500 server_error`. A host that sends request bodies to
 an external error monitor removes them for `/oauth/`. A new connection is logged at info level with the user, the
 client, the connection id and the tools; a connection revoked after a reused refresh token is logged at warning level.
-Neither log holds a token.
+A refresh refused because another refresh of the same connection rotated the token at the same moment, and a rotated
+refresh token used again within the 60 second grace, are logged at info level. No log holds a token.
 
 ### Proxy and firewall rules
 
@@ -343,11 +345,13 @@ prefix `__Host-` needs a secure context, so a local host must be `https` or `*.l
 `AnzuSystems\AuthBundle\Security\McpPermission`, voted by `McpVoter`:
 
 * `auth_mcp_connect`: read a consent request, list the tools to grant and approve;
-* `auth_mcp_connectWithWriteTools`: write tools in the list and in the consent.
+* `auth_mcp_connectWithWriteTools`: write tools in the list and in the consent, and in every request of a connection;
+* `auth_mcp_manageConnections`: list the connections of another user (`GET mcp-oauth-grant/user/{userId}`) and revoke
+  them.
 
 "Owner only" counts as allowed: the permissions have no subject. A request authenticated by a personal access token or
-an OAuth access token gets neither, a super admin included. Deny needs no permission beyond the host firewall. Listing
-and revoking connections need none either: a user sees and revokes only own connections, and a connection of another
+an OAuth access token gets none of them, a super admin included. Deny needs no permission beyond the host firewall.
+Listing and revoking own connections need none either; without `auth_mcp_manageConnections` a connection of another
 user answers 404. A host may use `auth_mcp_connect` as its rule for who may use MCP at all. Declare the permissions
 in the host's common-bundle permission config with their translations:
 
@@ -367,8 +371,20 @@ anzu_systems_common:
           en: Connect
         connectWithWriteTools:
           en: Connect with write tools
+        manageConnections:
+          en: Manage connections of other users
 ```
 
-Write tools stay with a connection as long as it lives: the permission is checked at the consent only. A connection
-ends 90 days after the consent by default, or 30 days after its last refresh. A refresh token used again more than 60
-seconds after its rotation revokes the connection.
+A connection keeps its write tools only while its user holds `auth_mcp_connectWithWriteTools` (or is a super admin):
+the access token authenticator checks it on every request. `lastUsedAt` of a connection is updated by the refresh and
+by a request, at most once in 5 minutes, without raising its locking version. A connection ends 90 days after the
+consent by default, or 30 days after its last refresh. A refresh token used again more than 60 seconds after its
+rotation revokes the connection.
+
+### Notifications
+
+`McpOAuthGrantNotifierInterface` (no-op by default, alias your own implementation) is called with a new connection
+right after it is stored, so `notifyCreated()` must not throw. The daily `anzu:mcp-oauth:notify-expiring` command calls
+`notifyExpiring()` for connections that end in 7 days or in 1 day; a connection whose refresh token ends sooner is
+skipped, it ends unused before that. The final-notice windows of consecutive runs overlap, so the implementation must
+be idempotent per (connection, daysRemaining) pair.

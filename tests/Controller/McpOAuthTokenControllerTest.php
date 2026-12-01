@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthUsedRefreshTokenDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthUsedRefreshTokenStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
@@ -19,6 +21,7 @@ use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
+use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -45,7 +48,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
 
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
         $this->assertNoStore($response);
-        $body = json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        $body = json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR);
         self::assertMatchesRegularExpression(sprintf(self::TOKEN_PATTERN_FORMAT, AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX), $body['access_token']);
         self::assertMatchesRegularExpression(sprintf(self::TOKEN_PATTERN_FORMAT, AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX), $body['refresh_token']);
         self::assertSame('Bearer', $body['token_type']);
@@ -65,6 +68,15 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertEqualsWithDelta(AnzuApp::date('+90 days')->getTimestamp(), $grant->getExpiresAt()->getTimestamp(), 60);
         self::assertEqualsWithDelta(AnzuApp::date('+30 days')->getTimestamp(), $grant->getRefreshTokenExpiresAt()->getTimestamp(), 60);
         $this->assertNoAuditLogSent();
+        $this->assertInfoLoggedOnce(McpOAuthTokenFacade::LOG_MESSAGE_GRANT_CREATED, [
+            'userId' => UserFixtures::TOKEN_MANAGER_ID,
+            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            'grantId' => $grant->getId(),
+            'readTools' => [ExampleTool::READ],
+            'explicitReadTools' => [ExampleTool::EXPLICIT_READ],
+            'writeTools' => [ExampleTool::WRITE],
+        ]);
+        $this->assertNotLogged(secret: $body['refresh_token'], level: Level::Info);
     }
 
     /**
@@ -131,7 +143,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             |> (fn (string $requestId): string => $this->approveRequest($requestId, UserFixtures::TOKEN_MANAGER_ID))
             |> $this->completeAuthorization(...);
 
-        $response = $this->requestToken($this->createCodeExchangeFields($code), $contentType, $appendedContent);
+        $response = $this->requestToken(fields: $this->createCodeExchangeFields($code), contentType: $contentType, appendedContent: $appendedContent);
 
         $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_REQUEST);
     }
@@ -200,12 +212,20 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
         $this->requestToken($this->createRefreshFields($tokens->refreshToken));
         $this->stampGrant($grantId, ['refresh_token_rotated_at' => new DateTimeImmutable(self::ROTATED_LONG_AGO)]);
+        $rotatedAt = $this->getStoredGrant($grantId)->getRefreshTokenRotatedAt();
 
         $response = $this->requestToken($this->createRefreshFields($tokens->refreshToken));
 
         $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_GRANT);
         $revokedAt = $this->getStoredGrant($grantId)->getRevokedAt();
         self::assertNotNull($revokedAt);
+        $this->assertWarningLoggedOnce(McpOAuthTokenFacade::LOG_MESSAGE_GRANT_REVOKED_ON_REUSE, [
+            'userId' => UserFixtures::TOKEN_MANAGER_ID,
+            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            'grantId' => $grantId,
+            'rotatedAt' => $rotatedAt->format(DATE_ATOM),
+        ]);
+        $this->assertNotLogged(secret: $tokens->refreshToken, level: Level::Warning);
 
         $this->stampGrant($grantId, ['revoked_at' => new DateTimeImmutable('-1 hour')]);
         $this->requestToken($this->createRefreshFields($tokens->refreshToken));
@@ -232,7 +252,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     }
 
     /**
-     * @param array<string, DateTimeImmutable|int> $columns
+     * @param array<string, DateTimeImmutable|int|string> $columns
      */
     #[DataProvider('invalidRefreshDataProvider')]
     public function testInvalidRefresh(array $columns, ?string $clientId = null, bool $disableUser = false, bool $unknownToken = false): void
@@ -261,7 +281,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     }
 
     /**
-     * @return iterable<string, array{0: array<string, DateTimeImmutable|int>, 1?: string|null, 2?: bool, 3?: bool}>
+     * @return iterable<string, array{0: array<string, DateTimeImmutable|int|string>, 1?: string|null, 2?: bool, 3?: bool}>
      */
     public static function invalidRefreshDataProvider(): iterable
     {
@@ -271,6 +291,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         yield 'expired refresh token' => [['refresh_token_expires_at' => new DateTimeImmutable('-1 hour')]];
         yield 'disabled user' => [[], null, true];
         yield 'unknown refresh token' => [[], null, false, true];
+        yield 'grant of another resource' => [['resource' => 'https://mcp.localhost/other']];
     }
 
     public function testOldAndNewAccessTokensWorkAfterARefresh(): void
@@ -290,14 +311,14 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
 
         $response = $this->requestToken($this->createRefreshFields($tokens->refreshToken));
 
-        $this->assertTokenError($response, McpOAuthException::ERROR_SERVER_ERROR, Response::HTTP_INTERNAL_SERVER_ERROR);
+        $this->assertTokenError(response: $response, expectedError: McpOAuthException::ERROR_SERVER_ERROR, expectedStatusCode: Response::HTTP_INTERNAL_SERVER_ERROR);
         $this->assertNotLogged($tokens->refreshToken);
         $this->assertNotLogged(self::CODE_VERIFIER);
     }
 
     private function stampUsedRefreshTokenRotatedAt(string $refreshToken, int $grantId): void
     {
-        $key = 'mcp_oauth_used_refresh_token:' . AbstractMcpOAuthGrant::hashToken($refreshToken);
+        $key = McpOAuthUsedRefreshTokenStore::KEY_PREFIX . AbstractMcpOAuthGrant::hashToken($refreshToken);
         $redis = $this->getMcpOAuthRedis();
         self::assertIsString($redis->get($key));
         $usedRefreshToken = new McpOAuthUsedRefreshTokenDto(grantId: $grantId, rotatedAt: new DateTimeImmutable(self::ROTATED_LONG_AGO));
@@ -308,7 +329,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     {
         self::assertSame($expectedStatusCode, $response->getStatusCode());
         $this->assertNoStore($response);
-        $body = json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        $body = json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR);
         self::assertSame($expectedError, $body['error']);
         self::assertIsString($body['error_description']);
     }

@@ -219,7 +219,11 @@ final class AnzuSystemsAuthExtension extends Extension
         }
 
         $this->loadPersonalAccessToken($container, $processedConfig['personal_access_token']);
-        $this->loadMcpOAuth($container, $processedConfig['mcp_oauth'], $processedConfig['personal_access_token']);
+        $this->loadMcpOAuth(
+            container: $container,
+            config: $processedConfig['mcp_oauth'],
+            personalAccessTokenConfig: $processedConfig['personal_access_token'],
+        );
     }
 
     private function loadPersonalAccessToken(ContainerBuilder $container, array $config): void

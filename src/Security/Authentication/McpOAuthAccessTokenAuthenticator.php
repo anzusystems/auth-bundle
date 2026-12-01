@@ -64,7 +64,10 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
             $grantId = $this->accessTokenStore->findGrantIdByTokenHash($tokenHash);
         } catch (RedisException $exception) {
             // A 401 would make every client refresh and rotate its tokens at once.
-            throw new ServiceUnavailableHttpException(retryAfter: McpOAuthResponseFactory::RETRY_AFTER_SECONDS, previous: $exception);
+            throw new ServiceUnavailableHttpException(
+                retryAfter: McpOAuthResponseFactory::RETRY_AFTER_SECONDS,
+                previous: $exception,
+            );
         }
         $grant = is_int($grantId) ? $this->grantRepository->find($grantId) : null;
         if (false === $grant instanceof AbstractMcpOAuthGrant
@@ -137,11 +140,11 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
     private function createUnauthorizedResponse(string $message, string $wwwAuthenticate): JsonResponse
     {
         return new JsonResponse(
-            [
+            data: [
                 'message' => $message,
             ],
-            Response::HTTP_UNAUTHORIZED,
-            [
+            status: Response::HTTP_UNAUTHORIZED,
+            headers: [
                 self::WWW_AUTHENTICATE_HEADER => $wwwAuthenticate,
             ]
         );

@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthSecretFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthTokenResponseDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -33,6 +33,9 @@ trait McpOAuthTestTrait
     protected const string TOKEN_URI = McpOAuthTestConfiguration::ISSUER . '/oauth/token';
     protected const string MCP_URI = McpOAuthTestConfiguration::ISSUER . McpOAuthTestConfiguration::RESOURCE_PATH;
     protected const string APPROVE_URI_FORMAT = '/mcp-oauth-authorization-request/%s/approve';
+    protected const string DENY_URI_FORMAT = '/mcp-oauth-authorization-request/%s/deny';
+    protected const string UNKNOWN_REQUEST_ID = '0123456789abcdef0123456789abcdef';
+    protected const string TOKEN_API_PREFIX = '/token-api';
     protected const string FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
 
     private const string GRANT_TABLE = 'mcp_oauth_grant';
@@ -84,7 +87,7 @@ trait McpOAuthTestTrait
     protected function extractRequestId(string $consentUrl): string
     {
         $requestId = substr($consentUrl, strlen(McpOAuthTestConfiguration::CONSENT_URL_PREFIX));
-        self::assertMatchesRegularExpression('~^' . McpOAuthAuthorizationRequestStore::REQUEST_ID_REQUIREMENT . '$~', $requestId);
+        self::assertMatchesRegularExpression('~^' . McpOAuthSecretFactory::REQUEST_ID_REQUIREMENT . '$~', $requestId);
 
         return $requestId;
     }
@@ -92,7 +95,7 @@ trait McpOAuthTestTrait
     protected function approveRequest(string $requestId, int $userId, McpOAuthConsentDto $consent = new McpOAuthConsentDto()): string
     {
         $this->loginUser($userId);
-        $response = $this->requestJson(Request::METHOD_POST, sprintf(self::APPROVE_URI_FORMAT, $requestId), [
+        $response = $this->requestJson(method: Request::METHOD_POST, uri: sprintf(self::APPROVE_URI_FORMAT, $requestId), payload: [
             'readTools' => $consent->readTools,
             'explicitReadTools' => $consent->explicitReadTools,
             'writeTools' => $consent->writeTools,

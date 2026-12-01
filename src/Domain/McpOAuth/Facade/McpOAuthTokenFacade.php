@@ -28,12 +28,16 @@ use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Psr\Log\LoggerInterface;
 use Random\RandomException;
 use RedisException;
 
 final readonly class McpOAuthTokenFacade
 {
     public const int REFRESH_TOKEN_REUSE_GRACE_SECONDS = 60;
+    public const string LOG_MESSAGE_GRANT_CREATED = 'MCP OAuth connection created.';
+    public const string LOG_MESSAGE_GRANT_REVOKED_ON_REUSE = 'MCP OAuth connection revoked: a rotated refresh token was used again after the grace period.';
 
     private const string CODE_VERIFIER_PATTERN = '~^[A-Za-z0-9\-._\~]{43,128}$~';
 
@@ -53,6 +57,7 @@ final readonly class McpOAuthTokenFacade
         private McpOAuthUsedRefreshTokenStore $usedRefreshTokenStore,
         private CurrentAnzuUserProvider $currentUserProvider,
         private EntityManagerInterface $entityManager,
+        private LoggerInterface $logger,
         private string $userEntityClass,
     ) {
     }
@@ -133,6 +138,14 @@ final readonly class McpOAuthTokenFacade
 
             throw $exception;
         }
+        $this->logger->info(self::LOG_MESSAGE_GRANT_CREATED, [
+            'userId' => $user->getId(),
+            'clientId' => $grant->getClientId(),
+            'grantId' => $grant->getId(),
+            'readTools' => $grant->getReadTools(),
+            'explicitReadTools' => $grant->getExplicitReadTools(),
+            'writeTools' => $grant->getWriteTools(),
+        ]);
 
         return $this->createTokenResponse($accessToken, $refreshToken);
     }
@@ -162,6 +175,7 @@ final readonly class McpOAuthTokenFacade
             || $grant->getRefreshTokenExpiresAt() <= $now
             || false === $user->isEnabled()
             || StringHelper::isNotSame($grant->getClientId(), $clientId)
+            || false === $this->metadataProvider->isResource($grant->getResource())
         ) {
             throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
         }
@@ -210,19 +224,22 @@ final readonly class McpOAuthTokenFacade
     private function revokeAfterReuseGrace(AbstractMcpOAuthGrant $grant, DateTimeImmutable $rotatedAt): void
     {
         $graceEnd = $rotatedAt->modify(sprintf('+%d seconds', self::REFRESH_TOKEN_REUSE_GRACE_SECONDS));
-        if (AnzuApp::date() <= $graceEnd) {
+        if ($grant->isRevoked() || AnzuApp::date() <= $graceEnd) {
             return;
         }
         $this->currentUserProvider->setCurrentUser($grant->getUser());
         $this->grantFacade->revoke($grant);
+        $this->logger->warning(self::LOG_MESSAGE_GRANT_REVOKED_ON_REUSE, [
+            'userId' => $grant->getUser()->getId(),
+            'clientId' => $grant->getClientId(),
+            'grantId' => $grant->getId(),
+            'rotatedAt' => $rotatedAt->format(DATE_ATOM),
+        ]);
     }
 
     private function isCodeVerifierMatching(McpOAuthCodeDto $code, string $codeVerifier): bool
     {
-        $challenge = hash(algo: 'sha256', data: $codeVerifier, binary: true)
-            |> base64_encode(...)
-            |> (static fn (string $encoded): string => strtr(string: $encoded, from: '+/', to: '-_'))
-            |> (static fn (string $encoded): string => rtrim($encoded, '='));
+        $challenge = new JoseEncoder()->base64UrlEncode(hash(algo: 'sha256', data: $codeVerifier, binary: true));
 
         return hash_equals($code->codeChallenge, $challenge);
     }

@@ -11,6 +11,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\HttpClient\McpOAuthClientMetadataClie
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthPageError;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationServerMetadataDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthClientMetadataDto;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use Psr\Cache\InvalidArgumentException;
 use Symfony\Contracts\Cache\CacheInterface;
@@ -19,8 +20,7 @@ use Symfony\Contracts\Cache\ItemInterface;
 final readonly class McpOAuthClientResolver
 {
     public const int CACHE_SECONDS = 3_600;
-    public const int MAX_CLIENT_ID_LENGTH = 255;
-    public const int MAX_CLIENT_NAME_LENGTH = 255;
+    public const int REFUSED_CACHE_SECONDS = 60;
 
     private const int HTTPS_PORT = 443;
     private const string CACHE_KEY_PREFIX = 'mcp_oauth_client_metadata_';
@@ -28,7 +28,6 @@ final readonly class McpOAuthClientResolver
     public function __construct(
         private McpOAuthConfiguration $configuration,
         private McpOAuthClientMetadataClient $client,
-        private McpOAuthRedirectUriChecker $redirectUriChecker,
         private CacheInterface $cache,
     ) {
     }
@@ -43,17 +42,15 @@ final readonly class McpOAuthClientResolver
         }
 
         try {
-            return $this->cache->get(
+            $client = $this->cache->get(
                 self::CACHE_KEY_PREFIX . hash('sha256', $clientId),
-                function (ItemInterface $item) use ($clientId): McpOAuthClientMetadataDto {
-                    $item->expiresAfter(self::CACHE_SECONDS);
-
-                    return $this->fetchValidClientMetadata($clientId);
-                },
+                fn (ItemInterface $item): ?McpOAuthClientMetadataDto => $this->fetchValidClientMetadata(item: $item, clientId: $clientId),
             );
         } catch (InvalidArgumentException $exception) {
             throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient, $exception);
         }
+
+        return $client ?? throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient);
     }
 
     public function resolveClientName(McpOAuthClientMetadataDto $client): string
@@ -63,12 +60,12 @@ final readonly class McpOAuthClientResolver
             return (string) parse_url($client->clientId, PHP_URL_HOST);
         }
 
-        return mb_substr(string: $clientName, start: 0, length: self::MAX_CLIENT_NAME_LENGTH);
+        return mb_substr(string: $clientName, start: 0, length: AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH);
     }
 
     private function isAllowedClientId(string $clientId): bool
     {
-        if (mb_strlen($clientId) > self::MAX_CLIENT_ID_LENGTH) {
+        if (mb_strlen($clientId) > AbstractMcpOAuthGrant::CLIENT_ID_MAX_LENGTH) {
             return false;
         }
         $parts = parse_url($clientId);
@@ -91,29 +88,32 @@ final readonly class McpOAuthClientResolver
     }
 
     /**
-     * @throws McpOAuthPageException
+     * A refused document is cached briefly as null, so random paths on an allowed host do not hold a worker each.
      */
-    private function fetchValidClientMetadata(string $clientId): McpOAuthClientMetadataDto
+    private function fetchValidClientMetadata(ItemInterface $item, string $clientId): ?McpOAuthClientMetadataDto
     {
-        $client = $this->client->fetchClientMetadata($clientId);
-        if (false === $this->isValid($client, $clientId)) {
-            throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient);
+        $item->expiresAfter(self::REFUSED_CACHE_SECONDS);
+        try {
+            $client = $this->client->fetchClientMetadata($clientId);
+        } catch (McpOAuthPageException) {
+            return null;
         }
+        if (false === $this->isValid($client, $clientId)) {
+            return null;
+        }
+        $item->expiresAfter(self::CACHE_SECONDS);
 
         return $client;
     }
 
     private function isValid(McpOAuthClientMetadataDto $client, string $clientId): bool
     {
-        if (StringHelper::isNotSame($client->clientId, $clientId) || empty($client->redirectUris)) {
-            return false;
-        }
-        $hasInvalidRedirectUri = array_any(
-            $client->redirectUris,
-            fn (mixed $redirectUri): bool => false === is_string($redirectUri)
-                || false === $this->redirectUriChecker->isAcceptable($redirectUri),
-        );
-        if ($hasInvalidRedirectUri) {
+        $redirectUris = $client->redirectUris;
+        if (StringHelper::isNotSame($client->clientId, $clientId)
+            || empty($redirectUris)
+            || false === array_is_list($redirectUris)
+            || false === array_all($redirectUris, static fn (mixed $redirectUri): bool => is_string($redirectUri))
+        ) {
             return false;
         }
         $authMethod = $client->tokenEndpointAuthMethod;

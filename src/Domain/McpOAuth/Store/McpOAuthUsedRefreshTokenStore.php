@@ -17,7 +17,7 @@ final class McpOAuthUsedRefreshTokenStore
 {
     use SerializerAwareTrait;
 
-    private const string KEY_PREFIX = 'mcp_oauth_used_refresh_token:';
+    public const string KEY_PREFIX = 'mcp_oauth_used_refresh_token:';
 
     public function __construct(
         private readonly Redis $redis,
@@ -32,9 +32,9 @@ final class McpOAuthUsedRefreshTokenStore
     public function create(string $tokenHash, AbstractMcpOAuthGrant $grant, DateTimeImmutable $rotatedAt): void
     {
         $this->redis->set(
-            self::KEY_PREFIX . $tokenHash,
-            $this->serializer->serialize(new McpOAuthUsedRefreshTokenDto(grantId: (int) $grant->getId(), rotatedAt: $rotatedAt)),
-            ['ex' => $this->configuration->refreshTokenLifetime],
+            key: self::KEY_PREFIX . $tokenHash,
+            value: $this->serializer->serialize(new McpOAuthUsedRefreshTokenDto(grantId: (int) $grant->getId(), rotatedAt: $rotatedAt)),
+            options: ['ex' => $this->configuration->refreshTokenLifetime],
         );
     }
 

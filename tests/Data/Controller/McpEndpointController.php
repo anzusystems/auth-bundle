@@ -20,7 +20,7 @@ final class McpEndpointController extends AbstractController
     ) {
     }
 
-    #[Route(McpOAuthTestConfiguration::RESOURCE_PATH, McpOAuthTestConfiguration::RESOURCE_ROUTE, methods: [Request::METHOD_GET])]
+    #[Route(McpOAuthTestConfiguration::RESOURCE_PATH, name: McpOAuthTestConfiguration::RESOURCE_ROUTE, methods: [Request::METHOD_GET])]
     public function __invoke(): JsonResponse
     {
         $user = $this->getUser();

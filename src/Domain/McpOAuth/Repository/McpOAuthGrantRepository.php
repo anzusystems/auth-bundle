@@ -50,13 +50,10 @@ final class McpOAuthGrantRepository extends AbstractAnzuRepository
 
     public function findOneByIdAndUser(int $id, AnzuUser $user): ?AbstractMcpOAuthGrant
     {
-        return $this->createQueryBuilder('mcpOAuthGrant')
-            ->where('mcpOAuthGrant.id = :id')
-            ->andWhere('mcpOAuthGrant.user = :user')
-            ->setParameter('id', $id)
-            ->setParameter('user', $user)
-            ->getQuery()
-            ->getOneOrNullResult();
+        return $this->findOneBy([
+            'id' => $id,
+            'user' => $user,
+        ]);
     }
 
     public function findOneByRefreshTokenHash(string $refreshTokenHash): ?AbstractMcpOAuthGrant

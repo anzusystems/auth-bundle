@@ -36,13 +36,14 @@ use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use Random\RandomException;
 use RedisException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use UnexpectedValueException;
 
 final readonly class McpOAuthAuthorizationFacade
 {
     public const int MAX_STATE_LENGTH = 2_048;
 
     private const string CODE_CHALLENGE_PATTERN = '~^[A-Za-z0-9_-]{43}$~';
-    private const string BROWSER_BINDING_PATTERN = '~^[0-9a-f]{64}$~';
+    private const string BROWSER_BINDING_PATTERN = '~^' . McpOAuthSecretFactory::SECRET_REQUIREMENT . '$~';
 
     public function __construct(
         private McpOAuthClientResolver $clientResolver,
@@ -159,24 +160,19 @@ final readonly class McpOAuthAuthorizationFacade
     public function complete(string $requestId, ?string $browserBinding, ?string $approval): string
     {
         try {
-            $request = $this->requestStore->consumeOneByRequestId($requestId);
+            $request = $this->consumeVerifiedRequest(requestId: $requestId, browserBinding: $browserBinding, approval: $approval);
         } catch (RedisException $exception) {
             throw new McpOAuthPageException(McpOAuthPageError::Unavailable, $exception);
         }
-        if (null === $request || null === $request->approvalHash) {
-            throw new McpOAuthPageException(McpOAuthPageError::RequestExpired);
-        }
-        if (false === $this->isSecretMatching($request->browserBindingHash, $browserBinding)
-            || false === $this->isSecretMatching($request->approvalHash, $approval)
-        ) {
-            throw new McpOAuthPageException(McpOAuthPageError::BrowserMismatch);
-        }
-        if ($request->decision->isNot(McpOAuthDecision::Approved) || null === $request->userId) {
+        if ($request->decision->isNot(McpOAuthDecision::Approved)) {
             return $this->redirectUrlFactory->createErrorUrl(
                 redirectUri: $request->redirectUri,
                 error: McpOAuthException::ERROR_ACCESS_DENIED,
                 state: $request->state,
             );
+        }
+        if (null === $request->userId) {
+            throw new UnexpectedValueException(sprintf('The approved MCP OAuth request "%s" has no user.', $request->requestId));
         }
 
         $code = $this->secretFactory->createCode();
@@ -202,6 +198,35 @@ final readonly class McpOAuthAuthorizationFacade
             code: $code,
             state: $request->state,
         );
+    }
+
+    /**
+     * @throws McpOAuthPageException
+     * @throws RedisException
+     * @throws SerializerException
+     */
+    private function consumeVerifiedRequest(string $requestId, ?string $browserBinding, ?string $approval): McpOAuthAuthorizationRequestDto
+    {
+        $request = $this->requestStore->findOneByRequestId($requestId);
+        if (null === $request) {
+            throw new McpOAuthPageException(McpOAuthPageError::RequestExpired);
+        }
+        $approvalHash = $request->approvalHash;
+        if (null === $approvalHash
+            || false === $this->isSecretMatching($request->browserBindingHash, $browserBinding)
+            || false === $this->isSecretMatching($approvalHash, $approval)
+        ) {
+            // A guess that brings a secret gets no second try; a prefetch or a tab without any secret leaves the
+            // request to the browser that started it.
+            if (StringHelper::isNotEmpty((string) $browserBinding) || StringHelper::isNotEmpty((string) $approval)) {
+                $this->requestStore->deleteByRequestId($requestId);
+            }
+
+            throw new McpOAuthPageException(null === $approvalHash ? McpOAuthPageError::RequestExpired : McpOAuthPageError::BrowserMismatch);
+        }
+
+        return $this->requestStore->consumeOneByRequestId($requestId)
+            ?? throw new McpOAuthPageException(McpOAuthPageError::RequestExpired);
     }
 
     private function findAuthorizationError(McpOAuthParameters $parameters): ?string

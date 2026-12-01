@@ -11,6 +11,8 @@ final readonly class McpOAuthSecretFactory
 {
     public const int REQUEST_ID_BYTES = 16;
     public const int SECRET_BYTES = 32;
+    public const string REQUEST_ID_REQUIREMENT = '[0-9a-f]{' . (self::REQUEST_ID_BYTES * 2) . '}';
+    public const string SECRET_REQUIREMENT = '[0-9a-f]{' . (self::SECRET_BYTES * 2) . '}';
 
     /**
      * @throws RandomException

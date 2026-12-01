@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Controller\Api;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRequestDecidedException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthSecretFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Mapper\McpOAuthAuthorizationRequestAdmMapper;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationRequestAdmDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
@@ -50,7 +51,7 @@ final class McpOAuthAuthorizationRequestController extends AbstractAnzuApiContro
      * @throws RedisException
      * @throws SerializerException
      */
-    #[Route('/{requestId}', name: 'get_one', requirements: [self::REQUEST_ID => McpOAuthAuthorizationRequestStore::REQUEST_ID_REQUIREMENT], methods: [Request::METHOD_GET])]
+    #[Route('/{requestId}', name: 'get_one', requirements: [self::REQUEST_ID => McpOAuthSecretFactory::REQUEST_ID_REQUIREMENT], methods: [Request::METHOD_GET])]
     #[OAParameterPath(self::REQUEST_ID), OAResponse(McpOAuthAuthorizationRequestAdmDto::class), OAResponseNotFound, OAResponseUnauthorized, OAResponseForbidden]
     public function getOne(string $requestId): JsonResponse
     {
@@ -67,7 +68,7 @@ final class McpOAuthAuthorizationRequestController extends AbstractAnzuApiContro
      * @throws SerializerException
      * @throws ValidationException
      */
-    #[Route('/{requestId}/approve', name: 'approve', requirements: [self::REQUEST_ID => McpOAuthAuthorizationRequestStore::REQUEST_ID_REQUIREMENT], methods: [Request::METHOD_POST])]
+    #[Route('/{requestId}/approve', name: 'approve', requirements: [self::REQUEST_ID => McpOAuthSecretFactory::REQUEST_ID_REQUIREMENT], methods: [Request::METHOD_POST])]
     #[OAParameterPath(self::REQUEST_ID), OARequest(McpOAuthConsentDto::class), OAResponse(McpOAuthConsentResultDto::class), OAResponseValidation, OAResponseNotFound, OAResponseUnauthorized, OAResponseForbidden]
     #[OAResponseError(response: Response::HTTP_CONFLICT, description: 'The request is decided already.')]
     public function approve(Request $request, string $requestId, #[SerializeParam] McpOAuthConsentDto $consent): JsonResponse
@@ -88,7 +89,7 @@ final class McpOAuthAuthorizationRequestController extends AbstractAnzuApiContro
      * @throws RedisException
      * @throws SerializerException
      */
-    #[Route('/{requestId}/deny', name: 'deny', requirements: [self::REQUEST_ID => McpOAuthAuthorizationRequestStore::REQUEST_ID_REQUIREMENT], methods: [Request::METHOD_POST])]
+    #[Route('/{requestId}/deny', name: 'deny', requirements: [self::REQUEST_ID => McpOAuthSecretFactory::REQUEST_ID_REQUIREMENT], methods: [Request::METHOD_POST])]
     #[OAParameterPath(self::REQUEST_ID), OAResponse(McpOAuthConsentResultDto::class), OAResponseNotFound, OAResponseUnauthorized]
     #[OAResponseError(response: Response::HTTP_CONFLICT, description: 'The request is decided already.')]
     public function deny(Request $request, string $requestId): JsonResponse

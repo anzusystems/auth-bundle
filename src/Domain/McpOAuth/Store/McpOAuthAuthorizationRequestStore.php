@@ -15,7 +15,6 @@ final class McpOAuthAuthorizationRequestStore
     use SerializerAwareTrait;
 
     public const int LIFETIME_SECONDS = 600;
-    public const string REQUEST_ID_REQUIREMENT = '[0-9a-f]{32}';
 
     private const string KEY_PREFIX = 'mcp_oauth_request:';
     private const string DECISION_KEY_PREFIX = 'mcp_oauth_request_decision:';
@@ -33,9 +32,9 @@ final class McpOAuthAuthorizationRequestStore
     public function create(McpOAuthAuthorizationRequestDto $request): void
     {
         $this->redis->set(
-            self::KEY_PREFIX . $request->requestId,
-            $this->serializer->serialize($request),
-            ['nx', 'ex' => self::LIFETIME_SECONDS],
+            key: self::KEY_PREFIX . $request->requestId,
+            value: $this->serializer->serialize($request),
+            options: ['nx', 'ex' => self::LIFETIME_SECONDS],
         );
     }
 
@@ -56,9 +55,9 @@ final class McpOAuthAuthorizationRequestStore
     public function claimDecision(string $requestId): bool
     {
         return true === $this->redis->set(
-            self::DECISION_KEY_PREFIX . $requestId,
-            self::DECISION_CLAIMED,
-            ['nx', 'ex' => self::LIFETIME_SECONDS],
+            key: self::DECISION_KEY_PREFIX . $requestId,
+            value: self::DECISION_CLAIMED,
+            options: ['nx', 'ex' => self::LIFETIME_SECONDS],
         );
     }
 
@@ -71,9 +70,9 @@ final class McpOAuthAuthorizationRequestStore
     public function updateDecision(McpOAuthAuthorizationRequestDto $request): bool
     {
         return true === $this->redis->set(
-            self::KEY_PREFIX . $request->requestId,
-            $this->serializer->serialize($request),
-            ['xx', 'keepttl'],
+            key: self::KEY_PREFIX . $request->requestId,
+            value: $this->serializer->serialize($request),
+            options: ['xx', 'keepttl'],
         );
     }
 
@@ -84,6 +83,14 @@ final class McpOAuthAuthorizationRequestStore
     public function consumeOneByRequestId(string $requestId): ?McpOAuthAuthorizationRequestDto
     {
         return $this->deserialize($this->redis->getDel(self::KEY_PREFIX . $requestId));
+    }
+
+    /**
+     * @throws RedisException
+     */
+    public function deleteByRequestId(string $requestId): void
+    {
+        $this->redis->del(self::KEY_PREFIX . $requestId);
     }
 
     /**

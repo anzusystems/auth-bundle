@@ -25,9 +25,9 @@ final readonly class McpOAuthAccessTokenStore
     public function create(string $tokenHash, AbstractMcpOAuthGrant $grant): void
     {
         $this->redis->set(
-            self::KEY_PREFIX . $tokenHash,
-            (string) $grant->getId(),
-            ['ex' => $this->configuration->accessTokenLifetime],
+            key: self::KEY_PREFIX . $tokenHash,
+            value: (string) $grant->getId(),
+            options: ['ex' => $this->configuration->accessTokenLifetime],
         );
     }
 

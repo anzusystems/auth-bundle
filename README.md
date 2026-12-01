@@ -246,14 +246,15 @@ anzu_systems_auth:
       # Exact hosts of client ID metadata documents, without subdomains.
       allowed_hosts:
         - client.example.com
-      cache_pool: cache.app           # caches a valid document for 1 hour
+      cache_pool: cache.app           # caches a valid document for 1 hour, a refused one for 1 minute
       http_client: http_client        # the bundle sets redirects, timeout and headers on every request
 ```
 
 The authorization code lives 60 seconds and a pending request 10 minutes. A client metadata document must be served
 over `https` on port 443 from an allowed host, without redirects, within 5 seconds, as at most 5 KiB of JSON. Its
-`client_id` must be its own URL, `redirect_uris` must not be empty, `token_endpoint_auth_method` must be missing or
-`none`, and `grant_types`, if present, must contain `authorization_code`.
+`client_id` must be its own URL, `redirect_uris` must be a non-empty list of strings, `token_endpoint_auth_method` must
+be missing or `none`, and `grant_types`, if present, must contain `authorization_code`. The requested `redirect_uri` must
+be one of `redirect_uris` and use `https`, or `http` on a loopback host, where its port may differ.
 
 ### Security
 
@@ -279,8 +280,8 @@ security:
 
 The entry point answers 401 with `WWW-Authenticate: Bearer resource_metadata="…", scope="mcp"`, which starts the OAuth
 flow in the client; a rejected `anzu_mat_` token adds `error="invalid_token"`. A personal access token keeps its own
-401 without `resource_metadata`. When Redis is down the authenticator answers 503, so the clients do not all refresh at
-once. The admin controllers belong behind the admin firewall (JWT or session), not behind a firewall that accepts
+401 without `resource_metadata`. When Redis is down the authenticator answers 503 with `Retry-After: 30`, so the clients do
+not all refresh at once (common-bundle 12.3 or later keeps the header in the JSON error response). The admin controllers belong behind the admin firewall (JWT or session), not behind a firewall that accepts
 tokens.
 
 ### Routes
@@ -327,7 +328,9 @@ transaction as the delete of the user: the `user` foreign key has no `ON DELETE`
 
 `/oauth/token`, approve and deny are excluded from the audit log, which stores response bodies. An unexpected error of
 `/oauth/token` is logged without the request body and answers `500 server_error`. A host that sends request bodies to
-an external error monitor removes them for `/oauth/`.
+an external error monitor removes them for `/oauth/`. A new connection is logged at info level with the user, the
+client, the connection id and the tools; a connection revoked after a reused refresh token is logged at warning level.
+Neither log holds a token.
 
 ### Proxy and firewall rules
 

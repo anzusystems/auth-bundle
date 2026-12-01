@@ -22,7 +22,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     private const string URI = '/mcp-oauth-grant';
     private const string TOOLS_URI = self::URI . '/tools';
     private const string REVOKE_URI_FORMAT = self::URI . '/%d/revoke';
-    private const string TOKEN_API_PREFIX = '/token-api';
     private const int UNKNOWN_GRANT_ID = 999_999;
 
     public function testGetListReturnsOwnActiveGrants(): void
@@ -154,9 +153,9 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
      */
     public static function toolsDataProvider(): iterable
     {
-        $read = self::createTool(ExampleTool::READ, false, false);
-        $explicitRead = self::createTool(ExampleTool::EXPLICIT_READ, false, true);
-        $write = self::createTool(ExampleTool::WRITE, true, false);
+        $read = self::createTool(name: ExampleTool::READ, writeTool: false, explicitGrant: false);
+        $explicitRead = self::createTool(name: ExampleTool::EXPLICIT_READ, writeTool: false, explicitGrant: true);
+        $write = self::createTool(name: ExampleTool::WRITE, writeTool: true, explicitGrant: false);
 
         yield 'with connectWithWriteTools' => [UserFixtures::TOKEN_MANAGER_ID, [$read, $explicitRead, $write]];
         yield 'without connectWithWriteTools' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, [$read, $explicitRead]];
@@ -165,9 +164,9 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
             [
                 $read,
                 $explicitRead,
-                self::createTool(ExampleTool::RESTRICTED_READ, false, false),
+                self::createTool(name: ExampleTool::RESTRICTED_READ, writeTool: false, explicitGrant: false),
                 $write,
-                self::createTool(ExampleTool::RESTRICTED_WRITE, true, false),
+                self::createTool(name: ExampleTool::RESTRICTED_WRITE, writeTool: true, explicitGrant: false),
             ],
         ];
     }

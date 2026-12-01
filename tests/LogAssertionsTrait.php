@@ -22,14 +22,15 @@ trait LogAssertionsTrait
      */
     protected function assertInfoLoggedOnce(string $message, array $expectedContext): void
     {
-        $contexts = [];
-        foreach ($this->getLogHandler()->getRecords() as $record) {
-            if (Level::Info === $record->level && $message === $record->message) {
-                $contexts[] = $record->context;
-            }
-        }
+        $this->assertLoggedOnce(level: Level::Info, message: $message, expectedContext: $expectedContext);
+    }
 
-        self::assertSame([$expectedContext], $contexts);
+    /**
+     * @param array<string, mixed> $expectedContext
+     */
+    protected function assertWarningLoggedOnce(string $message, array $expectedContext): void
+    {
+        $this->assertLoggedOnce(level: Level::Warning, message: $message, expectedContext: $expectedContext);
     }
 
     protected function assertNotLogged(string $secret, Level $level = Level::Error): void
@@ -53,6 +54,21 @@ trait LogAssertionsTrait
     protected function assertAuditLogSent(): void
     {
         self::assertGreaterThan(0, $this->countSentAuditLogs());
+    }
+
+    /**
+     * @param array<string, mixed> $expectedContext
+     */
+    private function assertLoggedOnce(Level $level, string $message, array $expectedContext): void
+    {
+        $contexts = [];
+        foreach ($this->getLogHandler()->getRecords() as $record) {
+            if ($level === $record->level && $message === $record->message) {
+                $contexts[] = $record->context;
+            }
+        }
+
+        self::assertSame([$expectedContext], $contexts);
     }
 
     private function countSentAuditLogs(): int

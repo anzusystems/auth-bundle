@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRequestDecidedException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthDecision;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationRequestDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
@@ -30,13 +31,9 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
     use McpOAuthTestTrait;
 
     private const string URI_FORMAT = '/mcp-oauth-authorization-request/%s';
-    private const string DENY_URI_FORMAT = self::URI_FORMAT . '/deny';
-    private const string TOKEN_API_PREFIX = '/token-api';
-    private const string UNKNOWN_REQUEST_ID = '0123456789abcdef0123456789abcdef';
     private const string UNKNOWN_TOOL = 'example_unknown';
     private const string TOKEN_KIND_PERSONAL = 'personal';
     private const string TOKEN_KIND_OAUTH = 'oauth';
-    private const string ERROR_REQUEST_DECIDED = 'mcp_oauth_request_decided';
     private const string APPROVAL_PATTERN_FORMAT = '~^%s/oauth/authorize/complete\?request=%s&approval=([0-9a-f]{64})$~';
 
     /**
@@ -233,7 +230,7 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         $response = $this->requestJson(Request::METHOD_POST, sprintf(self::APPROVE_URI_FORMAT, $requestId), []);
 
         self::assertResponseStatusCodeSame(Response::HTTP_CONFLICT);
-        self::assertSame(self::ERROR_REQUEST_DECIDED, $response['error']);
+        self::assertSame(McpOAuthRequestDecidedException::ERROR_MESSAGE, $response['error']);
         self::assertSame($approvalHash, $this->findRequest($requestId)->approvalHash);
     }
 

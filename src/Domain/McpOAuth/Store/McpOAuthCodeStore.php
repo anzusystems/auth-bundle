@@ -30,9 +30,9 @@ final class McpOAuthCodeStore
     public function create(string $codeHash, McpOAuthCodeDto $code): void
     {
         $this->redis->set(
-            self::KEY_PREFIX . $codeHash,
-            $this->serializer->serialize($code),
-            ['nx', 'ex' => self::LIFETIME_SECONDS],
+            key: self::KEY_PREFIX . $codeHash,
+            value: $this->serializer->serialize($code),
+            options: ['nx', 'ex' => self::LIFETIME_SECONDS],
         );
     }
 

@@ -15,6 +15,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Symfony\Contracts\HttpClient\ResponseInterface;
 use Throwable;
 
 final class McpOAuthClientMetadataClient
@@ -29,6 +30,7 @@ final class McpOAuthClientMetadataClient
     private const string HEADER_ACCEPT = 'Accept';
     private const string HEADER_USER_AGENT = 'User-Agent';
     private const string HEADER_CONTENT_TYPE = 'content-type';
+    private const string HEADER_CONTENT_LENGTH = 'content-length';
     private const string LOG_MESSAGE_FAILED = 'MCP OAuth client metadata document refused.';
 
     public function __construct(
@@ -46,37 +48,60 @@ final class McpOAuthClientMetadataClient
             $response = $this->httpClient->request(method: Request::METHOD_GET, url: $url, options: [
                 'max_redirects' => 0,
                 'timeout' => self::TIMEOUT_SECONDS,
+                'max_duration' => self::TIMEOUT_SECONDS,
                 'headers' => [
                     self::HEADER_ACCEPT => self::CONTENT_TYPE_JSON,
                     self::HEADER_USER_AGENT => self::USER_AGENT,
                 ],
             ]);
             $statusCode = $response->getStatusCode();
-            $contentType = $response->getHeaders(false)[self::HEADER_CONTENT_TYPE][0] ?? '';
-            $content = $response->getContent(false);
+            $headers = $response->getHeaders(false);
+            if ($statusCode >= Response::HTTP_MULTIPLE_CHOICES) {
+                throw $this->createRefusedException(url: $url, reason: sprintf('status %d', $statusCode));
+            }
+            $contentType = array_first($headers[self::HEADER_CONTENT_TYPE] ?? []) ?? '';
+            if (false === str_starts_with(strtolower($contentType), self::CONTENT_TYPE_JSON)) {
+                throw $this->createRefusedException(url: $url, reason: 'not JSON');
+            }
+            if ((int) (array_first($headers[self::HEADER_CONTENT_LENGTH] ?? []) ?? 0) > self::MAX_DOCUMENT_BYTES) {
+                throw $this->createRefusedException(url: $url, reason: 'too large');
+            }
+            $content = $this->readLimitedContent($response)
+                ?? throw $this->createRefusedException(url: $url, reason: 'too large');
         } catch (TransportExceptionInterface $exception) {
             throw $this->createRefusedException(url: $url, reason: 'transport error', previous: $exception);
-        }
-        if ($statusCode >= Response::HTTP_MULTIPLE_CHOICES) {
-            throw $this->createRefusedException($url, sprintf('status %d', $statusCode));
-        }
-        if (false === str_starts_with(strtolower($contentType), self::CONTENT_TYPE_JSON)) {
-            throw $this->createRefusedException($url, 'not JSON');
-        }
-        if (strlen($content) > self::MAX_DOCUMENT_BYTES) {
-            throw $this->createRefusedException($url, 'too large');
         }
 
         try {
             $data = json_decode(json: $content, associative: true, flags: JSON_THROW_ON_ERROR);
             if (false === is_array($data)) {
-                throw $this->createRefusedException($url, 'not a JSON object');
+                throw $this->createRefusedException(url: $url, reason: 'not a JSON object');
             }
 
             return $this->serializer->fromArray($data, McpOAuthClientMetadataDto::class);
         } catch (JsonException|SerializerException $exception) {
             throw $this->createRefusedException(url: $url, reason: 'invalid JSON', previous: $exception);
         }
+    }
+
+    /**
+     * Reads the body chunk by chunk, so a large document stops the download instead of filling the memory.
+     *
+     * @throws TransportExceptionInterface
+     */
+    private function readLimitedContent(ResponseInterface $response): ?string
+    {
+        $content = '';
+        foreach ($this->httpClient->stream($response) as $chunk) {
+            $content .= $chunk->getContent();
+            if (strlen($content) > self::MAX_DOCUMENT_BYTES) {
+                $response->cancel();
+
+                return null;
+            }
+        }
+
+        return $content;
     }
 
     private function createRefusedException(string $url, string $reason, ?Throwable $previous = null): McpOAuthPageException

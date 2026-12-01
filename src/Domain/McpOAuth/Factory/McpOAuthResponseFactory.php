@@ -27,10 +27,8 @@ final readonly class McpOAuthResponseFactory
     public const int RETRY_AFTER_SECONDS = 30;
 
     private const string COOKIE_PATH = '/';
-    private const string HEADER_CACHE_CONTROL = 'Cache-Control';
     private const string HEADER_PRAGMA = 'Pragma';
     private const string HEADER_RETRY_AFTER = 'Retry-After';
-    private const string CACHE_CONTROL_NO_STORE = 'no-store';
     private const string PRAGMA_NO_CACHE = 'no-cache';
     private const int METADATA_MAX_AGE_SECONDS = 300;
 
@@ -72,7 +70,7 @@ final readonly class McpOAuthResponseFactory
     public function createRedirectResponse(string $url): RedirectResponse
     {
         $response = new RedirectResponse($url);
-        $response->headers->set(self::HEADER_CACHE_CONTROL, self::CACHE_CONTROL_NO_STORE);
+        $response->setCache(['no_store' => true]);
 
         return $response;
     }
@@ -94,7 +92,7 @@ final readonly class McpOAuthResponseFactory
             content: $this->twig->render(self::ERROR_TEMPLATE, ['pageError' => $exception->pageError->toString()]),
             status: $exception->pageError->getStatusCode(),
         );
-        $response->headers->set(self::HEADER_CACHE_CONTROL, self::CACHE_CONTROL_NO_STORE);
+        $response->setCache(['no_store' => true]);
         if ($exception->pageError->is(McpOAuthPageError::Unavailable)) {
             $response->headers->set(self::HEADER_RETRY_AFTER, (string) self::RETRY_AFTER_SECONDS);
         }
@@ -148,7 +146,7 @@ final readonly class McpOAuthResponseFactory
 
     private function withoutTokenCaching(JsonResponse $response): JsonResponse
     {
-        $response->headers->set(self::HEADER_CACHE_CONTROL, self::CACHE_CONTROL_NO_STORE);
+        $response->setCache(['no_store' => true]);
         $response->headers->set(self::HEADER_PRAGMA, self::PRAGMA_NO_CACHE);
 
         return $response;

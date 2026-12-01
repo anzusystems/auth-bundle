@@ -28,6 +28,8 @@ abstract class AbstractMcpOAuthGrant implements IdentifiableInterface, TimeTrack
     public const string ACCESS_TOKEN_PREFIX = 'anzu_mat_';
     public const string REFRESH_TOKEN_PREFIX = 'anzu_mrt_';
     public const int TOKEN_HASH_LENGTH = 64;
+    public const int CLIENT_ID_MAX_LENGTH = 255;
+    public const int CLIENT_NAME_MAX_LENGTH = 255;
     public const string SCOPE = 'mcp';
 
     #[ORM\ManyToOne(targetEntity: AnzuUser::class)]
@@ -35,11 +37,11 @@ abstract class AbstractMcpOAuthGrant implements IdentifiableInterface, TimeTrack
     // @phpstan-ignore doctrine.associationType (as AbstractPersonalAccessToken: a new grant has no user until the factory sets it)
     protected ?AnzuUser $user = null;
 
-    #[ORM\Column(type: Types::STRING, length: 255)]
+    #[ORM\Column(type: Types::STRING, length: self::CLIENT_ID_MAX_LENGTH)]
     #[Serialize]
     protected string $clientId = '';
 
-    #[ORM\Column(type: Types::STRING, length: 255)]
+    #[ORM\Column(type: Types::STRING, length: self::CLIENT_NAME_MAX_LENGTH)]
     #[Serialize]
     protected string $clientName = '';
 

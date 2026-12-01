@@ -5,13 +5,23 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRateLimitException;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Lock\Exception\LockAcquiringException;
 use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 
 final readonly class McpOAuthRateLimiter
 {
+    public const string LOG_MESSAGE_LIMITER_UNAVAILABLE = 'MCP OAuth rate limit skipped: the lock of the rate limiter is unavailable.';
+
+    // A client with IPv6 owns a whole /64 network and could take a new address for every request.
+    private const int IPV4_ANONYMIZED_BYTES = 0;
+    private const int IPV6_ANONYMIZED_BYTES = 8;
+
     public function __construct(
         private RateLimiterFactoryInterface $rateLimiterFactory,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -20,11 +30,30 @@ final readonly class McpOAuthRateLimiter
      */
     public function consume(Request $request): void
     {
-        $rateLimit = $this->rateLimiterFactory->create($request->getClientIp())->consume();
+        $limiter = $this->rateLimiterFactory->create($this->createKey($request));
+        try {
+            $rateLimit = $limiter->consume();
+        } catch (LockAcquiringException $exception) {
+            // The lock usually lives in the Redis of the OAuth requests and tokens: the request goes on, so the flow
+            // answers its own 503 with Retry-After instead of a 500 from here.
+            $this->logger->warning(self::LOG_MESSAGE_LIMITER_UNAVAILABLE, ['exception' => $exception]);
+
+            return;
+        }
         if ($rateLimit->isAccepted()) {
             return;
         }
 
         throw new McpOAuthRateLimitException(max(0, $rateLimit->getRetryAfter()->getTimestamp() - time()));
+    }
+
+    private function createKey(Request $request): ?string
+    {
+        $clientIp = $request->getClientIp();
+        if (null === $clientIp) {
+            return null;
+        }
+
+        return IpUtils::anonymize(ip: $clientIp, v4Bytes: self::IPV4_ANONYMIZED_BYTES, v6Bytes: self::IPV6_ANONYMIZED_BYTES);
     }
 }

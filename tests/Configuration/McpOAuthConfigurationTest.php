@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
 final class McpOAuthConfigurationTest extends TestCase
 {
     /**
-     * @param list<string> $allowedClientHosts
+     * @param list<string|null> $allowedClientHosts
      */
     #[DataProvider('emptyAllowedClientHostsDataProvider')]
     public function testEmptyAllowedClientHostsFromTheEnvironmentAreRefused(array $allowedClientHosts): void
@@ -33,11 +33,12 @@ final class McpOAuthConfigurationTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{list<string>}>
+     * @return iterable<string, array{list<string|null>}>
      */
     public static function emptyAllowedClientHostsDataProvider(): iterable
     {
         yield 'empty variable' => [[]];
         yield 'blank host' => [[' ']];
+        yield 'host next to an empty YAML entry' => [['client.example.com', null]];
     }
 }

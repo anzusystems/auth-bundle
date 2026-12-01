@@ -201,7 +201,8 @@ Requirements:
 
 * the `personal_access_token` section (the consent uses its tool resolver, constraint and tool scope);
 * the common-bundle `mcp` section: `McpHostChecker` and its allowed hosts decide which host serves the routes;
-* `symfony/twig-bundle` (error pages) and `symfony/http-client` (client metadata documents);
+* `symfony/twig-bundle` (error pages), `symfony/http-client` (client metadata documents) and `symfony/rate-limiter`
+  (`rate_limiter`);
 * Redis ≥ 6.2 and phpredis ≥ 6 (`GETDEL`, `SET … KEEPTTL`).
 
 ### Entity
@@ -246,7 +247,8 @@ anzu_systems_auth:
     grant_lifetime: 7776000           # seconds after the consent, then the user connects again
     client_metadata:
       # Exact hosts of client ID metadata documents, without subdomains: a list, or an env placeholder
-      # such as '%env(csv:MCP_OAUTH_ALLOWED_CLIENT_HOSTS)%', checked for at least one host when the service is built.
+      # such as '%env(csv:MCP_OAUTH_ALLOWED_CLIENT_HOSTS)%', checked for at least one host and only
+      # host names when the service is built.
       allowed_hosts:
         - client.example.com
       cache_pool: cache.app           # caches a valid document for 1 hour, a refused one for 1 minute
@@ -278,7 +280,9 @@ framework:
 The token requests of a web client come from the servers of its vendor, so many users share one IP there; set the
 limit with that in mind. Over the limit a page answers 429 with the error page (`tooManyRequests`) and `/oauth/token`
 answers 429 with `{"error": "temporarily_unavailable"}`, both with `Retry-After` in seconds. The metadata routes are not
-limited.
+limited. An IPv6 client is keyed by its /64 network, an IPv4 client by its address. When the lock of the limiter cannot be
+acquired (its Redis is down), the request goes on without a limit and a warning is logged, so the flow answers its own
+503 instead of a 500.
 
 ### Security
 

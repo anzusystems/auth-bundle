@@ -417,6 +417,7 @@ final class AnzuSystemsAuthExtension extends Extension
 
         $container
             ->register(McpOAuthRateLimiter::class)
+            ->setAutowired(true)
             ->setArgument('$rateLimiterFactory', new Reference($config['rate_limiter']))
         ;
 

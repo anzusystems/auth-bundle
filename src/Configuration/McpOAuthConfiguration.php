@@ -34,10 +34,12 @@ final readonly class McpOAuthConfiguration
      */
     public static function assertAllowedClientHosts(array $allowedClientHosts): void
     {
-        if (array_any($allowedClientHosts, static fn (mixed $host): bool => is_string($host) && StringHelper::isNotEmpty(trim($host)))) {
+        if (array_all($allowedClientHosts, static fn (mixed $host): bool => is_string($host))
+            && array_any($allowedClientHosts, static fn (string $host): bool => trim($host) |> StringHelper::isNotEmpty(...))
+        ) {
             return;
         }
 
-        throw new InvalidArgumentException('Required non-empty allowed_hosts at path "anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts", otherwise every client is refused.');
+        throw new InvalidArgumentException('Required allowed_hosts with at least one host and only host names at path "anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts", otherwise every client is refused.');
     }
 }

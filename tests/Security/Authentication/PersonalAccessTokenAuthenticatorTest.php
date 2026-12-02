@@ -10,7 +10,9 @@ use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use Doctrine\ORM\EntityManagerInterface;
@@ -29,6 +31,8 @@ final class PersonalAccessTokenAuthenticatorTest extends TestCase
 {
     private const string PLAIN_TOKEN = AbstractPersonalAccessToken::TOKEN_PREFIX . 'a1b2c3d4';
     private const int USER_ID = 42;
+    private const int TOKEN_ID = 7;
+    private const string TOKEN_NAME = 'Example token';
     private const string FIREWALL_NAME = 'main';
     private const string READ_TOOL = 'example_read';
     private const string EXPLICIT_READ_TOOL = 'example_explicit_read';
@@ -95,6 +99,8 @@ final class PersonalAccessTokenAuthenticatorTest extends TestCase
     {
         $user = $this->createUser(enabled: true);
         $this->storedToken = new PersonalAccessToken()
+            ->setId(self::TOKEN_ID)
+            ->setName(self::TOKEN_NAME)
             ->setUser($user)
             ->setReadTools([self::READ_TOOL])
             ->setExplicitReadTools([self::EXPLICIT_READ_TOOL])
@@ -110,6 +116,15 @@ final class PersonalAccessTokenAuthenticatorTest extends TestCase
                 explicitToolNames: [self::EXPLICIT_READ_TOOL],
             ),
             $passport->getAttribute(PersonalAccessTokenAuthenticator::TOOL_SCOPE_ATTRIBUTE),
+        );
+        self::assertEquals(
+            new McpConnection(
+                authMethod: McpAuthMethod::PersonalAccessToken,
+                id: self::TOKEN_ID,
+                clientId: null,
+                clientName: self::TOKEN_NAME,
+            ),
+            $passport->getAttribute(PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE),
         );
     }
 
@@ -144,18 +159,26 @@ final class PersonalAccessTokenAuthenticatorTest extends TestCase
         $this->authenticator->authenticate($this->createRequest('Bearer ' . self::PLAIN_TOKEN));
     }
 
-    public function testCreateTokenCarriesTheToolScopeOfThePassport(): void
+    public function testCreateTokenCarriesTheToolScopeAndTheConnectionOfThePassport(): void
     {
         $user = $this->createUser(enabled: true);
         $toolScope = new McpToolScope(readToolNames: [self::READ_TOOL], writeToolNames: [self::WRITE_TOOL]);
+        $connection = new McpConnection(
+            authMethod: McpAuthMethod::PersonalAccessToken,
+            id: self::TOKEN_ID,
+            clientId: null,
+            clientName: self::TOKEN_NAME,
+        );
         $passport = new SelfValidatingPassport(
             new UserBadge((string) self::USER_ID, static fn (): AnzuUser => $user)
         );
         $passport->setAttribute(PersonalAccessTokenAuthenticator::TOOL_SCOPE_ATTRIBUTE, $toolScope);
+        $passport->setAttribute(PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE, $connection);
 
         $token = $this->authenticator->createToken($passport, self::FIREWALL_NAME);
 
         self::assertSame($toolScope, $token->getAttribute(PersonalAccessTokenAuthenticator::TOOL_SCOPE_ATTRIBUTE));
+        self::assertSame($connection, $token->getAttribute(PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE));
     }
 
     public function testUnauthorizedResponseContainsWwwAuthenticateHeader(): void

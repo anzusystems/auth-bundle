@@ -58,6 +58,7 @@ use AnzuSystems\AuthBundle\Model\Enum\AuthType;
 use AnzuSystems\AuthBundle\RefreshTokenStorage\RedisRefreshTokenStorage;
 use AnzuSystems\AuthBundle\Security\Authentication\McpOAuthAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator;
+use AnzuSystems\AuthBundle\Security\McpConnectionProvider;
 use AnzuSystems\AuthBundle\Security\PersonalAccessTokenToolScopeProvider;
 use AnzuSystems\AuthBundle\Security\Voter\McpVoter;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\JwtHandler;
@@ -65,6 +66,7 @@ use AnzuSystems\AuthBundle\Util\HttpUtil;
 use AnzuSystems\AuthBundle\Util\StatelessTokenUtil;
 use AnzuSystems\CommonBundle\DependencyInjection\AnzuSystemsCommonExtension;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnectionProviderInterface;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScopeProviderInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use Exception;
@@ -294,6 +296,12 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setAutowired(true)
         ;
         $container->setAlias(McpToolScopeProviderInterface::class, PersonalAccessTokenToolScopeProvider::class);
+
+        $container
+            ->register(McpConnectionProvider::class)
+            ->setAutowired(true)
+        ;
+        $container->setAlias(McpConnectionProviderInterface::class, McpConnectionProvider::class);
 
         $container
             ->register(CreatePersonalAccessTokenCommand::class)

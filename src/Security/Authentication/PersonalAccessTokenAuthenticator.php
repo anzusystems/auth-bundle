@@ -25,6 +25,7 @@ use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface
 final class PersonalAccessTokenAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
     public const string TOOL_SCOPE_ATTRIBUTE = 'personal_access_token_tool_scope';
+    public const string MCP_CONNECTION_ATTRIBUTE = 'mcp_connection';
 
     private const int LAST_USED_THROTTLE_SECONDS = 300;
     private const string AUTHORIZATION_HEADER = 'Authorization';
@@ -83,6 +84,7 @@ final class PersonalAccessTokenAuthenticator extends AbstractAuthenticator imple
                 explicitToolNames: $personalAccessToken->getExplicitReadTools(),
             ),
         );
+        $passport->setAttribute(self::MCP_CONNECTION_ATTRIBUTE, $personalAccessToken->getMcpConnection());
 
         return $passport;
     }
@@ -91,6 +93,7 @@ final class PersonalAccessTokenAuthenticator extends AbstractAuthenticator imple
     {
         $token = parent::createToken($passport, $firewallName);
         $token->setAttribute(self::TOOL_SCOPE_ATTRIBUTE, $passport->getAttribute(self::TOOL_SCOPE_ATTRIBUTE));
+        $token->setAttribute(self::MCP_CONNECTION_ATTRIBUTE, $passport->getAttribute(self::MCP_CONNECTION_ATTRIBUTE));
 
         return $token;
     }

@@ -151,6 +151,14 @@ The authenticator puts a common-bundle `McpToolScope` on the security token
 server hides and refuses the other tools. A JWT or session has no scope, so it gets no write tool, a super admin
 included.
 
+Both authenticators also put a common-bundle `McpConnection` on the security token
+(`PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE`): the id and the name of the personal access token, or the
+id of the OAuth connection with the client ID and the client name of its consent. `McpConnectionProvider` is registered
+as common-bundle's `McpConnectionProviderInterface`, so the MCP tool call log names the connection, and a host can store
+it with the data a write tool changes. `AbstractPersonalAccessToken::getMcpConnection()` and
+`AbstractMcpOAuthGrant::getMcpConnection()` build the value. A JWT or session has no connection, so the provider returns
+`null`.
+
 Deleting a user: call `PersonalAccessTokenFacade::deleteByUser($user)` before removing the user entity — it deletes the
 user's tokens in one flush. The `user` join column also declares `onDelete: CASCADE`,
 but that is best-effort only: the `created_by`/`modified_by` columns of the user's own tokens still reference the user, so

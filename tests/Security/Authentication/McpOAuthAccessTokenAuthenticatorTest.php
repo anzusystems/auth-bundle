@@ -12,9 +12,11 @@ use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -148,6 +150,12 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
                 'readTools' => $readTools,
                 'writeTools' => $writeTools,
                 'explicitToolNames' => $explicitReadTools,
+                'connection' => [
+                    'authMethod' => McpAuthMethod::OAuth->value,
+                    'id' => $grant->getId(),
+                    'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+                    'clientName' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_NAME,
+                ],
             ],
             json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR),
         );

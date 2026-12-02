@@ -101,6 +101,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
                 explicitToolNames: $grant->getExplicitReadTools(),
             ),
         );
+        $passport->setAttribute(PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE, $grant->getMcpConnection());
 
         return $passport;
     }
@@ -111,6 +112,10 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
         $token->setAttribute(
             PersonalAccessTokenAuthenticator::TOOL_SCOPE_ATTRIBUTE,
             $passport->getAttribute(PersonalAccessTokenAuthenticator::TOOL_SCOPE_ATTRIBUTE),
+        );
+        $token->setAttribute(
+            PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE,
+            $passport->getAttribute(PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE),
         );
 
         return $token;

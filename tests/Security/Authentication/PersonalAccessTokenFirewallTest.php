@@ -10,6 +10,7 @@ use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use DateTimeImmutable;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -35,6 +36,12 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
                 'readTools' => [ExampleTool::READ],
                 'writeTools' => [ExampleTool::WRITE],
                 'explicitToolNames' => [ExampleTool::EXPLICIT_READ],
+                'connection' => [
+                    'authMethod' => McpAuthMethod::PersonalAccessToken->value,
+                    'id' => $token->personalAccessToken->getId(),
+                    'clientId' => null,
+                    'clientName' => self::TOKEN_NAME,
+                ],
             ],
             json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR),
         );

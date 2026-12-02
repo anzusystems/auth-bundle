@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Entity;
 
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use AnzuSystems\Contracts\Entity\Interfaces\IdentifiableInterface;
@@ -118,6 +120,16 @@ abstract class AbstractMcpOAuthGrant implements IdentifiableInterface, TimeTrack
     public function isRevoked(): bool
     {
         return $this->revokedAt instanceof DateTimeImmutable;
+    }
+
+    public function getMcpConnection(): McpConnection
+    {
+        return new McpConnection(
+            authMethod: McpAuthMethod::OAuth,
+            id: (int) $this->getId(),
+            clientId: $this->clientId,
+            clientName: $this->clientName,
+        );
     }
 
     public function getUser(): AnzuUser

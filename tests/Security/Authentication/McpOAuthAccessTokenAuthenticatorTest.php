@@ -90,7 +90,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         yield 'unknown token' => [[], false, true];
         yield 'revoked grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')]];
         yield 'expired grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable('-1 hour')]];
-        yield 'grant of another resource' => [['resource' => McpOAuthTestConfiguration::ISSUER . '/other']];
+        yield 'grant of another resource' => [[McpOAuthTestConfiguration::GRANT_COLUMN_RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE]];
         yield 'disabled user' => [[], true];
     }
 

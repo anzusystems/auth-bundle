@@ -86,7 +86,7 @@ final class McpOAuthMetadataControllerTest extends AbstractControllerTestCase
             self::PROTECTED_RESOURCE_PATH . McpOAuthTestConfiguration::RESOURCE_PATH,
         ];
         yield 'authorization server metadata on another host' => [self::OTHER_HOST, self::AUTHORIZATION_SERVER_PATH];
-        yield 'resource metadata of another path' => [McpOAuthTestConfiguration::MCP_HOST, self::PROTECTED_RESOURCE_PATH . '/other'];
+        yield 'resource metadata of another path' => [McpOAuthTestConfiguration::MCP_HOST, self::PROTECTED_RESOURCE_PATH . McpOAuthTestConfiguration::OTHER_RESOURCE_PATH];
     }
 
     private function assertPublicMetadataResponse(): void

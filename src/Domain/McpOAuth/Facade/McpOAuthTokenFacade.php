@@ -111,7 +111,7 @@ final readonly class McpOAuthTokenFacade
         if (null === $plainCode || null === $redirectUri || 1 !== preg_match(self::CODE_VERIFIER_PATTERN, $codeVerifier)) {
             throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_REQUEST);
         }
-        $code = $this->codeStore->consumeOneByCodeHash(AbstractMcpOAuthGrant::hashToken($plainCode));
+        $code = AbstractMcpOAuthGrant::hashToken($plainCode) |> $this->codeStore->consumeOneByCodeHash(...);
         if (null === $code
             || StringHelper::isNotSame($code->clientId, $clientId)
             || StringHelper::isNotSame($code->redirectUri, $redirectUri)
@@ -198,7 +198,7 @@ final readonly class McpOAuthTokenFacade
             );
         } catch (OptimisticLockException $exception) {
             // Two refreshes of one client raced; the other one rotated the token, so the grant stays.
-            $this->accessTokenStore->delete($accessTokenHash);
+            $this->accessTokenStore->deleteByTokenHash($accessTokenHash);
             $this->logger->info(self::LOG_MESSAGE_REFRESH_RACE_LOST, $this->createGrantLogContext($grant));
 
             throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT, $exception);

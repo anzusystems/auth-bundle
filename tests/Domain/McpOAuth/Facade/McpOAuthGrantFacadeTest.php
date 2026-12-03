@@ -40,9 +40,8 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         self::assertCount(0, $this->getRepository()->findAllByUser($this->getUser(UserFixtures::TOKEN_MANAGER_ID)));
         self::assertSame(
             [$otherGrant->getId()],
-            CollectionHelper::traversableToIds(
-                $this->getRepository()->findAllByUser($this->getUser(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID))
-            ),
+            $this->getRepository()->findAllByUser($this->getUser(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID))
+                |> CollectionHelper::traversableToIds(...),
         );
     }
 

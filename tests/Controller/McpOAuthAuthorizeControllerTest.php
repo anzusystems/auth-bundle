@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthDecision;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
@@ -225,8 +226,8 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         yield 'code_challenge of 42 characters' => [[McpOAuthParameters::CODE_CHALLENGE => str_repeat('a', 42)], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'without code_challenge_method' => [[McpOAuthParameters::CODE_CHALLENGE_METHOD => null], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'plain code_challenge_method' => [[McpOAuthParameters::CODE_CHALLENGE_METHOD => 'plain'], McpOAuthException::ERROR_INVALID_REQUEST];
-        $longState = str_repeat('s', 2_049);
-        yield 'state of 2049 characters' => [[McpOAuthParameters::STATE => $longState], McpOAuthException::ERROR_INVALID_REQUEST, $longState];
+        $longState = str_repeat('s', McpOAuthAuthorizationFacade::MAX_STATE_LENGTH + 1);
+        yield 'state one character over the limit' => [[McpOAuthParameters::STATE => $longState], McpOAuthException::ERROR_INVALID_REQUEST, $longState];
         yield 'duplicated state' => [[], McpOAuthException::ERROR_INVALID_REQUEST, self::STATE, '&state=other'];
         yield 'another resource' => [[McpOAuthParameters::RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE], McpOAuthException::ERROR_INVALID_TARGET];
     }
@@ -295,7 +296,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         $this->requestComplete(self::UNKNOWN_REQUEST_ID, self::WRONG_APPROVAL);
         $this->assertRateLimitPage(self::$client->getResponse());
 
-        self::$client->setServerParameter('REMOTE_ADDR', self::OTHER_CLIENT_IP);
+        self::$client->setServerParameter(self::CLIENT_IP_SERVER_PARAMETER, self::OTHER_CLIENT_IP);
         self::assertSame(Response::HTTP_FOUND, $this->startAuthorization()->getStatusCode());
     }
 

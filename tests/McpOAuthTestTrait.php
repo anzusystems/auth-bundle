@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Tests;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthSecretFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationServerMetadataDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthTokenResponseDto;
@@ -39,6 +40,7 @@ trait McpOAuthTestTrait
     protected const string FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
     protected const string CLIENT_IP = '127.0.0.1';
     protected const string OTHER_CLIENT_IP = '192.0.2.10';
+    protected const string CLIENT_IP_SERVER_PARAMETER = 'REMOTE_ADDR';
 
     /**
      * @param array<string, string|null> $query null leaves the parameter out
@@ -63,11 +65,11 @@ trait McpOAuthTestTrait
     protected function createAuthorizationQuery(): array
     {
         return [
-            McpOAuthParameters::RESPONSE_TYPE => 'code',
+            McpOAuthParameters::RESPONSE_TYPE => McpOAuthAuthorizationServerMetadataDto::RESPONSE_TYPE_CODE,
             McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
             McpOAuthParameters::REDIRECT_URI => self::LOOPBACK_REDIRECT_URI,
-            McpOAuthParameters::CODE_CHALLENGE => $this->createCodeChallenge(self::CODE_VERIFIER),
-            McpOAuthParameters::CODE_CHALLENGE_METHOD => 'S256',
+            McpOAuthParameters::CODE_CHALLENGE => McpOAuthTestConfiguration::createCodeChallenge(self::CODE_VERIFIER),
+            McpOAuthParameters::CODE_CHALLENGE_METHOD => McpOAuthAuthorizationServerMetadataDto::CODE_CHALLENGE_METHOD_S256,
             McpOAuthParameters::STATE => self::STATE,
             McpOAuthParameters::RESOURCE => McpOAuthTestConfiguration::RESOURCE,
         ];
@@ -136,7 +138,7 @@ trait McpOAuthTestTrait
     protected function createCodeExchangeFields(string $code): array
     {
         return [
-            McpOAuthParameters::GRANT_TYPE => 'authorization_code',
+            McpOAuthParameters::GRANT_TYPE => McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_AUTHORIZATION_CODE,
             McpOAuthParameters::CODE => $code,
             McpOAuthParameters::REDIRECT_URI => self::LOOPBACK_REDIRECT_URI,
             McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
@@ -150,7 +152,7 @@ trait McpOAuthTestTrait
     protected function createRefreshFields(string $refreshToken): array
     {
         return [
-            McpOAuthParameters::GRANT_TYPE => 'refresh_token',
+            McpOAuthParameters::GRANT_TYPE => McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_REFRESH_TOKEN,
             McpOAuthParameters::REFRESH_TOKEN => $refreshToken,
             McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
         ];
@@ -265,14 +267,6 @@ trait McpOAuthTestTrait
     {
         return self::$client->getCookieJar()
             ->get(name: McpOAuthResponseFactory::BROWSER_BINDING_COOKIE, path: '/', domain: McpOAuthTestConfiguration::MCP_HOST)?->getValue();
-    }
-
-    protected function createCodeChallenge(string $codeVerifier): string
-    {
-        return hash(algo: 'sha256', data: $codeVerifier, binary: true)
-            |> base64_encode(...)
-            |> (static fn (string $encoded): string => strtr(string: $encoded, from: '+/', to: '-_'))
-            |> (static fn (string $encoded): string => rtrim($encoded, '='));
     }
 
     private function getMcpOAuthConnection(): Connection

@@ -64,9 +64,8 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
 
     public function authenticate(Request $request): Passport
     {
-        $tokenHash = AbstractMcpOAuthGrant::hashToken(
-            $this->extractPlainToken((string) $request->headers->get(self::AUTHORIZATION_HEADER))
-        );
+        $tokenHash = $this->extractPlainToken((string) $request->headers->get(self::AUTHORIZATION_HEADER))
+            |> AbstractMcpOAuthGrant::hashToken(...);
         try {
             $grantId = $this->accessTokenStore->findGrantIdByTokenHash($tokenHash);
         } catch (RedisException $exception) {

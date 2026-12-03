@@ -34,7 +34,7 @@ final readonly class McpOAuthAccessTokenStore
     /**
      * @throws RedisException
      */
-    public function delete(string $tokenHash): void
+    public function deleteByTokenHash(string $tokenHash): void
     {
         $this->redis->del(self::KEY_PREFIX . $tokenHash);
     }

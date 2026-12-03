@@ -92,8 +92,7 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
 
         self::assertSame($lifetime, $tokens->expiresIn);
         $ttl = $this->getRedis()->ttl(McpOAuthAccessTokenStore::KEY_PREFIX . AbstractMcpOAuthGrant::hashToken($tokens->accessToken));
-        self::assertGreaterThan(0, $ttl);
-        self::assertLessThanOrEqual($lifetime, $ttl);
+        self::assertEqualsWithDelta($lifetime, $ttl, 5);
     }
 
     private function exchangeCode(): McpOAuthTokenResponseDto
@@ -105,9 +104,7 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
                 clientId: McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
                 clientName: McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_NAME,
                 redirectUri: McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI,
-                codeChallenge: hash(algo: 'sha256', data: McpOAuthTestConfiguration::CODE_VERIFIER, binary: true)
-                    |> base64_encode(...)
-                    |> (static fn (string $encoded): string => rtrim(strtr(string: $encoded, from: '+/', to: '-_'), '=')),
+                codeChallenge: McpOAuthTestConfiguration::createCodeChallenge(McpOAuthTestConfiguration::CODE_VERIFIER),
                 resource: McpOAuthTestConfiguration::RESOURCE,
                 userId: UserFixtures::TOKEN_MANAGER_ID,
                 tools: new McpOAuthConsentDto(),

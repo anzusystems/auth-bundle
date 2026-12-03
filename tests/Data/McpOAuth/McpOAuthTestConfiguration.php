@@ -14,7 +14,8 @@ final class McpOAuthTestConfiguration
     public const string RESOURCE_ROUTE = 'test_mcp_endpoint';
     public const string RESOURCE_PATH = '/mcp';
     public const string RESOURCE = self::ISSUER . self::RESOURCE_PATH;
-    public const string OTHER_RESOURCE = self::ISSUER . '/other';
+    public const string OTHER_RESOURCE_PATH = '/other';
+    public const string OTHER_RESOURCE = self::ISSUER . self::OTHER_RESOURCE_PATH;
     public const string RESOURCE_NAME = 'Example';
     public const string CONSENT_URL_PREFIX = 'https://admin.localhost/mcp-oauth/authorize/';
     public const string CONSENT_URL = self::CONSENT_URL_PREFIX . McpOAuthConfiguration::CONSENT_URL_REQUEST_ID_PLACEHOLDER;
@@ -32,5 +33,15 @@ final class McpOAuthTestConfiguration
     public const string GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT = 'refresh_token_expires_at';
     public const string GRANT_COLUMN_REFRESH_TOKEN_HASH = 'refresh_token_hash';
     public const string GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT = 'refresh_token_rotated_at';
+    public const string GRANT_COLUMN_RESOURCE = 'resource';
     public const string GRANT_COLUMN_REVOKED_AT = 'revoked_at';
+    public const string GRANT_COLUMN_USER_ID = 'user_id';
+
+    public static function createCodeChallenge(string $codeVerifier): string
+    {
+        return hash(algo: 'sha256', data: $codeVerifier, binary: true)
+            |> base64_encode(...)
+            |> (static fn (string $encoded): string => strtr(string: $encoded, from: '+/', to: '-_'))
+            |> (static fn (string $encoded): string => rtrim($encoded, '='));
+    }
 }

@@ -44,7 +44,7 @@ final class McpOAuthAuthorizationRequestStore
      */
     public function findOneByRequestId(string $requestId): ?McpOAuthAuthorizationRequestDto
     {
-        return $this->deserialize($this->redis->get(self::KEY_PREFIX . $requestId));
+        return $this->redis->get(self::KEY_PREFIX . $requestId) |> $this->deserialize(...);
     }
 
     /**
@@ -82,7 +82,7 @@ final class McpOAuthAuthorizationRequestStore
      */
     public function consumeOneByRequestId(string $requestId): ?McpOAuthAuthorizationRequestDto
     {
-        return $this->deserialize($this->redis->getDel(self::KEY_PREFIX . $requestId));
+        return $this->redis->getDel(self::KEY_PREFIX . $requestId) |> $this->deserialize(...);
     }
 
     /**

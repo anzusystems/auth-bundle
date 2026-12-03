@@ -39,6 +39,6 @@ final readonly class McpOAuthParametersFactory
             throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_REQUEST);
         }
 
-        return $this->createFromQueryString($request->getContent());
+        return $request->getContent() |> $this->createFromQueryString(...);
     }
 }

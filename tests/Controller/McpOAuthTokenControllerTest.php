@@ -138,7 +138,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $this->assertTokenError(response: $response, expectedError: McpOAuthException::ERROR_TEMPORARILY_UNAVAILABLE, expectedStatusCode: Response::HTTP_TOO_MANY_REQUESTS);
         self::assertGreaterThan(0, (int) $response->headers->get('Retry-After'));
 
-        self::$client->setServerParameter('REMOTE_ADDR', self::OTHER_CLIENT_IP);
+        self::$client->setServerParameter(self::CLIENT_IP_SERVER_PARAMETER, self::OTHER_CLIENT_IP);
         $this->assertTokenError($this->requestToken($this->createCodeExchangeFields(self::UNKNOWN_CODE)), McpOAuthException::ERROR_INVALID_GRANT);
     }
 
@@ -205,7 +205,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
 
         $refreshed = $this->createTokenResponse($this->requestToken($this->createRefreshFields($tokens->refreshToken)));
 
-        self::assertLessThanOrEqual(
+        self::assertSame(
             $expiresAt->getTimestamp(),
             $this->findGrantByRefreshToken($refreshed->refreshToken)->getRefreshTokenExpiresAt()->getTimestamp(),
         );
@@ -314,7 +314,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         yield 'expired refresh token' => [[McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT => new DateTimeImmutable(self::ONE_HOUR_AGO)]];
         yield 'disabled user' => [[], null, true];
         yield 'unknown refresh token' => [[], null, false, true];
-        yield 'grant of another resource' => [['resource' => McpOAuthTestConfiguration::OTHER_RESOURCE]];
+        yield 'grant of another resource' => [[McpOAuthTestConfiguration::GRANT_COLUMN_RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE]];
     }
 
     public function testOldAndNewAccessTokensWorkAfterARefresh(): void
@@ -330,7 +330,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     {
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
-        $this->stampGrant($grantId, ['user_id' => self::UNKNOWN_USER_ID]);
+        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_USER_ID => self::UNKNOWN_USER_ID]);
 
         $response = $this->requestToken($this->createRefreshFields($tokens->refreshToken));
 

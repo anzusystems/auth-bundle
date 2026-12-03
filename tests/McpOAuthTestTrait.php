@@ -26,7 +26,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 trait McpOAuthTestTrait
 {
-    protected const string CODE_VERIFIER = 'example-code-verifier-0123456789-abcdefghijklmnop';
+    protected const string CODE_VERIFIER = McpOAuthTestConfiguration::CODE_VERIFIER;
     protected const string STATE = 'example-state';
     protected const string LOOPBACK_REDIRECT_URI = 'http://localhost:43123/callback';
     protected const string AUTHORIZE_URI = McpOAuthTestConfiguration::ISSUER . '/oauth/authorize';
@@ -39,8 +39,6 @@ trait McpOAuthTestTrait
     protected const string FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
     protected const string CLIENT_IP = '127.0.0.1';
     protected const string OTHER_CLIENT_IP = '192.0.2.10';
-
-    private const string GRANT_TABLE = 'mcp_oauth_grant';
 
     /**
      * @param array<string, string|null> $query null leaves the parameter out
@@ -240,7 +238,7 @@ trait McpOAuthTestTrait
             },
             $columns,
         );
-        $this->getMcpOAuthConnection()->update(table: self::GRANT_TABLE, data: $columns, criteria: ['id' => $grantId], types: $types);
+        $this->getMcpOAuthConnection()->update(table: McpOAuthTestConfiguration::GRANT_TABLE, data: $columns, criteria: ['id' => $grantId], types: $types);
         $this->getEntityManager()->clear();
     }
 

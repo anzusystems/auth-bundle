@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Tests\Command;
 
 use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\RecordingMcpOAuthGrantNotifier;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use DateTimeImmutable;
@@ -26,11 +27,11 @@ final class NotifyExpiringMcpOAuthGrantsCommandTest extends AbstractControllerTe
         $this->createGrantEndingAt(new DateTimeImmutable('+3 days'));
         $this->stampGrant(
             $this->createGrantEndingAt(new DateTimeImmutable('+7 days')->setTime(12, 0)),
-            ['revoked_at' => new DateTimeImmutable('-1 hour')],
+            [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')],
         );
         $this->stampGrant(
             $this->createGrantEndingAt(new DateTimeImmutable('+12 hours')),
-            ['refresh_token_expires_at' => new DateTimeImmutable('+1 hour')],
+            [McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT => new DateTimeImmutable('+1 hour')],
         );
 
         $commandTester = new CommandTester(new Application(self::$kernel)->find(self::COMMAND_NAME));
@@ -50,7 +51,7 @@ final class NotifyExpiringMcpOAuthGrantsCommandTest extends AbstractControllerTe
     private function createGrantEndingAt(DateTimeImmutable $expiresAt): int
     {
         $grantId = (int) $this->findGrantByRefreshToken($this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID)->refreshToken)->getId();
-        $this->stampGrant($grantId, ['expires_at' => $expiresAt, 'refresh_token_expires_at' => $expiresAt]);
+        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => $expiresAt, McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT => $expiresAt]);
 
         return $grantId;
     }

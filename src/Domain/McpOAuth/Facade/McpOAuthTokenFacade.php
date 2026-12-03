@@ -143,9 +143,7 @@ final readonly class McpOAuthTokenFacade
             throw $exception;
         }
         $this->logger->info(self::LOG_MESSAGE_GRANT_CREATED, [
-            'userId' => $user->getId(),
-            'clientId' => $grant->getClientId(),
-            'grantId' => $grant->getId(),
+            ...$this->createGrantLogContext($grant),
             'readTools' => $grant->getReadTools(),
             'explicitReadTools' => $grant->getExplicitReadTools(),
             'writeTools' => $grant->getWriteTools(),

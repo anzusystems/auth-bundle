@@ -6,11 +6,13 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\McpOAuth\RateLimiter;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRateLimitException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
+use Monolog\Handler\TestHandler;
+use Monolog\Level;
+use Monolog\Logger;
+use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\AbstractLogger;
 use RuntimeException;
-use Stringable;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Lock\Key;
 use Symfony\Component\Lock\LockFactory;
@@ -29,19 +31,20 @@ final class McpOAuthRateLimiterTest extends TestCase
     private const string IPV6_OTHER_NETWORK = '2001:db8:0:2::1';
     private const int LIMIT = 1;
 
-    /**
-     * @var list<string>
-     */
-    private array $warnings = [];
+    private TestHandler $logHandler;
 
     public function testUnavailableLockLetsTheRequestThroughWithAWarning(): void
     {
-        $rateLimiter = $this->createRateLimiter(lockFactory: new LockFactory(self::createUnavailableStore()));
+        $rateLimiter = $this->createRateLimiter(lockFactory: new LockFactory($this->createUnavailableStore()));
 
         $rateLimiter->consume($this->createRequest(self::IPV4_FIRST));
         $rateLimiter->consume($this->createRequest(self::IPV4_FIRST));
 
-        self::assertSame([McpOAuthRateLimiter::LOG_MESSAGE_LIMITER_UNAVAILABLE, McpOAuthRateLimiter::LOG_MESSAGE_LIMITER_UNAVAILABLE], $this->warnings);
+        $warning = [Level::Warning, McpOAuthRateLimiter::LOG_MESSAGE_LIMITER_UNAVAILABLE];
+        self::assertSame(
+            [$warning, $warning],
+            array_map(static fn (LogRecord $record): array => [$record->level, $record->message], $this->logHandler->getRecords()),
+        );
     }
 
     #[DataProvider('sharedLimitDataProvider')]
@@ -82,21 +85,7 @@ final class McpOAuthRateLimiterTest extends TestCase
 
     private function createRateLimiter(?LockFactory $lockFactory): McpOAuthRateLimiter
     {
-        $warnings = &$this->warnings;
-        $logger = new class($warnings) extends AbstractLogger {
-            /**
-             * @param list<string> $warnings
-             */
-            public function __construct(
-                private array &$warnings,
-            ) {
-            }
-
-            public function log($level, string|Stringable $message, array $context = []): void
-            {
-                $this->warnings[] = (string) $message;
-            }
-        };
+        $this->logHandler = new TestHandler();
 
         return new McpOAuthRateLimiter(
             rateLimiterFactory: new RateLimiterFactory(
@@ -104,7 +93,7 @@ final class McpOAuthRateLimiterTest extends TestCase
                 storage: new InMemoryStorage(),
                 lockFactory: $lockFactory,
             ),
-            logger: $logger,
+            logger: new Logger(name: 'mcp_oauth_test', handlers: [$this->logHandler]),
         );
     }
 
@@ -113,7 +102,7 @@ final class McpOAuthRateLimiterTest extends TestCase
         return Request::create(uri: self::URI, server: [self::REMOTE_ADDR => $clientIp]);
     }
 
-    private static function createUnavailableStore(): PersistingStoreInterface
+    private function createUnavailableStore(): PersistingStoreInterface
     {
         return new class() implements PersistingStoreInterface {
             public function save(Key $key): void

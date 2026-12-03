@@ -24,4 +24,13 @@ final class McpOAuthTestConfiguration
     public const string CLIENT_METADATA_HTTP_CLIENT = 'test.mcp_oauth_client_metadata_client';
     public const string RATE_LIMITER_SERVICE_ID = 'test.mcp_oauth_rate_limiter';
     public const int RATE_LIMIT = 50;
+    public const string CODE_VERIFIER = 'example-code-verifier-0123456789-abcdefghijklmnop';
+    public const string GRANT_TABLE = 'mcp_oauth_grant';
+    public const string GRANT_COLUMN_EXPIRES_AT = 'expires_at';
+    public const string GRANT_COLUMN_LAST_USED_AT = 'last_used_at';
+    public const string GRANT_COLUMN_LOCKING_VERSION = 'locking_version';
+    public const string GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT = 'refresh_token_expires_at';
+    public const string GRANT_COLUMN_REFRESH_TOKEN_HASH = 'refresh_token_hash';
+    public const string GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT = 'refresh_token_rotated_at';
+    public const string GRANT_COLUMN_REVOKED_AT = 'revoked_at';
 }

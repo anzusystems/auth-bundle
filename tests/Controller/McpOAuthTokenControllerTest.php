@@ -33,6 +33,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
 
     private const string TOKEN_PATTERN_FORMAT = '~^%s[0-9a-f]{64}$~';
     private const string ROTATED_LONG_AGO = '-2 minutes';
+    private const string ONE_HOUR_AGO = '-1 hour';
     private const int UNKNOWN_USER_ID = 999_999;
     private const string UNKNOWN_CODE = '0000000000000000000000000000000000000000000000000000000000000000';
 
@@ -178,7 +179,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
         $lastUsedAt = new DateTimeImmutable('-1 day');
-        $this->stampGrant((int) $grant->getId(), ['last_used_at' => $lastUsedAt]);
+        $this->stampGrant((int) $grant->getId(), [McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $lastUsedAt]);
 
         $response = $this->requestToken($this->createRefreshFields($tokens->refreshToken));
 
@@ -200,7 +201,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
         $expiresAt = new DateTimeImmutable('+10 days');
-        $this->stampGrant($grantId, ['expires_at' => $expiresAt]);
+        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => $expiresAt]);
 
         $refreshed = $this->createTokenResponse($this->requestToken($this->createRefreshFields($tokens->refreshToken)));
 
@@ -232,7 +233,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
         $this->requestToken($this->createRefreshFields($tokens->refreshToken));
-        $this->stampGrant($grantId, ['refresh_token_rotated_at' => new DateTimeImmutable(self::ROTATED_LONG_AGO)]);
+        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => new DateTimeImmutable(self::ROTATED_LONG_AGO)]);
         $rotatedAt = $this->getStoredGrant($grantId)->getRefreshTokenRotatedAt();
 
         $response = $this->requestToken($this->createRefreshFields($tokens->refreshToken));
@@ -248,11 +249,12 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         ]);
         $this->assertNotLogged(secret: $tokens->refreshToken, level: Level::Warning);
 
-        $this->stampGrant($grantId, ['revoked_at' => new DateTimeImmutable('-1 hour')]);
+        $stampedRevokedAt = new DateTimeImmutable(self::ONE_HOUR_AGO);
+        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => $stampedRevokedAt]);
         $this->requestToken($this->createRefreshFields($tokens->refreshToken));
 
         self::assertEqualsWithDelta(
-            new DateTimeImmutable('-1 hour')->getTimestamp(),
+            $stampedRevokedAt->getTimestamp(),
             $this->getStoredGrant($grantId)->getRevokedAt()?->getTimestamp(),
             60,
         );
@@ -307,9 +309,9 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     public static function invalidRefreshDataProvider(): iterable
     {
         yield 'another client_id' => [[], McpOAuthClientMetadataMockClientCallback::WEB_CLIENT_ID];
-        yield 'revoked grant' => [['revoked_at' => new DateTimeImmutable('-1 hour')]];
-        yield 'expired grant' => [['expires_at' => new DateTimeImmutable('-1 hour')]];
-        yield 'expired refresh token' => [['refresh_token_expires_at' => new DateTimeImmutable('-1 hour')]];
+        yield 'revoked grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(self::ONE_HOUR_AGO)]];
+        yield 'expired grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable(self::ONE_HOUR_AGO)]];
+        yield 'expired refresh token' => [[McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT => new DateTimeImmutable(self::ONE_HOUR_AGO)]];
         yield 'disabled user' => [[], null, true];
         yield 'unknown refresh token' => [[], null, false, true];
         yield 'grant of another resource' => [['resource' => McpOAuthTestConfiguration::OTHER_RESOURCE]];

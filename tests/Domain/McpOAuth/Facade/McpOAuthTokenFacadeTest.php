@@ -29,7 +29,6 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
 {
     use LogAssertionsTrait;
 
-    private const string CODE_VERIFIER = 'example-code-verifier-0123456789-abcdefghijklmnop';
     private const string CODE = 'example-code';
 
     protected function setUp(): void
@@ -47,8 +46,8 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
         self::assertInstanceOf(AbstractMcpOAuthGrant::class, $grant);
         $grantId = (int) $grant->getId();
         $this->getDbalConnection()->update(
-            table: 'mcp_oauth_grant',
-            data: ['locking_version' => $grant->getLockingVersion() + 1],
+            table: McpOAuthTestConfiguration::GRANT_TABLE,
+            data: [McpOAuthTestConfiguration::GRANT_COLUMN_LOCKING_VERSION => $grant->getLockingVersion() + 1],
             criteria: ['id' => $grantId],
         );
         $accessTokenCount = $this->countAccessTokens();
@@ -67,11 +66,16 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
         }
 
         $storedGrant = $this->getDbalConnection()->fetchAssociative(
-            'SELECT refresh_token_hash, revoked_at FROM mcp_oauth_grant WHERE id = ?',
+            sprintf(
+                'SELECT %s, %s FROM %s WHERE id = ?',
+                McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_HASH,
+                McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT,
+                McpOAuthTestConfiguration::GRANT_TABLE,
+            ),
             [$grantId],
         );
-        self::assertSame(AbstractMcpOAuthGrant::hashToken($tokens->refreshToken), $storedGrant['refresh_token_hash'] ?? null);
-        self::assertNull($storedGrant['revoked_at'] ?? null);
+        self::assertSame(AbstractMcpOAuthGrant::hashToken($tokens->refreshToken), $storedGrant[McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_HASH] ?? null);
+        self::assertNull($storedGrant[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT] ?? null);
         self::assertSame($accessTokenCount, $this->countAccessTokens());
         $this->assertInfoLoggedOnce(McpOAuthTokenFacade::LOG_MESSAGE_REFRESH_RACE_LOST, [
             'userId' => UserFixtures::TOKEN_MANAGER_ID,
@@ -101,7 +105,7 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
                 clientId: McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
                 clientName: McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_NAME,
                 redirectUri: McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI,
-                codeChallenge: hash(algo: 'sha256', data: self::CODE_VERIFIER, binary: true)
+                codeChallenge: hash(algo: 'sha256', data: McpOAuthTestConfiguration::CODE_VERIFIER, binary: true)
                     |> base64_encode(...)
                     |> (static fn (string $encoded): string => rtrim(strtr(string: $encoded, from: '+/', to: '-_'), '=')),
                 resource: McpOAuthTestConfiguration::RESOURCE,
@@ -115,7 +119,7 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
             McpOAuthParameters::CODE => [$code],
             McpOAuthParameters::REDIRECT_URI => [McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI],
             McpOAuthParameters::CLIENT_ID => [McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID],
-            McpOAuthParameters::CODE_VERIFIER => [self::CODE_VERIFIER],
+            McpOAuthParameters::CODE_VERIFIER => [McpOAuthTestConfiguration::CODE_VERIFIER],
         ]));
     }
 

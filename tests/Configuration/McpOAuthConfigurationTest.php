@@ -14,8 +14,8 @@ final class McpOAuthConfigurationTest extends TestCase
     /**
      * @param list<string|null> $allowedClientHosts
      */
-    #[DataProvider('emptyAllowedClientHostsDataProvider')]
-    public function testEmptyAllowedClientHostsFromTheEnvironmentAreRefused(array $allowedClientHosts): void
+    #[DataProvider('emptyOrInvalidAllowedClientHostsDataProvider')]
+    public function testEmptyOrInvalidAllowedClientHostsAreRefused(array $allowedClientHosts): void
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('"anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts"');
@@ -35,10 +35,12 @@ final class McpOAuthConfigurationTest extends TestCase
     /**
      * @return iterable<string, array{list<string|null>}>
      */
-    public static function emptyAllowedClientHostsDataProvider(): iterable
+    public static function emptyOrInvalidAllowedClientHostsDataProvider(): iterable
     {
         yield 'empty variable' => [[]];
         yield 'blank host' => [[' ']];
         yield 'host next to an empty YAML entry' => [['client.example.com', null]];
+        yield 'url instead of a host' => [['https://client.example.com']];
+        yield 'host with a path' => [['client.example.com/oauth']];
     }
 }

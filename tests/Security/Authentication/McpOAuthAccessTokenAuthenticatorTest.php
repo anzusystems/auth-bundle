@@ -88,8 +88,8 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     public static function invalidTokenDataProvider(): iterable
     {
         yield 'unknown token' => [[], false, true];
-        yield 'revoked grant' => [['revoked_at' => new DateTimeImmutable('-1 hour')]];
-        yield 'expired grant' => [['expires_at' => new DateTimeImmutable('-1 hour')]];
+        yield 'revoked grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')]];
+        yield 'expired grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable('-1 hour')]];
         yield 'grant of another resource' => [['resource' => McpOAuthTestConfiguration::ISSUER . '/other']];
         yield 'disabled user' => [[], true];
     }
@@ -139,7 +139,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID, $consent);
         $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
         $lastUsedAt = new DateTimeImmutable('-1 day');
-        $this->stampGrant((int) $grant->getId(), ['last_used_at' => $lastUsedAt]);
+        $this->stampGrant((int) $grant->getId(), [McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $lastUsedAt]);
 
         $response = $this->requestMcpEndpoint($tokens->accessToken);
 
@@ -171,7 +171,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
         $lastUsedAt = new DateTimeImmutable('-1 minute');
-        $this->stampGrant($grantId, ['last_used_at' => $lastUsedAt]);
+        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $lastUsedAt]);
 
         $response = $this->requestMcpEndpoint($tokens->accessToken);
 

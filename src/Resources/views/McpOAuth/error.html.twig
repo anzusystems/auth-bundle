@@ -19,9 +19,12 @@
 {% elseif pageError == 'tooManyRequests' %}
     <h1>Too many attempts</h1>
     <p>There were too many connection attempts from this network. Try again in a few minutes.</p>
-{% else %}
+{% elseif pageError == 'requestExpired' %}
     <h1>The request expired</h1>
     <p>The connection request expired. Start the connection in the application again.</p>
+{% else %}
+    <h1>Connection failed</h1>
+    <p>The connection failed. Start the connection in the application again.</p>
 {% endif %}
 </body>
 </html>

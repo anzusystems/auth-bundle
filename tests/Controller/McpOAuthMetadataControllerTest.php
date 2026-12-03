@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
@@ -27,7 +28,7 @@ final class McpOAuthMetadataControllerTest extends AbstractControllerTestCase
                 'resource' => McpOAuthTestConfiguration::RESOURCE,
                 'authorization_servers' => [McpOAuthTestConfiguration::ISSUER],
                 'resource_name' => McpOAuthTestConfiguration::RESOURCE_NAME,
-                'scopes_supported' => ['mcp'],
+                'scopes_supported' => [AbstractMcpOAuthGrant::SCOPE],
                 'bearer_methods_supported' => ['header'],
             ],
             $response,
@@ -52,13 +53,13 @@ final class McpOAuthMetadataControllerTest extends AbstractControllerTestCase
         self::assertSame(
             [
                 'issuer' => McpOAuthTestConfiguration::ISSUER,
-                'authorization_endpoint' => McpOAuthTestConfiguration::ISSUER . '/oauth/authorize',
-                'token_endpoint' => McpOAuthTestConfiguration::ISSUER . '/oauth/token',
+                'authorization_endpoint' => McpOAuthTestConfiguration::AUTHORIZE_URI,
+                'token_endpoint' => McpOAuthTestConfiguration::TOKEN_URI,
                 'response_types_supported' => ['code'],
                 'grant_types_supported' => ['authorization_code', 'refresh_token'],
                 'code_challenge_methods_supported' => ['S256'],
                 'token_endpoint_auth_methods_supported' => ['none'],
-                'scopes_supported' => ['mcp'],
+                'scopes_supported' => [AbstractMcpOAuthGrant::SCOPE],
                 'client_id_metadata_document_supported' => true,
                 'authorization_response_iss_parameter_supported' => true,
             ],

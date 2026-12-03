@@ -31,12 +31,10 @@ trait McpOAuthTestTrait
     protected const string CODE_VERIFIER = McpOAuthTestConfiguration::CODE_VERIFIER;
     protected const string STATE = 'example-state';
     protected const string LOOPBACK_REDIRECT_URI = 'http://localhost:43123/callback';
-    protected const string AUTHORIZE_URI = McpOAuthTestConfiguration::ISSUER . '/oauth/authorize';
-    protected const string TOKEN_URI = McpOAuthTestConfiguration::ISSUER . '/oauth/token';
+    protected const string AUTHORIZE_URI = McpOAuthTestConfiguration::AUTHORIZE_URI;
+    protected const string TOKEN_URI = McpOAuthTestConfiguration::TOKEN_URI;
     protected const string MCP_URI = McpOAuthTestConfiguration::ISSUER . McpOAuthTestConfiguration::RESOURCE_PATH;
     protected const string APPROVE_URI_FORMAT = '/mcp-oauth-authorization-request/%s/approve';
-    private const string CLOSED_REDIS_HOST = '127.0.0.1';
-    private const int CLOSED_REDIS_PORT = 1;
     protected const string DENY_URI_FORMAT = '/mcp-oauth-authorization-request/%s/deny';
     protected const string UNKNOWN_REQUEST_ID = '0123456789abcdef0123456789abcdef';
     protected const string TOKEN_API_PREFIX = '/token-api';
@@ -44,6 +42,9 @@ trait McpOAuthTestTrait
     protected const string CLIENT_IP = '127.0.0.1';
     protected const string OTHER_CLIENT_IP = '192.0.2.10';
     protected const string CLIENT_IP_SERVER_PARAMETER = 'REMOTE_ADDR';
+
+    private const string CLOSED_REDIS_HOST = '127.0.0.1';
+    private const int CLOSED_REDIS_PORT = 1;
 
     /**
      * @param array<string, string|null> $query null leaves the parameter out
@@ -86,7 +87,7 @@ trait McpOAuthTestTrait
         $response = $this->startAuthorization($query);
         self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
 
-        return $this->extractRequestId((string) $response->headers->get('Location'));
+        return (string) $response->headers->get('Location') |> $this->extractRequestId(...);
     }
 
     protected function extractRequestId(string $consentUrl): string

@@ -23,7 +23,7 @@ final class McpVoter extends AbstractVoter
             return false;
         }
 
-        return parent::voteOnAttribute($attribute, $subject, $token, $vote);
+        return parent::voteOnAttribute(attribute: $attribute, subject: $subject, token: $token, vote: $vote);
     }
 
     protected function resolveAllowOwner(mixed $subject, AnzuUser $user): bool

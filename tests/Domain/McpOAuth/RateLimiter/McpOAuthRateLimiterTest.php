@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\McpOAuth\RateLimiter;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRateLimitException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use Monolog\Handler\TestHandler;
 use Monolog\Level;
 use Monolog\Logger;
@@ -22,7 +23,7 @@ use Symfony\Component\RateLimiter\Storage\InMemoryStorage;
 
 final class McpOAuthRateLimiterTest extends TestCase
 {
-    private const string URI = '/oauth/token';
+    private const string URI = McpOAuthTestConfiguration::TOKEN_PATH;
     private const string REMOTE_ADDR = 'REMOTE_ADDR';
     private const string IPV4_FIRST = '192.0.2.1';
     private const string IPV4_SECOND = '192.0.2.2';

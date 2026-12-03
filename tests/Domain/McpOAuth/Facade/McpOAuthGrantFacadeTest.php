@@ -34,13 +34,14 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
         $otherGrant = $this->createGrant(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
 
-        $this->getFacade()->deleteByUser($this->getUser(UserFixtures::TOKEN_MANAGER_ID));
+        $this->getUser(UserFixtures::TOKEN_MANAGER_ID) |> $this->getFacade()->deleteByUser(...);
 
         $this->getEntityManager()->clear();
-        self::assertCount(0, $this->getRepository()->findAllByUser($this->getUser(UserFixtures::TOKEN_MANAGER_ID)));
+        self::assertCount(0, $this->getUser(UserFixtures::TOKEN_MANAGER_ID) |> $this->getRepository()->findAllByUser(...));
         self::assertSame(
             [$otherGrant->getId()],
-            $this->getRepository()->findAllByUser($this->getUser(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID))
+            $this->getUser(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID)
+                |> $this->getRepository()->findAllByUser(...)
                 |> CollectionHelper::traversableToIds(...),
         );
     }
@@ -58,7 +59,7 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
 
     private function createGrant(int $userId): AbstractMcpOAuthGrant
     {
-        $user = self::getContainer()->get(CurrentAnzuUserProvider::class)->setCurrentUser($this->getUser($userId));
+        $user = $this->getUser($userId) |> self::getContainer()->get(CurrentAnzuUserProvider::class)->setCurrentUser(...);
         $grant = self::getContainer()->get(McpOAuthGrantFactory::class)->createFromCode(
             code: new McpOAuthCodeDto(
                 clientId: McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,

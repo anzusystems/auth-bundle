@@ -12,12 +12,12 @@ final class RecordingMcpOAuthGrantNotifier implements McpOAuthGrantNotifierInter
     /**
      * @var list<int>
      */
-    public array $createdGrantIds = [];
+    public private(set) array $createdGrantIds = [];
 
     /**
      * @var list<array{grantId: int, daysRemaining: int}>
      */
-    public array $expiringNotices = [];
+    public private(set) array $expiringNotices = [];
 
     public function notifyCreated(AbstractMcpOAuthGrant $grant): void
     {

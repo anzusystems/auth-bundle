@@ -17,6 +17,11 @@ final class McpOAuthTestConfiguration
     public const string OTHER_RESOURCE_PATH = '/other';
     public const string OTHER_RESOURCE = self::ISSUER . self::OTHER_RESOURCE_PATH;
     public const string RESOURCE_NAME = 'Example';
+    public const string AUTHORIZE_PATH = '/oauth/authorize';
+    public const string AUTHORIZE_COMPLETE_PATH = self::AUTHORIZE_PATH . '/complete';
+    public const string TOKEN_PATH = '/oauth/token';
+    public const string AUTHORIZE_URI = self::ISSUER . self::AUTHORIZE_PATH;
+    public const string TOKEN_URI = self::ISSUER . self::TOKEN_PATH;
     public const string CONSENT_URL_PREFIX = 'https://admin.localhost/mcp-oauth/authorize/';
     public const string CONSENT_URL = self::CONSENT_URL_PREFIX . McpOAuthConfiguration::CONSENT_URL_REQUEST_ID_PLACEHOLDER;
     public const string REDIS_SERVICE_ID = 'TestMcpOAuthRedis';

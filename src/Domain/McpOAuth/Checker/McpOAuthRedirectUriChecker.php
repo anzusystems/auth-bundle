@@ -16,6 +16,9 @@ final readonly class McpOAuthRedirectUriChecker
     private const string FRAGMENT_SEPARATOR = '#';
     private const string USERINFO_SEPARATOR = '@';
     private const string ROOT_PATH = '/';
+    private const string FORBIDDEN_CHARACTER_PATTERN = '~[\x00-\x20\x7F]~';
+    // parse_url() reads ":12ab" or ":+12" as a port; a port above 65535 already fails parse_url().
+    private const string LOOPBACK_AUTHORITY_PATTERN = '~^http://(?:\[[^\]]+\]|[^/?:]+)(?::[1-9][0-9]{0,4})?(?:[/?]|$)~i';
 
     public function isRegistered(McpOAuthClientMetadataDto $client, string $redirectUri): bool
     {
@@ -38,7 +41,10 @@ final readonly class McpOAuthRedirectUriChecker
 
     private function isAcceptable(string $redirectUri): bool
     {
-        if (str_contains($redirectUri, self::FRAGMENT_SEPARATOR) || str_contains($redirectUri, self::USERINFO_SEPARATOR)) {
+        if (str_contains($redirectUri, self::FRAGMENT_SEPARATOR)
+            || str_contains($redirectUri, self::USERINFO_SEPARATOR)
+            || 1 === preg_match(self::FORBIDDEN_CHARACTER_PATTERN, $redirectUri)
+        ) {
             return false;
         }
         $scheme = parse_url($redirectUri, PHP_URL_SCHEME);
@@ -47,7 +53,8 @@ final readonly class McpOAuthRedirectUriChecker
             return false;
         }
         if ($this->isLoopback($redirectUri)) {
-            return StringHelper::isSame(strtolower($scheme), self::SCHEME_HTTP);
+            return StringHelper::isSame(strtolower($scheme), self::SCHEME_HTTP)
+                && 1 === preg_match(self::LOOPBACK_AUTHORITY_PATTERN, $redirectUri);
         }
 
         return StringHelper::isSame(strtolower($scheme), self::SCHEME_HTTPS);

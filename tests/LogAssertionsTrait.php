@@ -33,10 +33,10 @@ trait LogAssertionsTrait
         $this->assertLoggedOnce(level: Level::Warning, message: $message, expectedContext: $expectedContext);
     }
 
-    protected function assertNotLogged(string $secret, Level $level = Level::Error): void
+    protected function assertNotLogged(string $secret, Level $expectedLevel = Level::Error): void
     {
         $handler = $this->getLogHandler();
-        self::assertTrue($handler->hasRecords($level), sprintf('Nothing was logged at the level %s.', $level->getName()));
+        self::assertTrue($handler->hasRecords($expectedLevel), sprintf('Nothing was logged at the level %s.', $expectedLevel->getName()));
         $formatter = new NormalizerFormatter();
         foreach ($handler->getRecords() as $record) {
             self::assertStringNotContainsString($secret, json_encode($formatter->format($record), JSON_THROW_ON_ERROR));

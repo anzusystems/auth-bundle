@@ -35,7 +35,7 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
     private const string UNKNOWN_TOOL = 'example_unknown';
     private const string TOKEN_KIND_PERSONAL = 'personal';
     private const string TOKEN_KIND_OAUTH = 'oauth';
-    private const string APPROVAL_PATTERN_FORMAT = '~^%s/oauth/authorize/complete\?request=%s&approval=([0-9a-f]{64})$~';
+    private const string APPROVAL_PATTERN_FORMAT = '~^%s\?%s=%s&%s=([0-9a-f]{64})$~';
 
     /**
      * @param array<string, string|null> $query
@@ -338,7 +338,13 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
     private function extractApproval(string $requestId, string $redirectUrl): string
     {
         self::assertMatchesRegularExpression(
-            sprintf(self::APPROVAL_PATTERN_FORMAT, preg_quote(McpOAuthTestConfiguration::ISSUER, '~'), $requestId),
+            sprintf(
+                self::APPROVAL_PATTERN_FORMAT,
+                preg_quote(McpOAuthTestConfiguration::ISSUER . McpOAuthTestConfiguration::AUTHORIZE_COMPLETE_PATH, '~'),
+                McpOAuthServerMetadataProvider::QUERY_REQUEST,
+                $requestId,
+                McpOAuthServerMetadataProvider::QUERY_APPROVAL,
+            ),
             $redirectUrl,
         );
         parse_str((string) parse_url($redirectUrl, PHP_URL_QUERY), $query);

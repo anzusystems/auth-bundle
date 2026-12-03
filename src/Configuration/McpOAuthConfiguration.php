@@ -48,6 +48,6 @@ final readonly class McpOAuthConfiguration
     {
         $host = trim($host);
 
-        return StringHelper::isEmpty($host) || false !== filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME);
+        return StringHelper::isEmpty($host) || false !== filter_var(value: $host, filter: FILTER_VALIDATE_DOMAIN, options: FILTER_FLAG_HOSTNAME);
     }
 }

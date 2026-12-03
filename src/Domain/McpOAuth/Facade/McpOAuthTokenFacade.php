@@ -126,13 +126,11 @@ final readonly class McpOAuthTokenFacade
         $this->currentUserProvider->setCurrentUser($user);
 
         $refreshToken = $this->secretFactory->createRefreshToken();
-        $grant = $this->grantManager->create(
-            $this->grantFactory->createFromCode(
-                code: $code,
-                user: $user,
-                refreshTokenHash: AbstractMcpOAuthGrant::hashToken($refreshToken),
-            )
-        );
+        $grant = $this->grantFactory->createFromCode(
+            code: $code,
+            user: $user,
+            refreshTokenHash: AbstractMcpOAuthGrant::hashToken($refreshToken),
+        ) |> $this->grantManager->create(...);
         $accessToken = $this->secretFactory->createAccessToken();
         try {
             $this->accessTokenStore->create(AbstractMcpOAuthGrant::hashToken($accessToken), $grant);

@@ -152,9 +152,9 @@ final class McpOAuthServerController extends AbstractAnzuApiController
         try {
             $this->rateLimiter->consume($request);
 
-            return $this->responseFactory->createTokenResponse(
-                $this->tokenFacade->issue($this->parametersFactory->createFromTokenRequest($request))
-            );
+            return $this->parametersFactory->createFromTokenRequest($request)
+                |> $this->tokenFacade->issue(...)
+                |> $this->responseFactory->createTokenResponse(...);
         } catch (McpOAuthRateLimitException $exception) {
             return $this->responseFactory->createTokenRateLimitResponse($exception);
         } catch (McpOAuthTokenException $exception) {

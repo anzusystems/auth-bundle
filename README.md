@@ -390,8 +390,10 @@ prefix `__Host-` needs a secure context, so a local host must be `https` or `*.l
 "Owner only" counts as allowed: the permissions have no subject. A request authenticated by a personal access token or
 an OAuth access token gets none of them, a super admin included. Deny needs no permission beyond the host firewall.
 Listing and revoking own connections need none either; without `auth_mcp_manageConnections` a connection of another
-user answers 404. A host may use `auth_mcp_connect` as its rule for who may use MCP at all. Declare the permissions
-in the host's common-bundle permission config with their translations:
+user answers 404. A host may use `auth_mcp_connect` as its rule for who may use MCP at all, but on an MCP request it
+must check it for the user (`UserAuthorizationCheckerInterface::isGrantedForUser()` or the user's resolved
+permissions), not with `isGranted()` or `access_control`, which deny it to every token. Declare the permissions in the
+host's common-bundle permission config with their translations:
 
 ```yaml
 anzu_systems_common:
@@ -415,8 +417,8 @@ anzu_systems_common:
 ```
 
 A connection keeps its write tools only while its user holds `auth_mcp_connectWithWriteTools` (or is a super admin):
-the access token authenticator checks it on every request. `lastUsedAt` of a connection is updated by the refresh and
-by a request, at most once in 5 minutes, without raising its locking version. A connection ends 90 days after the
+the access token authenticator checks it on every request. Every refresh sets `lastUsedAt` of a connection; a request
+updates it at most once in 5 minutes, without raising its locking version. A connection ends 90 days after the
 consent by default, or 30 days after its last refresh. A refresh token used again more than 60 seconds after its
 rotation revokes the connection.
 

@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthDecision;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthPageError;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
@@ -21,17 +22,19 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\BrowserKit\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Twig\Environment;
 
 final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
 {
     use McpOAuthTestTrait;
 
-    private const string COMPLETE_URI = McpOAuthTestConfiguration::ISSUER . '/oauth/authorize/complete';
+    private const string COMPLETE_URI = McpOAuthTestConfiguration::ISSUER . McpOAuthTestConfiguration::AUTHORIZE_COMPLETE_PATH;
     private const string TEXT_UNSUPPORTED_CLIENT = 'The application is not supported or sent an invalid return address.';
     private const string TEXT_REQUEST_EXPIRED = 'The connection request expired. Start the connection in the application again.';
     private const string TEXT_BROWSER_MISMATCH = 'The connection was started in another browser. Start it again in this browser.';
     private const string TEXT_TOO_MANY_REQUESTS = 'There were too many connection attempts from this network. Try again in a few minutes.';
     private const string TEXT_UNAVAILABLE = 'Connecting is temporarily unavailable. Try again in a moment.';
+    private const string TEXT_UNKNOWN_ERROR = 'The connection failed.';
     private const string HEX_64_PATTERN = '~^[0-9a-f]{64}$~';
     private const string WRONG_APPROVAL = '0000000000000000000000000000000000000000000000000000000000000000';
 
@@ -181,6 +184,11 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         yield 'redirect_uri of another host' => [[McpOAuthParameters::REDIRECT_URI => 'https://other.example.com/callback']];
         yield 'redirect_uri with a fragment' => [[McpOAuthParameters::REDIRECT_URI => self::LOOPBACK_REDIRECT_URI . '#fragment']];
         yield 'loopback redirect_uri with userinfo' => [[McpOAuthParameters::REDIRECT_URI => 'http://user@localhost:43123/callback']];
+        yield 'loopback redirect_uri with a line break after the port' => [[McpOAuthParameters::REDIRECT_URI => "http://localhost:43123\r/callback"]];
+        yield 'loopback redirect_uri with a space after the port' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123 /callback']];
+        yield 'loopback redirect_uri with an empty port' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:/callback']];
+        yield 'loopback redirect_uri with port 0' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:0/callback']];
+        yield 'loopback redirect_uri with letters in the port' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123ab/callback']];
         yield 'registered redirect_uri over http off the loopback' => [
             [
                 McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
@@ -417,8 +425,27 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
      */
     public static function otherHostDataProvider(): iterable
     {
-        yield 'authorize' => ['/oauth/authorize'];
-        yield 'complete' => ['/oauth/authorize/complete'];
+        yield 'authorize' => [McpOAuthTestConfiguration::AUTHORIZE_PATH];
+        yield 'complete' => [McpOAuthTestConfiguration::AUTHORIZE_COMPLETE_PATH];
+    }
+
+    #[DataProvider('pageErrorDataProvider')]
+    public function testErrorPageHasItsOwnTextForEveryError(McpOAuthPageError $pageError): void
+    {
+        $content = self::getContainer()->get(Environment::class)
+            ->render(McpOAuthResponseFactory::ERROR_TEMPLATE, ['pageError' => $pageError->toString()]);
+
+        self::assertStringNotContainsString(self::TEXT_UNKNOWN_ERROR, $content);
+    }
+
+    /**
+     * @return iterable<string, array{McpOAuthPageError}>
+     */
+    public static function pageErrorDataProvider(): iterable
+    {
+        foreach (McpOAuthPageError::cases() as $pageError) {
+            yield $pageError->toString() => [$pageError];
+        }
     }
 
     private function setBrowserBindingCookie(string $value): void

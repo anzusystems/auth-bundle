@@ -96,10 +96,10 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     }
 
     #[DataProvider('revokeNotFoundDataProvider')]
-    public function testRevokeOfAnotherGrantIsNotFound(int $userId, bool $unknownGrant): void
+    public function testRevokeOfAnotherGrantIsNotFound(bool $unknownGrant): void
     {
         $grantId = $unknownGrant ? self::UNKNOWN_GRANT_ID : $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
-        $this->loginUser($userId);
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
         $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
 
@@ -110,12 +110,12 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     }
 
     /**
-     * @return iterable<string, array{int, bool}>
+     * @return iterable<string, array{bool}>
      */
     public static function revokeNotFoundDataProvider(): iterable
     {
-        yield 'grant of another user' => [UserFixtures::TOKEN_MANAGER_ID, false];
-        yield 'unknown grant' => [UserFixtures::TOKEN_MANAGER_ID, true];
+        yield 'grant of another user' => [false];
+        yield 'unknown grant' => [true];
     }
 
     #[DataProvider('managerDataProvider')]

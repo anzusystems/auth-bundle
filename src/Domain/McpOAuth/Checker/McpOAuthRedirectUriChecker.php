@@ -71,9 +71,9 @@ final readonly class McpOAuthRedirectUriChecker
         $query = parse_url($uri, PHP_URL_QUERY);
 
         return implode('', [
-            strtolower((string) parse_url($uri, PHP_URL_SCHEME)),
+            (string) parse_url($uri, PHP_URL_SCHEME) |> strtolower(...),
             '://',
-            strtolower((string) parse_url($uri, PHP_URL_HOST)),
+            (string) parse_url($uri, PHP_URL_HOST) |> strtolower(...),
             StringHelper::isEmpty($path) ? self::ROOT_PATH : $path,
             is_string($query) ? '?' . $query : '',
         ]);

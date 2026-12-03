@@ -19,11 +19,9 @@ final class RecordingMcpOAuthGrantNotifier implements McpOAuthGrantNotifierInter
      */
     public array $expiringNotices = [];
 
-    public function notifyCreated(AbstractMcpOAuthGrant $grant): bool
+    public function notifyCreated(AbstractMcpOAuthGrant $grant): void
     {
         $this->createdGrantIds[] = (int) $grant->getId();
-
-        return true;
     }
 
     public function notifyExpiring(AbstractMcpOAuthGrant $grant, int $daysRemaining): bool

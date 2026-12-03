@@ -30,9 +30,16 @@ use Symfony\Component\RateLimiter\Storage\InMemoryStorage;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 return static function (ContainerConfigurator $configurator): void {
-    // env(csv:...) keeps the space after a comma, so the web client checks that the allowed hosts are trimmed.
+    // env(csv:...) keeps the space after a comma and the capital letters, so the web client checks that the allowed
+    // hosts are trimmed and compared in lower case.
     $configurator->parameters()
-        ->set('env(' . McpOAuthTestConfiguration::ALLOWED_HOSTS_ENV . ')', implode(', ', McpOAuthClientMetadataMockClientCallback::ALLOWED_HOSTS))
+        ->set(
+            'env(' . McpOAuthTestConfiguration::ALLOWED_HOSTS_ENV . ')',
+            implode(', ', [
+                McpOAuthClientMetadataMockClientCallback::CLIENT_HOST,
+                strtoupper(McpOAuthClientMetadataMockClientCallback::WEB_CLIENT_HOST),
+            ]),
+        )
     ;
 
     $services = $configurator->services();

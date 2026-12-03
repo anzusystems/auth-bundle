@@ -313,6 +313,7 @@ security:
   access_control:
     - { path: ^/oauth/, roles: PUBLIC_ACCESS }
     - { path: ^/\.well-known/oauth-, roles: PUBLIC_ACCESS }
+    - { path: ^/api/mcp, roles: IS_AUTHENTICATED_FULLY }
 ```
 
 The entry point answers 401 with `WWW-Authenticate: Bearer resource_metadata="…", scope="mcp"`, which starts the OAuth

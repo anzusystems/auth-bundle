@@ -9,9 +9,8 @@ use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 
 final readonly class NoopMcpOAuthGrantNotifier implements McpOAuthGrantNotifierInterface
 {
-    public function notifyCreated(AbstractMcpOAuthGrant $grant): bool
+    public function notifyCreated(AbstractMcpOAuthGrant $grant): void
     {
-        return false;
     }
 
     public function notifyExpiring(AbstractMcpOAuthGrant $grant, int $daysRemaining): bool

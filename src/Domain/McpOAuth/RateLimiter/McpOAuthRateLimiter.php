@@ -30,7 +30,7 @@ final readonly class McpOAuthRateLimiter
      */
     public function consume(Request $request): void
     {
-        $limiter = $this->rateLimiterFactory->create($this->createKey($request));
+        $limiter = $this->createKey($request) |> $this->rateLimiterFactory->create(...);
         try {
             $rateLimit = $limiter->consume();
         } catch (LockAcquiringException $exception) {

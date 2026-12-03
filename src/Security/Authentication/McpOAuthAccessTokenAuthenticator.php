@@ -11,7 +11,6 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Security\McpPermission;
-use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -79,7 +78,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
         $now = AnzuApp::date();
         if (false === $grant instanceof AbstractMcpOAuthGrant
             || false === $grant->isActive($now)
-            || StringHelper::isNotSame($grant->getResource(), $this->metadataProvider->provideResource())
+            || false === $this->metadataProvider->isResource($grant->getResource())
         ) {
             throw new AuthenticationException('Invalid MCP OAuth access token!');
         }
@@ -183,6 +182,6 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
 
     private function extractPlainToken(string $header): string
     {
-        return trim(substr($header, strlen(self::BEARER_PREFIX)));
+        return substr($header, strlen(self::BEARER_PREFIX)) |> trim(...);
     }
 }

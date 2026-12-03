@@ -245,7 +245,7 @@ final readonly class McpOAuthAuthorizationFacade
         }
         if (1 !== preg_match(self::CODE_CHALLENGE_PATTERN, (string) $parameters->findOne(McpOAuthParameters::CODE_CHALLENGE))
             || StringHelper::isNotSame((string) $parameters->findOne(McpOAuthParameters::CODE_CHALLENGE_METHOD), McpOAuthAuthorizationServerMetadataDto::CODE_CHALLENGE_METHOD_S256)
-            || mb_strlen((string) $parameters->findOne(McpOAuthParameters::STATE)) > self::MAX_STATE_LENGTH
+            || ((string) $parameters->findOne(McpOAuthParameters::STATE) |> mb_strlen(...)) > self::MAX_STATE_LENGTH
         ) {
             return McpOAuthException::ERROR_INVALID_REQUEST;
         }

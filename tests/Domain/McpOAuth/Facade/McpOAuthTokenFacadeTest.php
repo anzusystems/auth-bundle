@@ -41,8 +41,8 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
     public function testConcurrentRotationKeepsTheGrant(): void
     {
         $tokens = $this->exchangeCode();
-        $grant = $this->getGrantRepository()
-            ->findOneByRefreshTokenHash(AbstractMcpOAuthGrant::hashToken($tokens->refreshToken));
+        $grant = AbstractMcpOAuthGrant::hashToken($tokens->refreshToken)
+            |> $this->getGrantRepository()->findOneByRefreshTokenHash(...);
         self::assertInstanceOf(AbstractMcpOAuthGrant::class, $grant);
         $grantId = (int) $grant->getId();
         $this->getDbalConnection()->update(

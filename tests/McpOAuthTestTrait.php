@@ -19,6 +19,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
 use LogicException;
 use Redis;
+use RedisException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -34,6 +35,8 @@ trait McpOAuthTestTrait
     protected const string TOKEN_URI = McpOAuthTestConfiguration::ISSUER . '/oauth/token';
     protected const string MCP_URI = McpOAuthTestConfiguration::ISSUER . McpOAuthTestConfiguration::RESOURCE_PATH;
     protected const string APPROVE_URI_FORMAT = '/mcp-oauth-authorization-request/%s/approve';
+    private const string CLOSED_REDIS_HOST = '127.0.0.1';
+    private const int CLOSED_REDIS_PORT = 1;
     protected const string DENY_URI_FORMAT = '/mcp-oauth-authorization-request/%s/deny';
     protected const string UNKNOWN_REQUEST_ID = '0123456789abcdef0123456789abcdef';
     protected const string TOKEN_API_PREFIX = '/token-api';
@@ -113,7 +116,7 @@ trait McpOAuthTestTrait
         $response = self::$client->getResponse();
         self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
         parse_str((string) parse_url((string) $response->headers->get('Location'), PHP_URL_QUERY), $query);
-        $code = $query['code'] ?? null;
+        $code = $query[McpOAuthParameters::CODE] ?? null;
         if (false === is_string($code)) {
             throw new LogicException('The authorization did not end with a code.');
         }
@@ -123,10 +126,11 @@ trait McpOAuthTestTrait
 
     protected function runAuthorizationFlow(int $userId, McpOAuthConsentDto $consent = new McpOAuthConsentDto()): McpOAuthTokenResponseDto
     {
-        $code = $this->startAuthorizationRequest()
+        $response = $this->startAuthorizationRequest()
             |> (fn (string $requestId): string => $this->approveRequest(requestId: $requestId, userId: $userId, consent: $consent))
-            |> $this->completeAuthorization(...);
-        $response = $this->requestToken($this->createCodeExchangeFields($code));
+            |> $this->completeAuthorization(...)
+            |> $this->createCodeExchangeFields(...)
+            |> $this->requestToken(...);
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
 
         return $this->createTokenResponse($response);
@@ -207,8 +211,8 @@ trait McpOAuthTestTrait
     protected function findGrantByRefreshToken(string $refreshToken): AbstractMcpOAuthGrant
     {
         $this->getEntityManager()->clear();
-        $grant = self::getContainer()->get(McpOAuthGrantRepository::class)
-            ->findOneByRefreshTokenHash(AbstractMcpOAuthGrant::hashToken($refreshToken));
+        $grant = AbstractMcpOAuthGrant::hashToken($refreshToken)
+            |> self::getContainer()->get(McpOAuthGrantRepository::class)->findOneByRefreshTokenHash(...);
         if ($grant instanceof AbstractMcpOAuthGrant) {
             return $grant;
         }
@@ -256,6 +260,20 @@ trait McpOAuthTestTrait
     protected function getMcpOAuthRedis(): Redis
     {
         return self::getContainer()->get(McpOAuthTestConfiguration::REDIS_SERVICE_ID);
+    }
+
+    /**
+     * phpredis reconnects by itself after close(), so only a host that refuses the connection fails every command.
+     */
+    protected function connectRedisToAClosedPort(): void
+    {
+        try {
+            $this->getMcpOAuthRedis()->connect(host: self::CLOSED_REDIS_HOST, port: self::CLOSED_REDIS_PORT);
+        } catch (RedisException) {
+            return;
+        }
+
+        self::fail('The Redis connection to a closed port succeeded.');
     }
 
     protected function getClientMetadataCallback(): McpOAuthClientMetadataMockClientCallback

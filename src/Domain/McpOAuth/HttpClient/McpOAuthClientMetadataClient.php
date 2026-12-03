@@ -32,6 +32,7 @@ final class McpOAuthClientMetadataClient
     private const string HEADER_CONTENT_TYPE = 'content-type';
     private const string HEADER_CONTENT_LENGTH = 'content-length';
     private const string LOG_MESSAGE_FAILED = 'MCP OAuth client metadata document refused.';
+    private const string REASON_TOO_LARGE = 'too large';
 
     public function __construct(
         private readonly HttpClientInterface $httpClient,
@@ -64,10 +65,10 @@ final class McpOAuthClientMetadataClient
                 throw $this->createRefusedException(url: $url, reason: 'not JSON');
             }
             if ((int) (array_first($headers[self::HEADER_CONTENT_LENGTH] ?? []) ?? 0) > self::MAX_DOCUMENT_BYTES) {
-                throw $this->createRefusedException(url: $url, reason: 'too large');
+                throw $this->createRefusedException(url: $url, reason: self::REASON_TOO_LARGE);
             }
             $content = $this->readLimitedContent($response)
-                ?? throw $this->createRefusedException(url: $url, reason: 'too large');
+                ?? throw $this->createRefusedException(url: $url, reason: self::REASON_TOO_LARGE);
         } catch (TransportExceptionInterface $exception) {
             throw $this->createRefusedException(url: $url, reason: 'transport error', previous: $exception);
         }

@@ -11,7 +11,6 @@ final class McpOAuthClientMetadataMockClientCallback
 {
     public const string CLIENT_HOST = 'client.example.com';
     public const string WEB_CLIENT_HOST = 'web.example.com';
-    public const array ALLOWED_HOSTS = [self::CLIENT_HOST, self::WEB_CLIENT_HOST];
 
     public const string LOOPBACK_CLIENT_ID = self::CLIENT_URL_PREFIX . 'client-metadata';
     public const string LOOPBACK_CLIENT_NAME = 'Example Client';

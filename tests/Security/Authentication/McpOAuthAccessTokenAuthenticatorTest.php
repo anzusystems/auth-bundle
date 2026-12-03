@@ -20,7 +20,6 @@ use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
-use RedisException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -33,8 +32,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     private const string WWW_AUTHENTICATE = 'Bearer resource_metadata="' . McpOAuthTestConfiguration::ISSUER
         . '/.well-known/oauth-protected-resource/mcp", scope="mcp"';
     private const string INVALID_TOKEN = ', error="invalid_token"';
-    private const string CLOSED_REDIS_HOST = '127.0.0.1';
-    private const int CLOSED_REDIS_PORT = 1;
 
     #[DataProvider('missingTokenDataProvider')]
     public function testMissingTokenStartsTheOAuthFlow(?string $authorization): void
@@ -74,7 +71,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             $this->getUser(UserFixtures::TOKEN_MANAGER_ID)->setEnabled(false);
             $this->getEntityManager()->flush();
         }
-        $accessToken = $unknownToken ? AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . str_repeat('0', 64) : $tokens->accessToken;
+        $accessToken = $unknownToken ? AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . McpOAuthTestConfiguration::UNKNOWN_SECRET : $tokens->accessToken;
 
         $response = $this->requestMcpEndpoint($accessToken);
 
@@ -88,8 +85,8 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     public static function invalidTokenDataProvider(): iterable
     {
         yield 'unknown token' => [[], false, true];
-        yield 'revoked grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')]];
-        yield 'expired grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable('-1 hour')]];
+        yield 'revoked grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
+        yield 'expired grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
         yield 'grant of another resource' => [[McpOAuthTestConfiguration::GRANT_COLUMN_RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE]];
         yield 'disabled user' => [[], true];
     }
@@ -118,7 +115,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
 
     public function testPersonalAccessTokenKeepsItsOwnAnswer(): void
     {
-        $response = $this->requestMcpEndpoint(AbstractPersonalAccessToken::TOKEN_PREFIX . str_repeat('0', 64));
+        $response = $this->requestMcpEndpoint(AbstractPersonalAccessToken::TOKEN_PREFIX . McpOAuthTestConfiguration::UNKNOWN_SECRET);
 
         self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
         self::assertSame('Bearer', $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
@@ -140,6 +137,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
         $lastUsedAt = new DateTimeImmutable('-1 day');
         $this->stampGrant((int) $grant->getId(), [McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $lastUsedAt]);
+        $lockingVersion = $grant->getLockingVersion();
 
         $response = $this->requestMcpEndpoint($tokens->accessToken);
 
@@ -159,11 +157,9 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             ],
             json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR),
         );
-        self::assertEqualsWithDelta(
-            new DateTimeImmutable()->getTimestamp(),
-            $this->getStoredGrant((int) $grant->getId())->getLastUsedAt()->getTimestamp(),
-            60,
-        );
+        $storedGrant = $this->getStoredGrant((int) $grant->getId());
+        self::assertEqualsWithDelta(new DateTimeImmutable()->getTimestamp(), $storedGrant->getLastUsedAt()->getTimestamp(), 60);
+        self::assertSame($lockingVersion, $storedGrant->getLockingVersion());
     }
 
     public function testRecentLastUsedAtIsKept(): void
@@ -225,19 +221,5 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         yield 'some read tools' => [[ExampleTool::READ], [], []];
         yield 'an explicit read tool' => [[], [ExampleTool::EXPLICIT_READ], []];
         yield 'a write tool' => [null, [], [ExampleTool::WRITE]];
-    }
-
-    /**
-     * phpredis reconnects by itself after close(), so only a host that refuses the connection fails every command.
-     */
-    private function connectRedisToAClosedPort(): void
-    {
-        try {
-            $this->getMcpOAuthRedis()->connect(host: self::CLOSED_REDIS_HOST, port: self::CLOSED_REDIS_PORT);
-        } catch (RedisException) {
-            return;
-        }
-
-        self::fail('The Redis connection to a closed port succeeded.');
     }
 }

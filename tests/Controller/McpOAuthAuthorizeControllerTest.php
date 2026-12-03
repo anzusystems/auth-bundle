@@ -31,6 +31,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
     private const string TEXT_REQUEST_EXPIRED = 'The connection request expired. Start the connection in the application again.';
     private const string TEXT_BROWSER_MISMATCH = 'The connection was started in another browser. Start it again in this browser.';
     private const string TEXT_TOO_MANY_REQUESTS = 'There were too many connection attempts from this network. Try again in a few minutes.';
+    private const string TEXT_UNAVAILABLE = 'Connecting is temporarily unavailable. Try again in a moment.';
     private const string HEX_64_PATTERN = '~^[0-9a-f]{64}$~';
     private const string WRONG_APPROVAL = '0000000000000000000000000000000000000000000000000000000000000000';
 
@@ -173,7 +174,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         yield 'document with a client secret' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::CLIENT_SECRET_URL]];
         yield 'duplicated client_id' => [
             [],
-            '&client_id=' . rawurlencode(McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID),
+            sprintf('&%s=%s', McpOAuthParameters::CLIENT_ID, rawurlencode(McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID)),
         ];
         yield 'without redirect_uri' => [[McpOAuthParameters::REDIRECT_URI => null]];
         yield 'redirect_uri not registered' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123/other']];
@@ -228,7 +229,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         yield 'plain code_challenge_method' => [[McpOAuthParameters::CODE_CHALLENGE_METHOD => 'plain'], McpOAuthException::ERROR_INVALID_REQUEST];
         $longState = str_repeat('s', McpOAuthAuthorizationFacade::MAX_STATE_LENGTH + 1);
         yield 'state one character over the limit' => [[McpOAuthParameters::STATE => $longState], McpOAuthException::ERROR_INVALID_REQUEST, $longState];
-        yield 'duplicated state' => [[], McpOAuthException::ERROR_INVALID_REQUEST, self::STATE, '&state=other'];
+        yield 'duplicated state' => [[], McpOAuthException::ERROR_INVALID_REQUEST, self::STATE, sprintf('&%s=other', McpOAuthParameters::STATE)];
         yield 'another resource' => [[McpOAuthParameters::RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE], McpOAuthException::ERROR_INVALID_TARGET];
     }
 
@@ -269,7 +270,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         self::$client->request(Request::METHOD_GET, $redirectUrl);
 
         $query = $this->assertRedirectedToClient();
-        self::assertMatchesRegularExpression(self::HEX_64_PATTERN, (string) ($query['code'] ?? ''));
+        self::assertMatchesRegularExpression(self::HEX_64_PATTERN, (string) ($query[McpOAuthParameters::CODE] ?? ''));
         self::assertSame(self::STATE, $query['state'] ?? null);
         self::assertSame(McpOAuthTestConfiguration::ISSUER, $query['iss'] ?? null);
     }
@@ -286,6 +287,19 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
             ['error' => McpOAuthException::ERROR_ACCESS_DENIED, 'state' => self::STATE, 'iss' => McpOAuthTestConfiguration::ISSUER],
             $this->assertRedirectedToClient(),
         );
+    }
+
+    public function testCompleteWithUnavailableRedisAsksToRetry(): void
+    {
+        $redirectUrl = $this->approveRequest($this->startAuthorizationRequest(), UserFixtures::TOKEN_MANAGER_ID);
+        $this->connectRedisToAClosedPort();
+
+        self::$client->request(Request::METHOD_GET, $redirectUrl);
+
+        $response = self::$client->getResponse();
+        self::assertSame(Response::HTTP_SERVICE_UNAVAILABLE, $response->getStatusCode());
+        self::assertSame((string) McpOAuthResponseFactory::RETRY_AFTER_SECONDS, $response->headers->get('Retry-After'));
+        self::assertStringContainsString(self::TEXT_UNAVAILABLE, (string) $response->getContent());
     }
 
     public function testRequestsOverTheRateLimitShowAnErrorPage(): void
@@ -313,6 +327,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
 
         $this->requestComplete($requestId, self::WRONG_APPROVAL);
         $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
+        self::assertNull($this->getRequestStore()->findOneByRequestId($requestId));
         $this->requestComplete($requestId, self::WRONG_APPROVAL);
         $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
     }

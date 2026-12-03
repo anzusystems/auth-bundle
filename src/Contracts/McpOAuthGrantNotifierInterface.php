@@ -11,7 +11,7 @@ interface McpOAuthGrantNotifierInterface
     /**
      * Called after the connection is stored, so the implementation must not throw.
      */
-    public function notifyCreated(AbstractMcpOAuthGrant $grant): bool;
+    public function notifyCreated(AbstractMcpOAuthGrant $grant): void;
 
     /**
      * Notification windows of consecutive daily runs may overlap, the implementation

@@ -50,7 +50,7 @@ final class McpOAuthServerController extends AbstractAnzuApiController
     /**
      * @throws SerializerException
      */
-    #[Route('/.well-known/oauth-protected-resource', name: 'auth_mcp_oauth_protected_resource', methods: [Request::METHOD_GET])]
+    #[Route('/.well-known/oauth-protected-resource', name: McpOAuthServerMetadataProvider::ROUTE_PROTECTED_RESOURCE, methods: [Request::METHOD_GET])]
     public function protectedResource(Request $request): JsonResponse
     {
         $this->denyUnlessMcpHost($request);

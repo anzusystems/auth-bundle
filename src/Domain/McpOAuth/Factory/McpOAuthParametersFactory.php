@@ -8,24 +8,18 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\Request;
 
 final readonly class McpOAuthParametersFactory
 {
     private const string FORM_FORMAT = 'form';
-    private const string PAIR_SEPARATOR = '&';
-    private const string VALUE_SEPARATOR = '=';
+    private const string EMPTY_PAIR_NAME = '';
 
     public function createFromQueryString(string $queryString): McpOAuthParameters
     {
-        $values = [];
-        foreach (explode(self::PAIR_SEPARATOR, $queryString) as $pair) {
-            if (StringHelper::isEmpty($pair)) {
-                continue;
-            }
-            $nameAndValue = explode(separator: self::VALUE_SEPARATOR, string: $pair, limit: 2);
-            $values[urldecode($nameAndValue[0])][] = urldecode($nameAndValue[1] ?? '');
-        }
+        $values = HeaderUtils::parseQuery(query: $queryString, ignoreBrackets: true);
+        unset($values[self::EMPTY_PAIR_NAME]);
 
         return new McpOAuthParameters($values);
     }

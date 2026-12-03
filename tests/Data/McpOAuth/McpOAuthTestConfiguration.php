@@ -26,6 +26,8 @@ final class McpOAuthTestConfiguration
     public const string RATE_LIMITER_SERVICE_ID = 'test.mcp_oauth_rate_limiter';
     public const int RATE_LIMIT = 50;
     public const string CODE_VERIFIER = 'example-code-verifier-0123456789-abcdefghijklmnop';
+    public const string UNKNOWN_SECRET = '0000000000000000000000000000000000000000000000000000000000000000';
+    public const string ONE_HOUR_AGO = '-1 hour';
     public const string GRANT_TABLE = 'mcp_oauth_grant';
     public const string GRANT_COLUMN_EXPIRES_AT = 'expires_at';
     public const string GRANT_COLUMN_LAST_USED_AT = 'last_used_at';

@@ -12,6 +12,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 final readonly class McpOAuthServerMetadataProvider
 {
+    public const string ROUTE_PROTECTED_RESOURCE = 'auth_mcp_oauth_protected_resource';
     public const string ROUTE_PROTECTED_RESOURCE_PATH = 'auth_mcp_oauth_protected_resource_path';
     public const string ROUTE_AUTHORIZE = 'auth_mcp_oauth_authorize';
     public const string ROUTE_AUTHORIZE_COMPLETE = 'auth_mcp_oauth_authorize_complete';
@@ -54,9 +55,14 @@ final readonly class McpOAuthServerMetadataProvider
 
     public function provideResourceMetadataUrl(): string
     {
+        $resourcePath = ltrim($this->provideResourcePath(), self::PATH_SEPARATOR);
+        if (StringHelper::isEmpty($resourcePath)) {
+            return $this->provideIssuer() . $this->urlGenerator->generate(self::ROUTE_PROTECTED_RESOURCE);
+        }
+
         return $this->provideIssuer() . $this->urlGenerator->generate(
             self::ROUTE_PROTECTED_RESOURCE_PATH,
-            ['resourcePath' => ltrim($this->provideResourcePath(), self::PATH_SEPARATOR)],
+            ['resourcePath' => $resourcePath],
         );
     }
 

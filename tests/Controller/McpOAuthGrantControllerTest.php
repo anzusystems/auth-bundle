@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\RecordingMcpOAuthGrantNotifier;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
+use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -25,7 +30,9 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     private const string TOOLS_URI = self::URI . '/tools';
     private const string REVOKE_URI_FORMAT = self::URI . '/%d/revoke';
     private const string USER_URI_FORMAT = self::URI . '/user/%d';
+    private const string UPDATE_TOOLS_URI_FORMAT = self::URI . '/%d/tools';
     private const int UNKNOWN_GRANT_ID = 999_999;
+    private const string UNKNOWN_TOOL = 'example_unknown';
 
     public function testGetListReturnsOwnActiveGrants(): void
     {
@@ -182,6 +189,184 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         yield 'get_tools' => [Request::METHOD_GET, self::TOOLS_URI];
         yield 'get_list_by_user' => [Request::METHOD_GET, sprintf(self::USER_URI_FORMAT, UserFixtures::TOKEN_MANAGER_ID)];
         yield 'revoke' => [Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, self::UNKNOWN_GRANT_ID)];
+        yield 'update_tools' => [Request::METHOD_PATCH, sprintf(self::UPDATE_TOOLS_URI_FORMAT, self::UNKNOWN_GRANT_ID)];
+    }
+
+    /**
+     * @param array{readTools: list<string>|null, explicitReadTools: list<string>, writeTools: list<string>} $previousTools
+     * @param array{readTools: list<string>|null, explicitReadTools: list<string>, writeTools: list<string>} $tools
+     */
+    #[DataProvider('updateToolsDataProvider')]
+    public function testUpdateToolsOfOwnGrant(array $previousTools, array $tools): void
+    {
+        $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID, $this->createConsent($previousTools));
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
+
+        $response = $this->requestJson(method: Request::METHOD_PATCH, uri: sprintf(self::UPDATE_TOOLS_URI_FORMAT, $grantId), payload: $tools);
+
+        self::assertResponseIsSuccessful();
+        self::assertSame($grantId, $response['id']);
+        foreach ($tools as $field => $fieldTools) {
+            self::assertSame($fieldTools, $response[$field]);
+        }
+        $grant = $this->getStoredGrant($grantId);
+        self::assertSame($tools['readTools'], $grant->getReadTools());
+        self::assertSame($tools['explicitReadTools'], $grant->getExplicitReadTools());
+        self::assertSame($tools['writeTools'], $grant->getWriteTools());
+        self::assertNull($grant->getRevokedAt());
+        $this->assertAuditLogSent();
+        $this->assertInfoLoggedOnce(McpOAuthGrantFacade::LOG_MESSAGE_TOOLS_UPDATED, [
+            'userId' => UserFixtures::TOKEN_MANAGER_ID,
+            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            'grantId' => $grantId,
+            'previousReadTools' => $previousTools['readTools'],
+            'previousExplicitReadTools' => $previousTools['explicitReadTools'],
+            'previousWriteTools' => $previousTools['writeTools'],
+            ...$tools,
+        ]);
+        self::assertSame([$grantId], self::getContainer()->get(RecordingMcpOAuthGrantNotifier::class)->createdGrantIds);
+    }
+
+    /**
+     * @return iterable<string, array{array{readTools: list<string>|null, explicitReadTools: list<string>, writeTools: list<string>}, array{readTools: list<string>|null, explicitReadTools: list<string>, writeTools: list<string>}}>
+     */
+    public static function updateToolsDataProvider(): iterable
+    {
+        $allReadTools = ['readTools' => null, 'explicitReadTools' => [], 'writeTools' => []];
+        $listedTools = ['readTools' => [ExampleTool::READ], 'explicitReadTools' => [ExampleTool::EXPLICIT_READ], 'writeTools' => [ExampleTool::WRITE]];
+
+        yield 'every read tool to a list' => [$allReadTools, $listedTools];
+        yield 'a list to every read tool' => [$listedTools, $allReadTools];
+    }
+
+    /**
+     * @param array<string, DateTimeImmutable> $grantColumns
+     */
+    #[DataProvider('updateToolsNotFoundDataProvider')]
+    public function testUpdateToolsOfAnotherOrInactiveGrantIsNotFound(int $ownerId, int $userId, bool $managePermission, array $grantColumns): void
+    {
+        $grantId = $this->createGrantId($ownerId);
+        if (false === empty($grantColumns)) {
+            $this->stampGrant($grantId, $grantColumns);
+        }
+        if ($managePermission) {
+            $this->grantManagePermission($userId);
+        }
+        $this->loginUser($userId);
+
+        $this->requestJson(
+            method: Request::METHOD_PATCH,
+            uri: sprintf(self::UPDATE_TOOLS_URI_FORMAT, $grantId),
+            payload: ['readTools' => [ExampleTool::READ], 'explicitReadTools' => [], 'writeTools' => []],
+        );
+
+        self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
+        self::assertNull($this->getStoredGrant($grantId)->getReadTools());
+    }
+
+    /**
+     * @return iterable<string, array{int, int, bool, array<string, DateTimeImmutable>}>
+     */
+    public static function updateToolsNotFoundDataProvider(): iterable
+    {
+        yield 'grant of another user' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, UserFixtures::TOKEN_MANAGER_ID, false, []];
+        yield 'grant of another user with manageConnections' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, UserFixtures::TOKEN_MANAGER_ID, true, []];
+        yield 'grant of another user for a super admin' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, UserFixtures::SUPER_ADMIN_ID, false, []];
+        yield 'revoked grant' => [
+            UserFixtures::TOKEN_MANAGER_ID,
+            UserFixtures::TOKEN_MANAGER_ID,
+            false,
+            [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')],
+        ];
+        yield 'expired grant' => [
+            UserFixtures::TOKEN_MANAGER_ID,
+            UserFixtures::TOKEN_MANAGER_ID,
+            false,
+            [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable('-1 hour')],
+        ];
+    }
+
+    /**
+     * @param array<string, int>|null $permissions
+     * @param list<string> $writeTools
+     */
+    #[DataProvider('updateToolsPermissionDataProvider')]
+    public function testUpdateToolsPermissions(int $userId, ?array $permissions, array $writeTools, int $expectedStatusCode): void
+    {
+        $grantId = $this->createGrantId($userId);
+        if (is_array($permissions)) {
+            $this->replaceOwnPermissions($userId, $permissions);
+        }
+        $this->loginUser($userId);
+
+        $this->requestJson(
+            method: Request::METHOD_PATCH,
+            uri: sprintf(self::UPDATE_TOOLS_URI_FORMAT, $grantId),
+            payload: ['readTools' => [ExampleTool::READ], 'explicitReadTools' => [], 'writeTools' => $writeTools],
+        );
+
+        self::assertResponseStatusCodeSame($expectedStatusCode);
+        $updated = Response::HTTP_OK === $expectedStatusCode;
+        $grant = $this->getStoredGrant($grantId);
+        self::assertSame($updated ? [ExampleTool::READ] : null, $grant->getReadTools());
+        self::assertSame($updated ? $writeTools : [], $grant->getWriteTools());
+    }
+
+    /**
+     * @return iterable<string, array{int, array<string, int>|null, list<string>, int}>
+     */
+    public static function updateToolsPermissionDataProvider(): iterable
+    {
+        yield 'denied' => [
+            UserFixtures::TOKEN_MANAGER_ID,
+            [McpPermission::MCP_CONNECT => Grant::DENY, ExampleTool::READ => Grant::ALLOW],
+            [],
+            Response::HTTP_FORBIDDEN,
+        ];
+        yield 'write tool without connectWithWriteTools' => [
+            UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID,
+            null,
+            [ExampleTool::WRITE],
+            Response::HTTP_FORBIDDEN,
+        ];
+        yield 'write tool with connectWithWriteTools' => [UserFixtures::TOKEN_MANAGER_ID, null, [ExampleTool::WRITE], Response::HTTP_OK];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @param array<string, list<string>> $expectedValidationErrors
+     */
+    #[DataProvider('updateToolsValidationDataProvider')]
+    public function testUpdateToolsValidation(array $payload, array $expectedValidationErrors): void
+    {
+        $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
+
+        $response = $this->requestJson(method: Request::METHOD_PATCH, uri: sprintf(self::UPDATE_TOOLS_URI_FORMAT, $grantId), payload: $payload);
+
+        self::assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
+        $this->assertValidationErrors($response, $expectedValidationErrors);
+        $grant = $this->getStoredGrant($grantId);
+        self::assertNull($grant->getReadTools());
+        self::assertSame([], $grant->getExplicitReadTools());
+        self::assertSame([], $grant->getWriteTools());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, array<string, list<string>>}>
+     */
+    public static function updateToolsValidationDataProvider(): iterable
+    {
+        $invalid = [ValidationException::ERROR_FIELD_INVALID];
+
+        yield 'unknown read tool' => [['readTools' => [self::UNKNOWN_TOOL]], ['readTools' => $invalid]];
+        yield 'unknown explicit read tool' => [['explicitReadTools' => [self::UNKNOWN_TOOL]], ['explicitReadTools' => $invalid]];
+        yield 'unknown write tool' => [['writeTools' => [self::UNKNOWN_TOOL]], ['writeTools' => $invalid]];
+        yield 'read tool the user has no permission for' => [['readTools' => [ExampleTool::RESTRICTED_READ]], ['readTools' => $invalid]];
+        yield 'explicit read tool listed twice' => [
+            ['explicitReadTools' => [ExampleTool::EXPLICIT_READ, ExampleTool::EXPLICIT_READ]],
+            ['explicitReadTools' => [ValidationException::ERROR_FIELD_UNIQUE]],
+        ];
     }
 
     /**
@@ -249,6 +434,14 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         $this->requestJson(Request::METHOD_PATCH, self::TOKEN_API_PREFIX . sprintf(self::REVOKE_URI_FORMAT, $grantId));
         self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
         self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
+
+        $this->requestJson(
+            method: Request::METHOD_PATCH,
+            uri: self::TOKEN_API_PREFIX . sprintf(self::UPDATE_TOOLS_URI_FORMAT, $grantId),
+            payload: ['readTools' => [ExampleTool::READ]],
+        );
+        self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
+        self::assertNull($this->getStoredGrant($grantId)->getReadTools());
     }
 
     /**
@@ -281,9 +474,22 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         ]);
     }
 
-    private function createGrantId(int $userId): int
+    /**
+     * @param array{readTools: list<string>|null, explicitReadTools: list<string>, writeTools: list<string>} $tools
+     */
+    private function createConsent(array $tools): McpOAuthConsentDto
     {
-        $tokens = $this->runAuthorizationFlow($userId);
+        $consent = new McpOAuthConsentDto();
+        $consent->readTools = $tools['readTools'];
+        $consent->explicitReadTools = $tools['explicitReadTools'];
+        $consent->writeTools = $tools['writeTools'];
+
+        return $consent;
+    }
+
+    private function createGrantId(int $userId, McpOAuthConsentDto $consent = new McpOAuthConsentDto()): int
+    {
+        $tokens = $this->runAuthorizationFlow($userId, $consent);
         $this->logout();
 
         return (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();

@@ -368,7 +368,8 @@ transaction as the delete of the user: the `user` foreign key has no `ON DELETE`
 `/oauth/token`, approve and deny are excluded from the audit log, which stores response bodies. An unexpected error of
 `/oauth/token` is logged without the request body and answers `500 server_error`. A host that sends request bodies to
 an external error monitor removes them for `/oauth/`. A new connection is logged at info level with the user, the
-client, the connection id and the tools; a connection revoked after a reused refresh token is logged at warning level.
+client, the connection id and the tools, and so is a change of its tools, with the previous and the new tools. A
+connection revoked after a reused refresh token is logged at warning level.
 A refresh refused because another refresh of the same connection rotated the token at the same moment, and a rotated
 refresh token used again within the 60 second grace, are logged at info level. No log holds a token.
 
@@ -382,7 +383,8 @@ prefix `__Host-` needs a secure context, so a local host must be `https` or `*.l
 
 `AnzuSystems\AuthBundle\Security\McpPermission`, voted by `McpVoter`:
 
-* `auth_mcp_connect`: read a consent request, list the tools to grant and approve;
+* `auth_mcp_connect`: read a consent request, list the tools to grant, approve, and change the tools of an own
+  connection (`PATCH mcp-oauth-grant/{id}/tools`);
 * `auth_mcp_connectWithWriteTools`: write tools in the list and in the consent, and in every request of a connection;
 * `auth_mcp_manageConnections`: list the connections of another user (`GET mcp-oauth-grant/user/{userId}`) and revoke
   them.
@@ -390,8 +392,9 @@ prefix `__Host-` needs a secure context, so a local host must be `https` or `*.l
 "Owner only" counts as allowed: the permissions have no subject. A request authenticated by a personal access token or
 an OAuth access token gets none of them, a super admin included. Deny needs no permission beyond the host firewall.
 Listing and revoking own connections need none either; without `auth_mcp_manageConnections` a connection of another
-user answers 404. A host may use `auth_mcp_connect` as its rule for who may use MCP at all, but on an MCP request it
-must check it for the user (`UserAuthorizationCheckerInterface::isGrantedForUser()` or the user's resolved
+user answers 404. Only the owner changes the tools of a connection: a connection of another user answers 404 also with
+`auth_mcp_manageConnections`. A host may use `auth_mcp_connect` as its rule for who may use MCP at all, but on an MCP
+request it must check it for the user (`UserAuthorizationCheckerInterface::isGrantedForUser()` or the user's resolved
 permissions), not with `isGranted()` or `access_control`, which deny it to every token. Declare the permissions in the
 host's common-bundle permission config with their translations:
 

@@ -56,6 +56,29 @@ final class McpOAuthGrantManager extends AbstractManager
         ;
     }
 
+    /**
+     * @param list<string>|null $readTools
+     * @param list<string> $explicitReadTools
+     * @param list<string> $writeTools
+     */
+    public function updateTools(
+        AbstractMcpOAuthGrant $grant,
+        ?array $readTools,
+        array $explicitReadTools,
+        array $writeTools,
+        bool $flush = true,
+    ): AbstractMcpOAuthGrant {
+        $this->trackModification($grant);
+        $grant
+            ->setReadTools($readTools)
+            ->setExplicitReadTools($explicitReadTools)
+            ->setWriteTools($writeTools)
+        ;
+        $this->flush($flush);
+
+        return $grant;
+    }
+
     public function revoke(AbstractMcpOAuthGrant $grant, bool $flush = true): AbstractMcpOAuthGrant
     {
         $this->trackModification($grant);

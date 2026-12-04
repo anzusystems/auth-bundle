@@ -5,20 +5,25 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Controller\Api;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenTool;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\CommonBundle\Controller\AbstractAnzuApiController;
+use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Log\Helper\AuditLogResourceHelper;
 use AnzuSystems\CommonBundle\Model\OpenApi\Parameter\OAParameterPath;
+use AnzuSystems\CommonBundle\Model\OpenApi\Request\OARequest;
 use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponse;
 use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponseForbidden;
 use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponseNotFound;
 use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponseUnauthorized;
+use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponseValidation;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Exception\AppReadOnlyModeException;
+use AnzuSystems\SerializerBundle\Attributes\SerializeParam;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use OpenApi\Attributes as OA;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -73,6 +78,30 @@ final class McpOAuthGrantController extends AbstractAnzuApiController
                 withWriteTools: $this->isGranted(McpPermission::MCP_CONNECT_WITH_WRITE_TOOLS),
             )
         );
+    }
+
+    /**
+     * @throws AppReadOnlyModeException
+     * @throws SerializerException
+     * @throws ValidationException
+     */
+    #[Route('/{id}/tools', name: 'update_tools', requirements: ['id' => Requirement::POSITIVE_INT], methods: [Request::METHOD_PATCH])]
+    #[OAParameterPath('id'), OARequest(McpOAuthConsentDto::class), OAResponse(AbstractMcpOAuthGrant::class), OAResponseValidation, OAResponseNotFound, OAResponseUnauthorized, OAResponseForbidden]
+    public function updateTools(Request $request, int $id, #[SerializeParam] McpOAuthConsentDto $tools): JsonResponse
+    {
+        AnzuApp::throwOnReadOnlyMode();
+        $this->denyAccessUnlessGranted(McpPermission::MCP_CONNECT);
+        if (false === empty($tools->writeTools)) {
+            $this->denyAccessUnlessGranted(McpPermission::MCP_CONNECT_WITH_WRITE_TOOLS);
+        }
+        // Only the owner, even with auth_mcp_manageConnections: more tools is a consent, which the owner alone gives.
+        $grant = $this->grantRepository->findOneByIdAndUser($id, $this->getUser());
+        if (null === $grant || false === $grant->isActive(AnzuApp::date())) {
+            throw $this->createNotFoundException();
+        }
+        AuditLogResourceHelper::setResourceByEntity(request: $request, entity: $grant);
+
+        return $this->okResponse($this->grantFacade->updateTools($grant, $tools));
     }
 
     /**

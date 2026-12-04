@@ -1,0 +1,54 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Tests\Data\McpOAuth;
+
+use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+
+final class McpOAuthTestConfiguration
+{
+    public const string ALLOWED_HOSTS_ENV = 'TEST_MCP_OAUTH_ALLOWED_CLIENT_HOSTS';
+    public const string MCP_HOST = 'mcp.localhost';
+    public const string ISSUER = 'https://' . self::MCP_HOST;
+    public const string RESOURCE_ROUTE = 'test_mcp_endpoint';
+    public const string RESOURCE_PATH = '/mcp';
+    public const string RESOURCE = self::ISSUER . self::RESOURCE_PATH;
+    public const string OTHER_RESOURCE_PATH = '/other';
+    public const string OTHER_RESOURCE = self::ISSUER . self::OTHER_RESOURCE_PATH;
+    public const string RESOURCE_NAME = 'Example';
+    public const string AUTHORIZE_PATH = '/oauth/authorize';
+    public const string AUTHORIZE_COMPLETE_PATH = self::AUTHORIZE_PATH . '/complete';
+    public const string TOKEN_PATH = '/oauth/token';
+    public const string AUTHORIZE_URI = self::ISSUER . self::AUTHORIZE_PATH;
+    public const string TOKEN_URI = self::ISSUER . self::TOKEN_PATH;
+    public const string CONSENT_URL_PREFIX = 'https://admin.localhost/mcp-oauth/authorize/';
+    public const string CONSENT_URL = self::CONSENT_URL_PREFIX . McpOAuthConfiguration::CONSENT_URL_REQUEST_ID_PLACEHOLDER;
+    public const string REDIS_SERVICE_ID = 'TestMcpOAuthRedis';
+    public const string REDIS_PREFIX = 'authbundle_test_';
+    public const string CLIENT_METADATA_CACHE_POOL = 'test.mcp_oauth_client_metadata.cache';
+    public const string CLIENT_METADATA_HTTP_CLIENT = 'test.mcp_oauth_client_metadata_client';
+    public const string RATE_LIMITER_SERVICE_ID = 'test.mcp_oauth_rate_limiter';
+    public const int RATE_LIMIT = 50;
+    public const string CODE_VERIFIER = 'example-code-verifier-0123456789-abcdefghijklmnop';
+    public const string UNKNOWN_SECRET = '0000000000000000000000000000000000000000000000000000000000000000';
+    public const string ONE_HOUR_AGO = '-1 hour';
+    public const string GRANT_TABLE = 'mcp_oauth_grant';
+    public const string GRANT_COLUMN_EXPIRES_AT = 'expires_at';
+    public const string GRANT_COLUMN_LAST_USED_AT = 'last_used_at';
+    public const string GRANT_COLUMN_LOCKING_VERSION = 'locking_version';
+    public const string GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT = 'refresh_token_expires_at';
+    public const string GRANT_COLUMN_REFRESH_TOKEN_HASH = 'refresh_token_hash';
+    public const string GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT = 'refresh_token_rotated_at';
+    public const string GRANT_COLUMN_RESOURCE = 'resource';
+    public const string GRANT_COLUMN_REVOKED_AT = 'revoked_at';
+    public const string GRANT_COLUMN_USER_ID = 'user_id';
+
+    public static function createCodeChallenge(string $codeVerifier): string
+    {
+        return hash(algo: 'sha256', data: $codeVerifier, binary: true)
+            |> base64_encode(...)
+            |> (static fn (string $encoded): string => strtr(string: $encoded, from: '+/', to: '-_'))
+            |> (static fn (string $encoded): string => rtrim($encoded, '='));
+    }
+}

@@ -58,7 +58,7 @@ final class OAuth2AuthControllerTest extends AbstractControllerTestCase
         self::assertStringContainsString('code=' . self::CODE, $tokenResponse->getRequestOptions()['body']);
         self::assertStringStartsWith(UserFixtures::TOKEN_MANAGER_ID . ':', (string) $this->getRefreshTokenCookieValue());
 
-        $this->requestJson(Request::METHOD_GET, '/personal-access-token');
+        $this->requestJson(Request::METHOD_GET, '/mcp-oauth-grant');
 
         self::assertResponseIsSuccessful();
     }

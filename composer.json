@@ -18,7 +18,7 @@
         "php": ">=8.5",
         "ext-json": "*",
         "ext-redis": "*",
-        "anzusystems/common-bundle": "^12.1",
+        "anzusystems/common-bundle": "dev-87740_http_exception_headers as 12.3.0",
         "lcobucci/clock": "^3.0",
         "lcobucci/jwt": "^5.5",
         "symfony/console": "^7.3|^8.0"
@@ -33,7 +33,9 @@
         "phpstan/phpstan-symfony": "^2.0",
         "slevomat/coding-standard": "8.20.0",
         "symfony/http-client": "^7.3|^8.0",
+        "symfony/rate-limiter": "^7.3|^8.0",
         "symfony/test-pack": "^1.0",
+        "symfony/twig-bundle": "^7.3|^8.0",
         "symplify/easy-coding-standard": "^13.0"
     },
     "autoload": {

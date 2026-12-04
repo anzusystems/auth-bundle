@@ -17,7 +17,7 @@ return [
             'app_redis' => 'TestRedis',
             'user_entity_class' => User::class,
             'app_entity_namespace' => 'AnzuSystems\AuthBundle\Tests\Data\Entity',
-            // A locked command takes its lock in Redis, which does not run next to the tests.
+            // A locked command takes its lock in the app Redis, and TestRedis is never connected.
             'unlocked_commands' => [
                 CreateCommand::class,
                 GenerateFixturesCommand::class,

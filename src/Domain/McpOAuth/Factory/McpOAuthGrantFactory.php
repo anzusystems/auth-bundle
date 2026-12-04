@@ -1,0 +1,50 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Factory;
+
+use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\Contracts\AnzuApp;
+use AnzuSystems\Contracts\Entity\AnzuUser;
+use DateTimeImmutable;
+
+final readonly class McpOAuthGrantFactory
+{
+    /**
+     * @param class-string<AbstractMcpOAuthGrant> $entityClass
+     */
+    public function __construct(
+        private McpOAuthConfiguration $configuration,
+        private string $entityClass,
+    ) {
+    }
+
+    public function createFromCode(McpOAuthCodeDto $code, AnzuUser $user, string $refreshTokenHash): AbstractMcpOAuthGrant
+    {
+        $now = AnzuApp::date();
+        $expiresAt = $now->modify(sprintf('+%d seconds', $this->configuration->grantLifetime));
+
+        return new $this->entityClass()
+            ->setUser($user)
+            ->setClientId($code->clientId)
+            ->setClientName($code->clientName)
+            ->setResource($code->resource)
+            ->setReadTools($code->tools->readTools)
+            ->setExplicitReadTools($code->tools->explicitReadTools)
+            ->setWriteTools($code->tools->writeTools)
+            ->setRefreshTokenHash($refreshTokenHash)
+            ->setRefreshTokenRotatedAt($now)
+            ->setLastUsedAt($now)
+            ->setRefreshTokenExpiresAt($this->createRefreshTokenExpiresAt(now: $now, grantExpiresAt: $expiresAt))
+            ->setExpiresAt($expiresAt)
+        ;
+    }
+
+    public function createRefreshTokenExpiresAt(DateTimeImmutable $now, DateTimeImmutable $grantExpiresAt): DateTimeImmutable
+    {
+        return min($now->modify(sprintf('+%d seconds', $this->configuration->refreshTokenLifetime)), $grantExpiresAt);
+    }
+}

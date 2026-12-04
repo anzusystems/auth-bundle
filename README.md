@@ -72,8 +72,11 @@ $routes
 ## Personal access tokens
 
 Opt-in personal access token (PAT) authentication: an sha256-hashed bearer token bound to a user, with optional expiration,
-revocation, expiry notifications and management API. Disabled by default — a project that does
-not enable it needs no schema or configuration changes after a bundle upgrade.
+revocation and expiry notifications. Disabled by default — a project that does not enable it needs no schema or
+configuration changes after a bundle upgrade.
+
+Tokens are issued and managed only with the `anzu:personal-access-token:*` commands. They are meant for systems and
+clients without OAuth; people connect MCP clients through the `mcp_oauth` section (*OAuth for MCP clients* below).
 
 Enable it by subclassing the mapped superclass and pointing the config to it:
 
@@ -117,53 +120,6 @@ security:
         - AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator
 ```
 
-Management API routes (list/create/revoke/tools/update tools) are provided by
-`AnzuSystems\AuthBundle\Controller\Api\PersonalAccessTokenController` attribute routes — import them with a prefix:
-
-```php
-$routes
-    ->import('@AnzuSystemsAuthBundle/Controller/Api/PersonalAccessTokenController.php', type: 'attribute')
-    ->prefix('/api/adm/v1');
-```
-
-Authorization uses the `auth_personalAccessToken_(create|createWithWriteTools|read|revoke)` permissions (see
-`AnzuSystems\AuthBundle\Security\PersonalAccessTokenPermission`); creation additionally requires the role
-configured via `create_role` (default `ROLE_MCP`). A request authenticated by a personal access token never manages
-tokens, a super admin included: all four permissions are denied, so a scoped token cannot create a wider one.
-`PUT <prefix>/personal-access-token/{id}/tools` is guarded by the same permissions as creation:
-`auth_personalAccessToken_create` with the `create_role`, and `auth_personalAccessToken_createWithWriteTools` when
-`writeTools` is not empty. The owner of the token or a super admin may change it.
-
-Declare these permissions in the host's common-bundle permission config (`anzu_systems_common.permissions.config`),
-together with their translations, so the admin can grant them. Without the declaration the admin cannot grant them,
-and `auth_personalAccessToken_createWithWriteTools` stays with super admins, who hold every permission checked through
-`AbstractVoter` implicitly:
-
-```yaml
-anzu_systems_common:
-  permissions:
-    config:
-      auth_personalAccessToken:
-        read:
-        create:
-        createWithWriteTools:
-        revoke:
-    translation:
-      subjects:
-        auth_personalAccessToken:
-          en: Personal access token
-          sk: Osobný prístupový token
-      actions:
-        createWithWriteTools:
-          en: Create with write tools
-          sk: Vytvor so zápisovými nástrojmi
-        revoke:
-          en: Revoke
-          sk: Zruš
-```
-
-Add `read` and `create` to `translation.actions` as well if the host does not translate them yet.
-
 Every token says which MCP tools it may use, set at creation and replaceable later, in three separate lists:
 
 * `writeTools` (`AbstractPersonalAccessToken::getWriteTools()`): the write tools, stored in the nullable JSON column
@@ -183,24 +139,9 @@ creation and a change of the tools fail validation on that field: an `explicitGr
 does another read tool in `explicitReadTools`. In an application without MCP enabled every name fails. The `anzu:personal-access-token:create` command relies on this check only and does not look at the user's
 permissions.
 
-The management API also checks the creator: `POST <prefix>/personal-access-token` (`PersonalAccessTokenFacade::createGranted()`)
-answers 422 on `readTools`, `explicitReadTools` or `writeTools` for a tool whose mapped permission the creator does not
-hold. A missing `explicitReadTools` is read as `[]`. A token with at
-least one write tool additionally requires `auth_personalAccessToken_createWithWriteTools`, which super admins hold
-implicitly, otherwise the answer is 403. `GET <prefix>/personal-access-token/tools` (allowed with
-`auth_personalAccessToken_create`) returns the tools the current user may grant as
-`[{"name": "example_read", "writeTool": false, "category": "examples", "explicitGrant": false}, …]`, so a
-creation form can offer them. A tool with `explicitGrant: true` reaches a token only through `explicitReadTools`, so a
-form offers it apart from the other read tools. `category` is the
-category of the tool from `#[AsMcpTool(category: …)]`, camelCase, so a client can build a translation key from it; the items come in the order of `McpToolAccessChecker::getPermittedToolNames()`, not grouped by category.
-
-`PUT <prefix>/personal-access-token/{id}/tools` (`PersonalAccessTokenFacade::updateTools()`) replaces the three lists
-at once; the name, the expiration and the token value stay. `writeTools` is required (422 `error_field_empty`), a
-missing `readTools` is read as `null`, so such a body gives the token every read tool, and a missing
-`explicitReadTools` is read as `[]`. A revoked token answers 422 on
-`revokedAt` and an expired one 422 on `expiresAt`. Every name must be a tool whose mapped permission the owner of the
-token holds, also when a super admin changes the token, otherwise the answer is 422 on `readTools`,
-`explicitReadTools` or `writeTools`. A change of the tools applies from the next request. The
+`anzu:personal-access-token:update-tools` (`PersonalAccessTokenFacade::updateTools()`) replaces the three lists at
+once; the name, the expiration and the token value stay. It refuses a revoked or expired token, and every name must be
+a tool whose mapped permission the owner of the token holds. A change of the tools applies from the next request. The
 MCP server does not announce it, so a connected client sees an added tool only after it reconnects; a removed tool is
 refused at once.
 
@@ -209,6 +150,14 @@ The authenticator puts a common-bundle `McpToolScope` on the security token
 `PersonalAccessTokenToolScopeProvider` is registered as common-bundle's `McpToolScopeProviderInterface`, so the MCP
 server hides and refuses the other tools. A JWT or session has no scope, so it gets no write tool, a super admin
 included.
+
+Both authenticators also put a common-bundle `McpConnection` on the security token
+(`PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE`): the id and the name of the personal access token, or the
+id of the OAuth connection with the client ID and the client name of its consent. `McpConnectionProvider` is registered
+as common-bundle's `McpConnectionProviderInterface`, so the MCP tool call log names the connection, and a host can store
+it with the data a write tool changes. `AbstractPersonalAccessToken::getMcpConnection()` and
+`AbstractMcpOAuthGrant::getMcpConnection()` build the value. A JWT or session has no connection, so the provider returns
+`null`.
 
 Deleting a user: call `PersonalAccessTokenFacade::deleteByUser($user)` before removing the user entity — it deletes the
 user's tokens in one flush. The `user` join column also declares `onDelete: CASCADE`,
@@ -219,8 +168,7 @@ Console commands:
 
 * `anzu:personal-access-token:create <userId> --name=<label> [--expires-at=...] [--never-expires] [--write-tool=<name> ...] [--read-tool=<name> ... | --no-read-tools] [--explicit-read-tool=<name> ...]` —
   prints the plaintext token once. `--never-expires` creates a token with `expiresAt = NULL` (skipped by the expiry
-  notifications, mutually exclusive with `--expires-at`). It is command-only — the management API never sets it, so a
-  never-expiring token can only be issued deliberately for a system user (e.g. a service integration). `--write-tool`
+  notifications, mutually exclusive with `--expires-at`), for a system user (e.g. a service integration). `--write-tool`
   is repeatable, one write tool per option; without it the token is read only. `--read-tool` is repeatable too; without
   it the token keeps every read tool its user may use except the `explicitGrant` ones, and `--no-read-tools` gives it
   none. `--explicit-read-tool` is repeatable and grants one `explicitGrant` read tool per option, whatever the other
@@ -248,5 +196,240 @@ Console commands:
   final-notice windows of consecutive runs overlap, so the implementation must be idempotent per
   (token, daysRemaining) pair — e.g. dispatch under an event name containing both.
 
-When migrating from an app-level PAT implementation, rename existing permission grants to the
-`auth_personalAccessToken_*` keys — grants stored under the old keys stop matching silently.
+## OAuth for MCP clients
+
+Opt-in OAuth 2.1 authorization server for the MCP endpoint of the application (`mcp_oauth`). An MCP client that
+publishes a client ID metadata document (CIMD) connects without a token: it finds the server through
+`/.well-known/oauth-protected-resource` (RFC 9728) and `/.well-known/oauth-authorization-server` (RFC 8414), sends the
+user to `/oauth/authorize`, and the user gives the consent on a page of the host admin. The client gets an access token
+`anzu_mat_…` and a refresh token `anzu_mrt_…` with the tools of the consent. There is no dynamic client registration
+and no client secret; clients without CIMD stay on personal access tokens.
+
+Requirements:
+
+* the `personal_access_token` section (the consent uses its tool resolver, constraint and tool scope);
+* the common-bundle `mcp` section: `McpHostChecker` and its allowed hosts decide which host serves the routes;
+* `symfony/twig-bundle` (error pages), `symfony/http-client` (client metadata documents) and `symfony/rate-limiter`
+  (`rate_limiter`);
+* Redis ≥ 6.2 and phpredis ≥ 6 (`GETDEL`, `SET … KEEPTTL`).
+
+### Entity
+
+```php
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\Entity(repositoryClass: McpOAuthGrantRepository::class)]
+#[ORM\Table(name: 'mcp_oauth_grant')]
+#[ORM\Index(name: 'IDX_user_revokedAt', fields: ['user', 'revokedAt'])]
+#[ORM\Index(name: 'IDX_revokedAt_expiresAt', fields: ['revokedAt', 'expiresAt'])]
+class McpOAuthGrant extends AbstractMcpOAuthGrant
+{
+}
+```
+
+The table name is explicit: the `underscore_number_aware` naming strategy would make it `mcp_o_auth_grant`. Generate
+the migration with `doctrine:migrations:diff`. The `user` foreign key has no `ON DELETE` rule (see *Deleting a user*).
+
+### Configuration
+
+```yaml
+anzu_systems_auth:
+  mcp_oauth:
+    enabled: true
+    entity_class: App\Entity\McpOAuthGrant
+    # Public URL of the host that serves MCP; it is the issuer.
+    issuer: https://mcp.example.com
+    # Route of the MCP endpoint; the resource is the issuer and the path of this route.
+    resource_route: _mcp_endpoint_example
+    # Name of the resource shown by MCP clients.
+    resource_name: Example
+    # Consent page of the admin; {requestId} is replaced with the id of the request.
+    consent_url: https://admin.example.com/mcp-oauth/authorize/{requestId}
+    # Redis connection of the host for requests, codes and access tokens.
+    redis_service_id: AppRedis
+    # Rate limiter factory of the host, one limit per client IP (see Rate limit below).
+    rate_limiter: limiter.mcp_oauth
+    access_token_lifetime: 3600       # seconds
+    refresh_token_lifetime: 2592000   # seconds after the last refresh
+    grant_lifetime: 7776000           # seconds after the consent, then the user connects again
+    client_metadata:
+      # Exact hosts of client ID metadata documents, without subdomains: a list, or an env placeholder
+      # such as '%env(csv:MCP_OAUTH_ALLOWED_CLIENT_HOSTS)%', checked for at least one host and only
+      # host names when the service is built.
+      allowed_hosts:
+        - client.example.com
+      cache_pool: cache.app           # caches a valid document for 1 hour, a refused one for 1 minute
+      http_client: http_client        # the bundle sets redirects, timeout and headers on every request
+```
+
+The authorization code lives 60 seconds and a pending request 10 minutes. A client metadata document must be served
+over `https` on port 443 from an allowed host, without redirects, within 5 seconds, as at most 5 KiB of JSON. Its
+`client_id` must be its own URL, `redirect_uris` must be a non-empty list of strings, `token_endpoint_auth_method` must
+be missing or `none`, and `grant_types`, if present, must contain `authorization_code`. The requested `redirect_uri` must
+be one of `redirect_uris` and use `https`, or `http` on a loopback host, where its port may differ.
+
+### Rate limit
+
+`/oauth/authorize`, `/oauth/authorize/complete` and `/oauth/token` take one token per request from the limiter of
+`rate_limiter`, keyed by the client IP (`Request::getClientIp()`, so behind a proxy configure the trusted proxies). The
+option is required and takes the id of any `RateLimiterFactoryInterface` service, usually one from the framework
+config (it requires `symfony/rate-limiter`):
+
+```yaml
+framework:
+  rate_limiter:
+    mcp_oauth:
+      policy: sliding_window
+      limit: 300
+      interval: '1 minute'
+```
+
+The token requests of a web client come from the servers of its vendor, so many users share one IP there; set the
+limit with that in mind. Over the limit a page answers 429 with the error page (`tooManyRequests`) and `/oauth/token`
+answers 429 with `{"error": "temporarily_unavailable"}`, both with `Retry-After` in seconds. The metadata routes are not
+limited. An IPv6 client is keyed by its /64 network, an IPv4 client by its address. When the lock of the limiter cannot be
+acquired (its Redis is down), the request goes on without a limit and a warning is logged, so the flow answers its own
+503 instead of a 500.
+
+### Security
+
+```yaml
+security:
+  firewalls:
+    mcp_oauth:
+      pattern: ['^/oauth/', '^/\.well-known/oauth-']
+      security: false
+      stateless: true
+    mcp:
+      pattern: ^/api/mcp
+      stateless: true
+      provider: app_user_provider_id
+      entry_point: AnzuSystems\AuthBundle\Security\Authentication\McpOAuthAccessTokenAuthenticator
+      custom_authenticators:
+        - AnzuSystems\AuthBundle\Security\Authentication\McpOAuthAccessTokenAuthenticator
+        - AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator
+  access_control:
+    - { path: ^/oauth/, roles: PUBLIC_ACCESS }
+    - { path: ^/\.well-known/oauth-, roles: PUBLIC_ACCESS }
+    - { path: ^/api/mcp, roles: IS_AUTHENTICATED_FULLY }
+```
+
+The entry point answers 401 with `WWW-Authenticate: Bearer resource_metadata="…", scope="mcp"`, which starts the OAuth
+flow in the client; a rejected `anzu_mat_` token adds `error="invalid_token"`. A personal access token keeps its own
+401 without `resource_metadata`. When Redis is down the authenticator answers 503 with `Retry-After: 30`, so the clients do
+not all refresh at once (common-bundle 12.3 or later keeps the header in the JSON error response). The admin controllers belong behind the admin firewall (JWT or session), not behind a firewall that accepts
+tokens.
+
+### Routes
+
+```php
+$routes->import(resource: McpOAuthServerController::class, type: 'attribute');
+$routes->import(resource: McpOAuthAuthorizationRequestController::class, type: 'attribute')->prefix('/api/adm/v1');
+$routes->import(resource: McpOAuthGrantController::class, type: 'attribute')->prefix('/api/adm/v1');
+```
+
+`McpOAuthServerController` is imported without a prefix: the well-known paths must be at the root of the host. Its
+routes carry `McpHostRouteListener::ALLOWED_ON_MCP_HOST` and answer 404 on any other host than the MCP one.
+
+### Consent page
+
+`/oauth/authorize` stores the request, sets the host-only cookie `__Host-anzu_mcp_oauth` and redirects to
+`consent_url`. The consent page of the admin:
+
+1. loads `GET <prefix>/mcp-oauth-authorization-request/{requestId}` (client name and host, host of the redirect,
+   whether the client runs on this computer, expiry);
+2. offers the tools from `GET <prefix>/mcp-oauth-grant/tools`;
+3. sends `POST <prefix>/mcp-oauth-authorization-request/{requestId}/approve` with `readTools`, `explicitReadTools` and
+   `writeTools`, or `POST …/deny`;
+4. moves the whole window to the `redirectUrl` of the answer (`/oauth/authorize/complete`). The code is issued only
+   there, when the cookie and the one-time `approval` secret both match, so a consent link opened in another browser
+   or an approve sent by another site gives nobody a token.
+
+Hide the buttons when the page runs in a frame. The login of the admin must bring the user back to the consent page.
+Approve and deny answer 404 for an unknown or expired request and 409 for a decided one.
+
+### Error pages
+
+The HTML error pages of `/oauth/authorize` and `/oauth/authorize/complete` come from
+`@AnzuSystemsAuth/McpOAuth/error.html.twig` in English. Override it in
+`templates/bundles/AnzuSystemsAuthBundle/McpOAuth/error.html.twig` to translate it. The template gets one variable,
+`pageError`, a value of `McpOAuthPageError` (`unsupportedClient`, `requestExpired`, `browserMismatch`, `unavailable`,
+`tooManyRequests`).
+
+### Deleting a user
+
+Call `McpOAuthGrantFacade::deleteByUser($user)` next to `PersonalAccessTokenFacade::deleteByUser($user)`, in the same
+transaction as the delete of the user: the `user` foreign key has no `ON DELETE` rule.
+
+### Logs and monitoring
+
+`/oauth/token`, approve and deny are excluded from the audit log, which stores response bodies. An unexpected error of
+`/oauth/token` is logged without the request body and answers `500 server_error`. A host that sends request bodies to
+an external error monitor removes them for `/oauth/`. A new connection is logged at info level with the user, the
+client, the connection id and the tools, and so is a change of its tools, with the previous and the new tools. A
+connection revoked after a reused refresh token is logged at warning level.
+A refresh refused because another refresh of the same connection rotated the token at the same moment, and a rotated
+refresh token used again within the 60 second grace, are logged at info level. No log holds a token.
+
+### Proxy and firewall rules
+
+The paths `/.well-known/oauth-*`, `/oauth/token` and the MCP endpoint without an `Authorization` header or with
+`Bearer anzu_mat_…` must reach the application. `/oauth/authorize*` is opened in the browser of the user. The cookie
+prefix `__Host-` needs a secure context, so a local host must be `https` or `*.localhost`.
+
+### Permissions
+
+`AnzuSystems\AuthBundle\Security\McpPermission`, voted by `McpVoter`:
+
+* `auth_mcp_connect`: read a consent request, list the tools to grant, approve, and change the tools of an own
+  active connection (`PATCH mcp-oauth-grant/{id}/tools`, a revoked or expired one answers 404);
+* `auth_mcp_connectWithWriteTools`: write tools in the list, in the consent and in a change of the tools, and in every
+  request of a connection;
+* `auth_mcp_manageConnections`: list the connections of another user (`GET mcp-oauth-grant/user/{userId}`) and revoke
+  them.
+
+"Owner only" counts as allowed: the permissions have no subject. A request authenticated by a personal access token or
+an OAuth access token gets none of them, a super admin included. Deny needs no permission beyond the host firewall.
+Listing and revoking own connections need none either; without `auth_mcp_manageConnections` a connection of another
+user answers 404. Only the owner changes the tools of a connection: a connection of another user answers 404 also with
+`auth_mcp_manageConnections`. A host may use `auth_mcp_connect` as its rule for who may use MCP at all, but on an MCP
+request it must check it for the user (`UserAuthorizationCheckerInterface::isGrantedForUser()` or the user's resolved
+permissions), not with `isGranted()` or `access_control`, which deny it to every token. Declare the permissions in the
+host's common-bundle permission config with their translations:
+
+```yaml
+anzu_systems_common:
+  permissions:
+    config:
+      auth_mcp:
+        connect:
+        connectWithWriteTools:
+        manageConnections:
+    translation:
+      subjects:
+        auth_mcp:
+          en: AI apps over MCP
+      actions:
+        connect:
+          en: Connect
+        connectWithWriteTools:
+          en: Connect with write tools
+        manageConnections:
+          en: Manage connections of other users
+```
+
+A connection keeps its write tools only while its user holds `auth_mcp_connectWithWriteTools` (or is a super admin):
+the access token authenticator checks it on every request. Every refresh sets `lastUsedAt` of a connection; a request
+updates it at most once in 5 minutes, without raising its locking version. A connection ends 90 days after the
+consent by default, or 30 days after its last refresh. A refresh token used again more than 60 seconds after its
+rotation revokes the connection.
+
+### Notifications
+
+`McpOAuthGrantNotifierInterface` (no-op by default, alias your own implementation) is called with a new connection
+right after it is stored, so `notifyCreated()` must not throw. The daily `anzu:mcp-oauth:notify-expiring` command calls
+`notifyExpiring()` for connections that end in 7 days or in 1 day; a connection whose refresh token ends sooner is
+skipped, it ends unused before that. The final-notice windows of consecutive runs overlap, so the implementation must
+be idempotent per (connection, daysRemaining) pair.

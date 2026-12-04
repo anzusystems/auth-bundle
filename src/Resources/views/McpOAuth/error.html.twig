@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Connection failed</title>
+</head>
+<body>
+{% if pageError == 'unsupportedClient' %}
+    <h1>The application is not supported</h1>
+    <p>The application is not supported or sent an invalid return address.</p>
+{% elseif pageError == 'browserMismatch' %}
+    <h1>Another browser</h1>
+    <p>The connection was started in another browser. Start it again in this browser.</p>
+{% elseif pageError == 'unavailable' %}
+    <h1>Temporarily unavailable</h1>
+    <p>Connecting is temporarily unavailable. Try again in a moment.</p>
+{% elseif pageError == 'tooManyRequests' %}
+    <h1>Too many attempts</h1>
+    <p>There were too many connection attempts from this network. Try again in a few minutes.</p>
+{% elseif pageError == 'requestExpired' %}
+    <h1>The request expired</h1>
+    <p>The connection request expired. Start the connection in the application again.</p>
+{% else %}
+    <h1>Connection failed</h1>
+    <p>The connection failed. Start the connection in the application again.</p>
+{% endif %}
+</body>
+</html>

@@ -27,7 +27,7 @@ final class NotifyExpiringMcpOAuthGrantsCommandTest extends AbstractControllerTe
         $this->createGrantEndingAt(new DateTimeImmutable('+3 days'));
         $this->stampGrant(
             $this->createGrantEndingAt(new DateTimeImmutable('+7 days')->setTime(12, 0)),
-            [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')],
+            [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
         );
         $this->stampGrant(
             $this->createGrantEndingAt(new DateTimeImmutable('+12 hours')),

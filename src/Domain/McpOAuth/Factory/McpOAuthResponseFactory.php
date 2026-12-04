@@ -26,12 +26,12 @@ final readonly class McpOAuthResponseFactory
     public const string BROWSER_BINDING_COOKIE = '__Host-anzu_mcp_oauth';
     public const string ERROR_TEMPLATE = '@AnzuSystemsAuth/McpOAuth/error.html.twig';
     public const int RETRY_AFTER_SECONDS = 30;
+    public const int METADATA_MAX_AGE_SECONDS = 300;
 
     private const string COOKIE_PATH = '/';
     private const string HEADER_PRAGMA = 'Pragma';
     private const string HEADER_RETRY_AFTER = 'Retry-After';
     private const string PRAGMA_NO_CACHE = 'no-cache';
-    private const int METADATA_MAX_AGE_SECONDS = 300;
     private const array CACHE_NO_STORE = ['no_store' => true];
 
     public function __construct(

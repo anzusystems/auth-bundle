@@ -141,7 +141,7 @@ final readonly class McpOAuthTokenFacade
             throw $exception;
         }
         $this->logger->info(self::LOG_MESSAGE_GRANT_CREATED, [
-            ...$this->createGrantLogContext($grant),
+            ...$this->grantFacade->createLogContext($grant),
             'readTools' => $grant->getReadTools(),
             'explicitReadTools' => $grant->getExplicitReadTools(),
             'writeTools' => $grant->getWriteTools(),
@@ -173,7 +173,6 @@ final readonly class McpOAuthTokenFacade
         $now = AnzuApp::date();
         $user = $grant->getUser();
         if (false === $grant->isActive($now)
-            || $grant->getRefreshTokenExpiresAt() <= $now
             || false === $user->isEnabled()
             || StringHelper::isNotSame($grant->getClientId(), $clientId)
             || false === $this->metadataProvider->isResource($grant->getResource())
@@ -197,7 +196,7 @@ final readonly class McpOAuthTokenFacade
         } catch (OptimisticLockException $exception) {
             // Two refreshes of one client raced; the other one rotated the token, so the grant stays.
             $this->accessTokenStore->deleteByTokenHash($accessTokenHash);
-            $this->logger->info(self::LOG_MESSAGE_REFRESH_RACE_LOST, $this->createGrantLogContext($grant));
+            $this->logger->info(self::LOG_MESSAGE_REFRESH_RACE_LOST, $this->grantFacade->createLogContext($grant));
 
             throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT, $exception);
         }
@@ -234,28 +233,16 @@ final readonly class McpOAuthTokenFacade
             return;
         }
         if (AnzuApp::date() <= $graceEnd) {
-            $this->logger->info(self::LOG_MESSAGE_REUSED_IN_GRACE, $this->createGrantLogContext($grant));
+            $this->logger->info(self::LOG_MESSAGE_REUSED_IN_GRACE, $this->grantFacade->createLogContext($grant));
 
             return;
         }
         $this->currentUserProvider->setCurrentUser($grant->getUser());
         $this->grantFacade->revoke($grant);
         $this->logger->warning(self::LOG_MESSAGE_GRANT_REVOKED_ON_REUSE, [
-            ...$this->createGrantLogContext($grant),
+            ...$this->grantFacade->createLogContext($grant),
             'rotatedAt' => $rotatedAt->format(DATE_ATOM),
         ]);
-    }
-
-    /**
-     * @return array{userId: int|null, clientId: string, grantId: int|null}
-     */
-    private function createGrantLogContext(AbstractMcpOAuthGrant $grant): array
-    {
-        return [
-            'userId' => $grant->getUser()->getId(),
-            'clientId' => $grant->getClientId(),
-            'grantId' => $grant->getId(),
-        ];
     }
 
     private function isCodeVerifierMatching(McpOAuthCodeDto $code, string $codeVerifier): bool

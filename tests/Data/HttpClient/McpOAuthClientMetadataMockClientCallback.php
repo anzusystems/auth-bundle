@@ -31,6 +31,7 @@ final class McpOAuthClientMetadataMockClientCallback
     public const string CUSTOM_SCHEME_REDIRECT_URI = 'example-editor://client/callback';
     public const string LOOPBACK_IP_ROOT_REDIRECT_URI = 'http://127.0.0.1/';
     public const string LOCALHOST_WITHOUT_PATH_REDIRECT_URI = 'http://localhost';
+    public const string IPV6_LOOPBACK_REDIRECT_URI = 'http://[::1]/callback';
 
     private const string CLIENT_URL_PREFIX = 'https://' . self::CLIENT_HOST . '/oauth/';
 
@@ -91,6 +92,7 @@ final class McpOAuthClientMetadataMockClientCallback
                     self::CUSTOM_SCHEME_REDIRECT_URI,
                     self::LOOPBACK_IP_ROOT_REDIRECT_URI,
                     self::LOCALHOST_WITHOUT_PATH_REDIRECT_URI,
+                    self::IPV6_LOOPBACK_REDIRECT_URI,
                     self::WEB_HTTP_REDIRECT_URI,
                 ],
             ]),

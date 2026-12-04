@@ -384,8 +384,9 @@ prefix `__Host-` needs a secure context, so a local host must be `https` or `*.l
 `AnzuSystems\AuthBundle\Security\McpPermission`, voted by `McpVoter`:
 
 * `auth_mcp_connect`: read a consent request, list the tools to grant, approve, and change the tools of an own
-  connection (`PATCH mcp-oauth-grant/{id}/tools`);
-* `auth_mcp_connectWithWriteTools`: write tools in the list and in the consent, and in every request of a connection;
+  active connection (`PATCH mcp-oauth-grant/{id}/tools`, a revoked or expired one answers 404);
+* `auth_mcp_connectWithWriteTools`: write tools in the list, in the consent and in a change of the tools, and in every
+  request of a connection;
 * `auth_mcp_manageConnections`: list the connections of another user (`GET mcp-oauth-grant/user/{userId}`) and revoke
   them.
 

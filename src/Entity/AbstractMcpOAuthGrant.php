@@ -114,7 +114,7 @@ abstract class AbstractMcpOAuthGrant implements IdentifiableInterface, TimeTrack
 
     public function isActive(DateTimeImmutable $now): bool
     {
-        return null === $this->revokedAt && $this->expiresAt > $now;
+        return null === $this->revokedAt && $this->expiresAt > $now && $this->refreshTokenExpiresAt > $now;
     }
 
     public function isRevoked(): bool

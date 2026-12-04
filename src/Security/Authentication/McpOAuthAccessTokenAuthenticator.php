@@ -14,27 +14,17 @@ use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
-use DateTimeImmutable;
 use RedisException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
-use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Authorization\UserAuthorizationCheckerInterface;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
-use Symfony\Component\Security\Http\Authenticator\AbstractAuthenticator;
-use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
-use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPassport;
-use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface;
 
-final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
+final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticator
 {
-    private const int LAST_USED_THROTTLE_SECONDS = 300;
-    private const string AUTHORIZATION_HEADER = 'Authorization';
-    private const string BEARER_PREFIX = 'Bearer ';
-    private const string WWW_AUTHENTICATE_HEADER = 'WWW-Authenticate';
     private const string WWW_AUTHENTICATE_FORMAT = 'Bearer resource_metadata="%s", scope="%s"';
     private const string WWW_AUTHENTICATE_INVALID_TOKEN = ', error="invalid_token"';
     private const string MESSAGE_MISSING_TOKEN = 'No access token was found. Connect the client through OAuth: '
@@ -51,20 +41,9 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
     ) {
     }
 
-    public function supports(Request $request): bool
-    {
-        $header = (string) $request->headers->get(self::AUTHORIZATION_HEADER);
-        if (false === str_starts_with(strtolower($header), strtolower(self::BEARER_PREFIX))) {
-            return false;
-        }
-
-        return str_starts_with($this->extractPlainToken($header), AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX);
-    }
-
     public function authenticate(Request $request): Passport
     {
-        $tokenHash = $this->extractPlainToken((string) $request->headers->get(self::AUTHORIZATION_HEADER))
-            |> AbstractMcpOAuthGrant::hashToken(...);
+        $tokenHash = $this->extractPlainToken($request) |> AbstractMcpOAuthGrant::hashToken(...);
         try {
             $grantId = $this->accessTokenStore->findGrantIdByTokenHash($tokenHash);
         } catch (RedisException $exception) {
@@ -83,45 +62,20 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
             throw new AuthenticationException('Invalid MCP OAuth access token!');
         }
         $user = $grant->getUser();
-        if (false === $user->isEnabled()) {
-            throw new AuthenticationException(sprintf('User (%d) is not active or is disabled!', (int) $user->getId()));
+        $this->assertUserEnabled($user);
+        if ($this->isLastUsedAtOutdated($grant->getLastUsedAt(), $now)) {
+            $this->grantManager->updateLastUsedAt($grant, $now);
         }
-        $this->updateLastUsedAtThrottled($grant, $now);
 
-        $passport = new SelfValidatingPassport(
-            new UserBadge((string) $user->getId(), static fn (): AnzuUser => $user)
-        );
-        $passport->setAttribute(
-            PersonalAccessTokenAuthenticator::TOOL_SCOPE_ATTRIBUTE,
-            new McpToolScope(
+        return $this->createPassport(
+            user: $user,
+            toolScope: new McpToolScope(
                 readToolNames: $grant->getReadTools(),
                 writeToolNames: $this->canConnectWithWriteTools($user) ? $grant->getWriteTools() : [],
                 explicitToolNames: $grant->getExplicitReadTools(),
             ),
+            mcpConnection: $grant->getMcpConnection(),
         );
-        $passport->setAttribute(PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE, $grant->getMcpConnection());
-
-        return $passport;
-    }
-
-    public function createToken(Passport $passport, string $firewallName): TokenInterface
-    {
-        $token = parent::createToken($passport, $firewallName);
-        $token->setAttribute(
-            PersonalAccessTokenAuthenticator::TOOL_SCOPE_ATTRIBUTE,
-            $passport->getAttribute(PersonalAccessTokenAuthenticator::TOOL_SCOPE_ATTRIBUTE),
-        );
-        $token->setAttribute(
-            PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE,
-            $passport->getAttribute(PersonalAccessTokenAuthenticator::MCP_CONNECTION_ATTRIBUTE),
-        );
-
-        return $token;
-    }
-
-    public function onAuthenticationSuccess(Request $request, TokenInterface $token, string $firewallName): ?Response
-    {
-        return null;
     }
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
@@ -138,6 +92,11 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
             message: self::MESSAGE_MISSING_TOKEN,
             wwwAuthenticate: $this->createWwwAuthenticate(),
         );
+    }
+
+    protected function getTokenPrefix(): string
+    {
+        return AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX;
     }
 
     private function createWwwAuthenticate(): string
@@ -168,20 +127,5 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractAuthenticator imple
     private function canConnectWithWriteTools(AnzuUser $user): bool
     {
         return $this->userAuthorizationChecker->isGrantedForUser($user, McpPermission::MCP_CONNECT_WITH_WRITE_TOOLS);
-    }
-
-    private function updateLastUsedAtThrottled(AbstractMcpOAuthGrant $grant, DateTimeImmutable $now): void
-    {
-        if (AnzuApp::isReadOnlyMode()
-            || $grant->getLastUsedAt() > $now->modify(sprintf('-%d seconds', self::LAST_USED_THROTTLE_SECONDS))
-        ) {
-            return;
-        }
-        $this->grantManager->updateLastUsedAt($grant, $now);
-    }
-
-    private function extractPlainToken(string $header): string
-    {
-        return substr($header, strlen(self::BEARER_PREFIX)) |> trim(...);
     }
 }

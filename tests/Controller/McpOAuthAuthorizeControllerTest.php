@@ -47,7 +47,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         $response = $this->startAuthorization($query);
 
         self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
-        $requestId = $this->extractRequestId((string) $response->headers->get('Location'));
+        $requestId = $this->extractRequestId((string) $response->headers->get(self::LOCATION_HEADER));
         self::assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
         $cookies = $response->headers->getCookies();
         self::assertCount(1, $cookies);
@@ -83,6 +83,14 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
             [McpOAuthParameters::REDIRECT_URI => 'http://127.0.0.1:50123/callback'],
             $loopbackClientId,
             'http://127.0.0.1:50123/callback',
+        ];
+        yield 'IPv6 loopback with a port' => [
+            [
+                McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
+                McpOAuthParameters::REDIRECT_URI => 'http://[::1]:50123/callback',
+            ],
+            McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
+            'http://[::1]:50123/callback',
         ];
         yield 'web callback' => [
             [
@@ -152,7 +160,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         $response = $this->startAuthorization($query, $appendedQueryString);
 
         self::assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
-        self::assertFalse($response->headers->has('Location'));
+        self::assertFalse($response->headers->has(self::LOCATION_HEADER));
         self::assertStringContainsString(self::TEXT_UNSUPPORTED_CLIENT, (string) $response->getContent());
         self::assertEmpty($response->headers->getCookies());
     }
@@ -216,7 +224,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         $response = $this->startAuthorization($query, $appendedQueryString);
 
         self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
-        $location = (string) $response->headers->get('Location');
+        $location = (string) $response->headers->get(self::LOCATION_HEADER);
         self::assertStringStartsWith(self::LOOPBACK_REDIRECT_URI . '?', $location);
         parse_str((string) parse_url($location, PHP_URL_QUERY), $redirectQuery);
         self::assertSame(
@@ -472,7 +480,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
     {
         $response = self::$client->getResponse();
         self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
-        $location = (string) $response->headers->get('Location');
+        $location = (string) $response->headers->get(self::LOCATION_HEADER);
         self::assertStringStartsWith(self::LOOPBACK_REDIRECT_URI . '?', $location);
         parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
 
@@ -492,7 +500,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
     {
         $response = self::$client->getResponse();
         self::assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
-        self::assertFalse($response->headers->has('Location'));
+        self::assertFalse($response->headers->has(self::LOCATION_HEADER));
         self::assertStringContainsString($expectedText, (string) $response->getContent());
     }
 

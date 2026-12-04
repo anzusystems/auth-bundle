@@ -40,9 +40,9 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         $newerGrantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
         $this->stampGrant($olderGrantId, [McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => new DateTimeImmutable('-2 days')]);
         $this->stampGrant($newerGrantId, [McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => new DateTimeImmutable('-1 day')]);
-        $this->stampGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID), [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')]);
-        $this->stampGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID), [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable('-1 hour')]);
-        $this->stampGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID), [McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT => new DateTimeImmutable('-1 hour')]);
+        $this->stampGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID), [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
+        $this->stampGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID), [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
+        $this->stampGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID), [McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
         $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
         $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
@@ -143,7 +143,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     public function testGetListByUserReturnsActiveGrantsOfThatUser(int $userId): void
     {
         $grantId = $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
-        $this->stampGrant($this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID), [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')]);
+        $this->stampGrant($this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID), [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
         $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
         $this->grantManagePermission($userId);
         $this->loginUser($userId);
@@ -200,6 +200,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     public function testUpdateToolsOfOwnGrant(array $previousTools, array $tools): void
     {
         $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID, $this->createConsent($previousTools));
+        $lockingVersion = $this->getStoredGrant($grantId)->getLockingVersion();
         $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
         $response = $this->requestJson(method: Request::METHOD_PATCH, uri: sprintf(self::UPDATE_TOOLS_URI_FORMAT, $grantId), payload: $tools);
@@ -214,6 +215,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         self::assertSame($tools['explicitReadTools'], $grant->getExplicitReadTools());
         self::assertSame($tools['writeTools'], $grant->getWriteTools());
         self::assertNull($grant->getRevokedAt());
+        self::assertSame($lockingVersion, $grant->getLockingVersion());
         $this->assertAuditLogSent();
         $this->assertInfoLoggedOnce(McpOAuthGrantFacade::LOG_MESSAGE_TOOLS_UPDATED, [
             'userId' => UserFixtures::TOKEN_MANAGER_ID,
@@ -276,13 +278,19 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
             UserFixtures::TOKEN_MANAGER_ID,
             UserFixtures::TOKEN_MANAGER_ID,
             false,
-            [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')],
+            [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
         ];
         yield 'expired grant' => [
             UserFixtures::TOKEN_MANAGER_ID,
             UserFixtures::TOKEN_MANAGER_ID,
             false,
-            [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable('-1 hour')],
+            [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
+        ];
+        yield 'grant whose refresh token expired' => [
+            UserFixtures::TOKEN_MANAGER_ID,
+            UserFixtures::TOKEN_MANAGER_ID,
+            false,
+            [McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
         ];
     }
 
@@ -330,6 +338,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
             Response::HTTP_FORBIDDEN,
         ];
         yield 'write tool with connectWithWriteTools' => [UserFixtures::TOKEN_MANAGER_ID, null, [ExampleTool::WRITE], Response::HTTP_OK];
+        yield 'read tools without connectWithWriteTools' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, null, [], Response::HTTP_OK];
     }
 
     /**

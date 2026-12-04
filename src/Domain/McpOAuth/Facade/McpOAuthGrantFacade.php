@@ -52,9 +52,7 @@ final readonly class McpOAuthGrantFacade
             writeTools: $tools->writeTools,
         );
         $this->logger->info(self::LOG_MESSAGE_TOOLS_UPDATED, [
-            'userId' => $grant->getUser()->getId(),
-            'clientId' => $grant->getClientId(),
-            'grantId' => $grant->getId(),
+            ...$this->createLogContext($grant),
             'previousReadTools' => $previousReadTools,
             'previousExplicitReadTools' => $previousExplicitReadTools,
             'previousWriteTools' => $previousWriteTools,
@@ -73,6 +71,18 @@ final readonly class McpOAuthGrantFacade
         }
 
         return $this->manager->revoke($grant);
+    }
+
+    /**
+     * @return array{userId: int|null, clientId: string, grantId: int|null}
+     */
+    public function createLogContext(AbstractMcpOAuthGrant $grant): array
+    {
+        return [
+            'userId' => $grant->getUser()->getId(),
+            'clientId' => $grant->getClientId(),
+            'grantId' => $grant->getId(),
+        ];
     }
 
     public function deleteByUser(AnzuUser $user): void

@@ -29,6 +29,7 @@ use Symfony\Component\HttpFoundation\Response;
 trait McpOAuthTestTrait
 {
     protected const string CODE_VERIFIER = McpOAuthTestConfiguration::CODE_VERIFIER;
+    protected const string LOCATION_HEADER = 'Location';
     protected const string STATE = 'example-state';
     protected const string LOOPBACK_REDIRECT_URI = 'http://localhost:43123/callback';
     protected const string AUTHORIZE_URI = McpOAuthTestConfiguration::AUTHORIZE_URI;
@@ -87,7 +88,7 @@ trait McpOAuthTestTrait
         $response = $this->startAuthorization($query);
         self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
 
-        return (string) $response->headers->get('Location') |> $this->extractRequestId(...);
+        return (string) $response->headers->get(self::LOCATION_HEADER) |> $this->extractRequestId(...);
     }
 
     protected function extractRequestId(string $consentUrl): string
@@ -116,7 +117,7 @@ trait McpOAuthTestTrait
         self::$client->request(Request::METHOD_GET, $redirectUrl);
         $response = self::$client->getResponse();
         self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
-        parse_str((string) parse_url((string) $response->headers->get('Location'), PHP_URL_QUERY), $query);
+        parse_str((string) parse_url((string) $response->headers->get(self::LOCATION_HEADER), PHP_URL_QUERY), $query);
         $code = $query[McpOAuthParameters::CODE] ?? null;
         if (false === is_string($code)) {
             throw new LogicException('The authorization did not end with a code.');

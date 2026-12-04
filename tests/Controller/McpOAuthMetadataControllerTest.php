@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -92,8 +93,8 @@ final class McpOAuthMetadataControllerTest extends AbstractControllerTestCase
 
     private function assertPublicMetadataResponse(): void
     {
-        $cacheControl = (string) self::$client->getResponse()->headers->get('Cache-Control');
-        self::assertStringContainsString('public', $cacheControl);
-        self::assertStringContainsString('max-age=300', $cacheControl);
+        $response = self::$client->getResponse();
+        self::assertStringContainsString('public', (string) $response->headers->get('Cache-Control'));
+        self::assertSame(McpOAuthResponseFactory::METADATA_MAX_AGE_SECONDS, $response->getMaxAge());
     }
 }

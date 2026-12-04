@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\CommonBundle\Domain\AbstractManager;
 use AnzuSystems\Contracts\AnzuApp;
 use DateTimeImmutable;
+use Doctrine\DBAL\Types\Types;
 
 final class McpOAuthGrantManager extends AbstractManager
 {
@@ -57,6 +58,8 @@ final class McpOAuthGrantManager extends AbstractManager
     }
 
     /**
+     * An update query for the same reason as updateLastUsedAt(); the grant is reloaded, so no later flush writes it.
+     *
      * @param list<string>|null $readTools
      * @param list<string> $explicitReadTools
      * @param list<string> $writeTools
@@ -66,15 +69,26 @@ final class McpOAuthGrantManager extends AbstractManager
         ?array $readTools,
         array $explicitReadTools,
         array $writeTools,
-        bool $flush = true,
     ): AbstractMcpOAuthGrant {
         $this->trackModification($grant);
-        $grant
-            ->setReadTools($readTools)
-            ->setExplicitReadTools($explicitReadTools)
-            ->setWriteTools($writeTools)
+        $this->entityManager->createQueryBuilder()
+            ->update($grant::class, 'mcpOAuthGrant')
+            ->set('mcpOAuthGrant.readTools', ':readTools')
+            ->set('mcpOAuthGrant.explicitReadTools', ':explicitReadTools')
+            ->set('mcpOAuthGrant.writeTools', ':writeTools')
+            ->set('mcpOAuthGrant.modifiedAt', ':modifiedAt')
+            ->set('mcpOAuthGrant.modifiedBy', ':modifiedBy')
+            ->where('mcpOAuthGrant.id = :id')
+            ->setParameter('readTools', $readTools, Types::JSON)
+            ->setParameter('explicitReadTools', $explicitReadTools, Types::JSON)
+            ->setParameter('writeTools', $writeTools, Types::JSON)
+            ->setParameter('modifiedAt', $grant->getModifiedAt())
+            ->setParameter('modifiedBy', $grant->getModifiedBy())
+            ->setParameter('id', $grant->getId())
+            ->getQuery()
+            ->execute()
         ;
-        $this->flush($flush);
+        $this->entityManager->refresh($grant);
 
         return $grant;
     }

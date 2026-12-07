@@ -34,9 +34,10 @@ final class McpOAuthRateLimiterTest extends TestCase
 
     private TestHandler $logHandler;
 
-    public function testUnavailableLockLetsTheRequestThroughWithAWarning(): void
+    #[DataProvider('unavailableLockDataProvider')]
+    public function testUnavailableLockLetsTheRequestThroughWithAWarning(bool $isAcquireFailing): void
     {
-        $rateLimiter = $this->createRateLimiter(lockFactory: new LockFactory($this->createUnavailableStore()));
+        $rateLimiter = $this->createRateLimiter(lockFactory: new LockFactory($this->createUnavailableStore($isAcquireFailing)));
 
         $rateLimiter->consume($this->createRequest(self::IPV4_FIRST));
         $rateLimiter->consume($this->createRequest(self::IPV4_FIRST));
@@ -46,6 +47,15 @@ final class McpOAuthRateLimiterTest extends TestCase
             [$warning, $warning],
             array_map(static fn (LogRecord $record): array => [$record->level, $record->message], $this->logHandler->getRecords()),
         );
+    }
+
+    /**
+     * @return iterable<string, array{isAcquireFailing: bool}>
+     */
+    public static function unavailableLockDataProvider(): iterable
+    {
+        yield 'lock not acquired' => ['isAcquireFailing' => true];
+        yield 'lock not released' => ['isAcquireFailing' => false];
     }
 
     #[DataProvider('sharedLimitDataProvider')]
@@ -103,16 +113,26 @@ final class McpOAuthRateLimiterTest extends TestCase
         return Request::create(uri: self::URI, server: [self::REMOTE_ADDR => $clientIp]);
     }
 
-    private function createUnavailableStore(): PersistingStoreInterface
+    private function createUnavailableStore(bool $isAcquireFailing): PersistingStoreInterface
     {
-        return new class() implements PersistingStoreInterface {
+        return new readonly class($isAcquireFailing) implements PersistingStoreInterface {
+            public function __construct(
+                private bool $isAcquireFailing,
+            ) {
+            }
+
             public function save(Key $key): void
             {
-                throw new RuntimeException('Redis is down.');
+                if ($this->isAcquireFailing) {
+                    throw new RuntimeException('Redis is down.');
+                }
             }
 
             public function delete(Key $key): void
             {
+                if (false === $this->isAcquireFailing) {
+                    throw new RuntimeException('Redis is down.');
+                }
             }
 
             public function exists(Key $key): bool

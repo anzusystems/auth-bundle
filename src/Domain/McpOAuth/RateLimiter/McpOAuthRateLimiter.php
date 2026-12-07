@@ -9,6 +9,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Lock\Exception\LockAcquiringException;
+use Symfony\Component\Lock\Exception\LockReleasingException;
 use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 
 final readonly class McpOAuthRateLimiter
@@ -33,9 +34,10 @@ final readonly class McpOAuthRateLimiter
         $limiter = $this->createKey($request) |> $this->rateLimiterFactory->create(...);
         try {
             $rateLimit = $limiter->consume();
-        } catch (LockAcquiringException $exception) {
+        } catch (LockAcquiringException|LockReleasingException $exception) {
             // The lock usually lives in the Redis of the OAuth requests and tokens: the request goes on, so the flow
-            // answers its own 503 with Retry-After instead of a 500 from here.
+            // answers its own 503 with Retry-After instead of a 500 from here. A storage error never gets here with
+            // CacheStorage: its cache pool logs the error itself and the limiter counts from zero.
             $this->logger->warning(self::LOG_MESSAGE_LIMITER_UNAVAILABLE, ['exception' => $exception]);
 
             return;

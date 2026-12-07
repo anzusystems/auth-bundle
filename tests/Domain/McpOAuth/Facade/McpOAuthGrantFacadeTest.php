@@ -18,6 +18,7 @@ use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Helper\CollectionHelper;
 use DateTimeImmutable;
+use Doctrine\DBAL\Connection;
 
 final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
 {
@@ -57,6 +58,26 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         self::assertSame($revokedAt, $revokedGrant->getRevokedAt());
     }
 
+    public function testRevokeSucceedsAfterARefreshRotatedTheGrantMeanwhile(): void
+    {
+        $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $grant->getId();
+        $rotatedVersion = $grant->getLockingVersion() + 1;
+        $this->getDbalConnection()->update(
+            table: McpOAuthTestConfiguration::GRANT_TABLE,
+            data: [McpOAuthTestConfiguration::GRANT_COLUMN_LOCKING_VERSION => $rotatedVersion],
+            criteria: ['id' => $grantId],
+        );
+
+        $this->getFacade()->revoke($grant);
+
+        $this->getEntityManager()->clear();
+        $storedGrant = $this->getRepository()->find($grantId);
+        self::assertInstanceOf(AbstractMcpOAuthGrant::class, $storedGrant);
+        self::assertNotNull($storedGrant->getRevokedAt());
+        self::assertSame($rotatedVersion + 1, $storedGrant->getLockingVersion());
+    }
+
     private function createGrant(int $userId): AbstractMcpOAuthGrant
     {
         $user = $this->getUser($userId) |> self::getContainer()->get(CurrentAnzuUserProvider::class)->setCurrentUser(...);
@@ -85,5 +106,10 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
     private function getRepository(): McpOAuthGrantRepository
     {
         return self::getContainer()->get(McpOAuthGrantRepository::class);
+    }
+
+    private function getDbalConnection(): Connection
+    {
+        return self::getContainer()->get('doctrine.dbal.default_connection');
     }
 }

@@ -93,11 +93,28 @@ final class McpOAuthGrantManager extends AbstractManager
         return $grant;
     }
 
-    public function revoke(AbstractMcpOAuthGrant $grant, bool $flush = true): AbstractMcpOAuthGrant
+    /**
+     * An update query, so a refresh committed meanwhile cannot fail the revoke. It raises the locking version, so a refresh
+     * still running fails its own flush and answers invalid_grant instead.
+     */
+    public function revoke(AbstractMcpOAuthGrant $grant): AbstractMcpOAuthGrant
     {
         $this->trackModification($grant);
-        $grant->setRevokedAt(AnzuApp::date());
-        $this->flush($flush);
+        $this->entityManager->createQueryBuilder()
+            ->update($grant::class, 'mcpOAuthGrant')
+            ->set('mcpOAuthGrant.revokedAt', ':revokedAt')
+            ->set('mcpOAuthGrant.modifiedAt', ':modifiedAt')
+            ->set('mcpOAuthGrant.modifiedBy', ':modifiedBy')
+            ->set('mcpOAuthGrant.lockingVersion', 'mcpOAuthGrant.lockingVersion + 1')
+            ->where('mcpOAuthGrant.id = :id')
+            ->setParameter('revokedAt', AnzuApp::date())
+            ->setParameter('modifiedAt', $grant->getModifiedAt())
+            ->setParameter('modifiedBy', $grant->getModifiedBy())
+            ->setParameter('id', $grant->getId())
+            ->getQuery()
+            ->execute()
+        ;
+        $this->entityManager->refresh($grant);
 
         return $grant;
     }

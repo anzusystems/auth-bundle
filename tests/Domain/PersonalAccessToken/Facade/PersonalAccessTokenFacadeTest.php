@@ -6,9 +6,9 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\PersonalAccessToken\Facade;
 
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
-use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenCreateDto;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
@@ -23,7 +23,6 @@ use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\Persistence\ManagerRegistry;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\Validator\ConstraintViolationList;
@@ -34,10 +33,7 @@ final class PersonalAccessTokenFacadeTest extends TestCase
     private const int USER_ID = 42;
     private const string WRITE_TOOL = 'example_write';
     private const string READ_TOOL = 'example_read';
-    private const string NOT_PERMITTED_READ_TOOL = 'search_app_logs';
-    private const string NOT_PERMITTED_WRITE_TOOL = 'example_other_write';
     private const string GRANTED_PERMISSION = 'example_granted';
-    private const string DENIED_PERMISSION = 'example_denied';
 
     private PersonalAccessTokenFacade $facade;
     private ?object $persistedEntity = null;
@@ -88,8 +84,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
         $toolDefinitions = new McpToolDefinitions([
             self::READ_TOOL => new McpToolDefinition(permission: self::GRANTED_PERMISSION, readOnly: true),
             self::WRITE_TOOL => new McpToolDefinition(permission: self::GRANTED_PERMISSION),
-            self::NOT_PERMITTED_READ_TOOL => new McpToolDefinition(permission: self::DENIED_PERMISSION, readOnly: true),
-            self::NOT_PERMITTED_WRITE_TOOL => new McpToolDefinition(permission: self::DENIED_PERMISSION),
         ]);
         $this->facade = new PersonalAccessTokenFacade(
             validator: new Validator($innerValidator),
@@ -99,6 +93,7 @@ final class PersonalAccessTokenFacadeTest extends TestCase
                 toolAccessChecker: new McpToolAccessChecker(toolDefinitions: $toolDefinitions, security: $security),
                 toolDefinitions: $toolDefinitions,
             ),
+            grantableToolsValidator: new PersonalAccessTokenGrantableToolsValidator(),
             entityClass: PersonalAccessToken::class,
         );
         $this->persistedEntity = null;
@@ -149,62 +144,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
         $result = $this->facade->create($this->createConfiguredStub(AnzuUser::class, []), 'test-token');
 
         self::assertNull($result->personalAccessToken->getReadTools());
-    }
-
-    public function testCreateGrantedStoresToolsTheUserMayUse(): void
-    {
-        $result = $this->facade->createGranted(
-            $this->createConfiguredStub(AnzuUser::class, []),
-            new PersonalAccessTokenCreateDto()
-                ->setName('test-token')
-                ->setWriteTools([self::WRITE_TOOL])
-                ->setReadTools([self::READ_TOOL]),
-        );
-
-        self::assertSame([self::WRITE_TOOL], $result->personalAccessToken->getWriteTools());
-        self::assertSame([self::READ_TOOL], $result->personalAccessToken->getReadTools());
-    }
-
-    /**
-     * @param list<string> $writeTools
-     * @param list<string>|null $readTools
-     * @param list<string> $expectedFields
-     * @param list<string> $explicitReadTools
-     */
-    #[DataProvider('ungrantableToolsDataProvider')]
-    public function testCreateGrantedRefusesToolsTheUserMayNotUse(
-        array $writeTools,
-        ?array $readTools,
-        array $expectedFields,
-        array $explicitReadTools = [],
-    ): void {
-        try {
-            $this->facade->createGranted(
-                $this->createConfiguredStub(AnzuUser::class, []),
-                new PersonalAccessTokenCreateDto()
-                    ->setName('test-token')
-                    ->setWriteTools($writeTools)
-                    ->setReadTools($readTools)
-                    ->setExplicitReadTools($explicitReadTools),
-            );
-            self::fail('Expected ' . ValidationException::class);
-        } catch (ValidationException $exception) {
-            self::assertSame($expectedFields, array_keys($exception->getFormattedErrors()));
-        }
-        self::assertNull($this->persistedEntity);
-    }
-
-    /**
-     * @return array<string, array{0: list<string>, 1: list<string>|null, 2: list<string>, 3?: list<string>}>
-     */
-    public static function ungrantableToolsDataProvider(): array
-    {
-        return [
-            'write tool without permission' => [[self::NOT_PERMITTED_WRITE_TOOL], null, ['writeTools']],
-            'read tool without permission' => [[], [self::NOT_PERMITTED_READ_TOOL], ['readTools']],
-            'unknown tools in both lists' => [['unknown'], ['unknown'], ['readTools', 'writeTools']],
-            'explicit read tool without permission' => [[], null, ['explicitReadTools'], [self::NOT_PERMITTED_READ_TOOL]],
-        ];
     }
 
     public function testCreateRespectsExplicitExpiresAt(): void

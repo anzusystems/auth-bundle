@@ -95,9 +95,10 @@ Script used to run the tests inside the docker container:
 
     bin/test
 
-The controller tests boot `tests/AnzuTestKernel.php` and need no other service: `tests/bootstrap.php` recreates an
-SQLite database with the fixtures in `var/cache` before every run. A single class runs with
-`bin/test --filter=PersonalAccessTokenControllerTest`.
+The controller tests boot `tests/AnzuTestKernel.php`: `tests/bootstrap.php` recreates an SQLite database with the
+fixtures in `var/cache` before every run. The OAuth tests for MCP clients also need the `redis` service of
+`docker-compose.yml` (`REDIS_HOST` in `.env`). A single class runs with
+`bin/test --filter=McpOAuthTokenControllerTest`.
 
 
 [docker-compose-overview]: https://docs.docker.com/compose/reference/overview

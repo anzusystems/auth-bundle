@@ -41,7 +41,7 @@ final class JsonCredentialsAuthControllerTest extends AbstractControllerTestCase
     {
         $this->login();
 
-        $this->requestJson(Request::METHOD_GET, '/personal-access-token');
+        $this->requestJson(Request::METHOD_GET, '/mcp-oauth-grant');
 
         self::assertResponseIsSuccessful();
     }

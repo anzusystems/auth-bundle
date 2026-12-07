@@ -6,6 +6,8 @@ namespace AnzuSystems\AuthBundle\Entity;
 
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\Constraints\PersonalAccessTokenTools;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use AnzuSystems\Contracts\Entity\Interfaces\IdentifiableInterface;
@@ -112,6 +114,16 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
     public function isExpired(): bool
     {
         return $this->expiresAt instanceof DateTimeImmutable && $this->expiresAt <= AnzuApp::date();
+    }
+
+    public function getMcpConnection(): McpConnection
+    {
+        return new McpConnection(
+            authMethod: McpAuthMethod::PersonalAccessToken,
+            id: (int) $this->getId(),
+            clientId: null,
+            clientName: $this->name,
+        );
     }
 
     public function getUser(): AnzuUser

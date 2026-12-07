@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\DependencyInjection;
 
+use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
 use AnzuSystems\AuthBundle\Domain\Process\OAuth2\GrantAccessByOAuth2TokenProcess;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Model\Enum\AuthType;
 use AnzuSystems\AuthBundle\Model\Enum\JwtAlgorithm;
 use AnzuSystems\AuthBundle\Model\SsoUserDto;
-use AnzuSystems\AuthBundle\Security\PersonalAccessTokenPermission;
 use Exception;
 use Symfony\Component\Config\Definition\Builder\NodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
@@ -32,6 +33,7 @@ final class Configuration implements ConfigurationInterface
                 ->append($this->addJwtSection())
                 ->append($this->addAuthorizationSection())
                 ->append($this->addPersonalAccessTokenSection())
+                ->append($this->addMcpOAuthSection())
             ->end()
         ;
 
@@ -51,10 +53,83 @@ final class Configuration implements ConfigurationInterface
                         ->thenInvalid('Invalid personal_access_token entity_class "%s".')
                     ->end()
                 ->end()
-                ->scalarNode('create_role')
-                    ->defaultValue(PersonalAccessTokenPermission::ROLE_MCP)
-                    ->cannotBeEmpty()
+            ->end()
+        ;
+    }
+
+    private function addMcpOAuthSection(): NodeDefinition
+    {
+        return new TreeBuilder('mcp_oauth')->getRootNode()
+            ->addDefaultsIfNotSet()
+            ->canBeEnabled()
+            ->children()
+                ->scalarNode('entity_class')
+                    ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn (?string $entityClass): bool => is_string($entityClass) && false === is_a(object_or_class: $entityClass, class: AbstractMcpOAuthGrant::class, allow_string: true))
+                        ->thenInvalid('Invalid mcp_oauth entity_class "%s".')
                     ->end()
+                ->end()
+                ->scalarNode('issuer')
+                    ->defaultNull()
+                    ->info('Public URL of the host that serves MCP, e.g. https://mcp.example.com.')
+                ->end()
+                ->scalarNode('resource_route')
+                    ->defaultNull()
+                    ->info('Route name of the MCP endpoint; the resource is the issuer and the path of this route.')
+                ->end()
+                ->scalarNode('resource_name')
+                    ->defaultNull()
+                    ->info('Name of the protected resource shown by MCP clients.')
+                ->end()
+                ->scalarNode('consent_url')
+                    ->defaultNull()
+                    ->info(sprintf(
+                        'URL of the consent page in the admin, with the placeholder "%s".',
+                        McpOAuthConfiguration::CONSENT_URL_REQUEST_ID_PLACEHOLDER,
+                    ))
+                    ->validate()
+                        ->ifTrue(static fn (?string $url): bool => is_string($url) && false === str_contains($url, McpOAuthConfiguration::CONSENT_URL_REQUEST_ID_PLACEHOLDER))
+                        ->thenInvalid('The mcp_oauth consent_url "%s" has no request id placeholder.')
+                    ->end()
+                ->end()
+                ->scalarNode('redis_service_id')
+                    ->defaultNull()
+                ->end()
+                ->scalarNode('rate_limiter')
+                    ->defaultNull()
+                    ->info('Service id of a rate limiter factory, e.g. limiter.mcp_oauth; consumed per client IP by /oauth/authorize, /oauth/authorize/complete and /oauth/token.')
+                ->end()
+                ->integerNode('access_token_lifetime')
+                    ->defaultValue(3_600)
+                    ->min(60)
+                ->end()
+                ->integerNode('refresh_token_lifetime')
+                    ->defaultValue(2_592_000)
+                    ->min(3_600)
+                ->end()
+                ->integerNode('grant_lifetime')
+                    ->defaultValue(7_776_000)
+                    ->min(3_600)
+                ->end()
+                ->arrayNode('client_metadata')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        // A variable node takes a list or an env placeholder such as env(csv:...), an array node only a list.
+                        ->variableNode('allowed_hosts')
+                            ->info('Exact hosts of client ID metadata documents, without subdomains.')
+                            ->defaultValue([])
+                        ->end()
+                        ->scalarNode('cache_pool')
+                            ->defaultValue('cache.app')
+                            ->cannotBeEmpty()
+                        ->end()
+                        ->scalarNode('http_client')
+                            ->defaultValue('http_client')
+                            ->cannotBeEmpty()
+                        ->end()
+                    ->end()
+                ->end()
             ->end()
         ;
     }

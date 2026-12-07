@@ -16,6 +16,9 @@ jobs:
     name: PHP ${{ matrix.php-version }}
     runs-on: ubuntu-latest
     container: ${{ matrix.docker-image }}
+    services:
+      redis:
+        image: redis:7.2
     steps:
       - name: Checkout
         uses: actions/checkout@v3

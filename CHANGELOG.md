@@ -32,6 +32,7 @@
 * BC change: `PersonalAccessTokenFacade` requires the new `PersonalAccessTokenGrantableToolsValidator` (autowired); code constructing it by hand has to change.
 * `/oauth/token`, approve and deny are excluded from the audit log, and an unexpected error of `/oauth/token` is logged without the request body.
 * A new connection is logged at info level and a connection revoked after a reused refresh token at warning level, both without tokens. A refresh that lost a race with another refresh of the connection, and a rotated refresh token used again within the grace, are logged at info level; the access token issued to the lost refresh is deleted.
+* `ApiTokenAuthenticator` is now an entry point. A request without an `Authorization` header to a firewall that uses it alone answers 401 with the same body as a rejected token; before, it answered 500 ("Full authentication is required to access this resource."). A firewall that combines it with another authenticator that is an entry point must set `entry_point`.
 
 ## [6.1.0](https://github.com/anzusystems/auth-bundle/compare/6.0.0...6.1.0) (2026-11-16)
 

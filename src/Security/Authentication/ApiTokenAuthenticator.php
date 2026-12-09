@@ -15,13 +15,14 @@ use Symfony\Component\Security\Http\Authenticator\AbstractAuthenticator;
 use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 use Symfony\Component\Security\Http\Authenticator\Passport\Credentials\CustomCredentials;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
+use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface;
 use UnexpectedValueException;
 use function Symfony\Component\String\u;
 
 /**
  * Authenticator used for user implemented ApiTokenUserInterface.
  */
-final class ApiTokenAuthenticator extends AbstractAuthenticator
+final class ApiTokenAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
     public function supports(Request $request): bool
     {
@@ -50,6 +51,16 @@ final class ApiTokenAuthenticator extends AbstractAuthenticator
     }
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): JsonResponse
+    {
+        return $this->createUnauthorizedResponse();
+    }
+
+    public function start(Request $request, ?AuthenticationException $authException = null): JsonResponse
+    {
+        return $this->createUnauthorizedResponse();
+    }
+
+    private function createUnauthorizedResponse(): JsonResponse
     {
         return new JsonResponse([
             'message' => 'The resource owner or authorization server denied the request.',

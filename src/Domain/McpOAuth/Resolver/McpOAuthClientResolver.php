@@ -118,13 +118,32 @@ final readonly class McpOAuthClientResolver
         ) {
             return false;
         }
-        $authMethod = $client->tokenEndpointAuthMethod;
-        if (is_string($authMethod) && StringHelper::isNotSame($authMethod, McpOAuthAuthorizationServerMetadataDto::TOKEN_ENDPOINT_AUTH_METHOD_NONE)) {
+        if (false === $this->isPublicClient($client)) {
             return false;
         }
         $grantTypes = $client->grantTypes;
 
         return null === $grantTypes
             || in_array(needle: McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_AUTHORIZATION_CODE, haystack: $grantTypes, strict: true);
+    }
+
+    /**
+     * The token endpoint never authenticates a client, so a document is accepted when its client can also use no
+     * authentication. ChatGPT names private_key_jwt as its method and lists none next to it.
+     */
+    private function isPublicClient(McpOAuthClientMetadataDto $client): bool
+    {
+        $authMethod = $client->tokenEndpointAuthMethod;
+        if (false === is_string($authMethod)
+            || StringHelper::isSame($authMethod, McpOAuthAuthorizationServerMetadataDto::TOKEN_ENDPOINT_AUTH_METHOD_NONE)
+        ) {
+            return true;
+        }
+
+        return in_array(
+            needle: McpOAuthAuthorizationServerMetadataDto::TOKEN_ENDPOINT_AUTH_METHOD_NONE,
+            haystack: $client->tokenEndpointAuthMethodsSupported ?? [],
+            strict: true,
+        );
     }
 }

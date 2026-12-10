@@ -100,6 +100,14 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
             McpOAuthClientMetadataMockClientCallback::WEB_CLIENT_ID,
             McpOAuthClientMetadataMockClientCallback::WEB_REDIRECT_URI,
         ];
+        yield 'document naming private_key_jwt and listing none' => [
+            [
+                McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::PRIVATE_KEY_JWT_URL,
+                McpOAuthParameters::REDIRECT_URI => McpOAuthClientMetadataMockClientCallback::WEB_REDIRECT_URI,
+            ],
+            McpOAuthClientMetadataMockClientCallback::PRIVATE_KEY_JWT_URL,
+            McpOAuthClientMetadataMockClientCallback::WEB_REDIRECT_URI,
+        ];
         yield 'resource with a trailing slash' => [
             [McpOAuthParameters::RESOURCE => McpOAuthTestConfiguration::RESOURCE . '/'],
             $loopbackClientId,
@@ -183,6 +191,10 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         yield 'document redirected' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::REDIRECT_URL]];
         yield 'document of another client_id' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::WRONG_CLIENT_ID_URL]];
         yield 'document with a client secret' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::CLIENT_SECRET_URL]];
+        yield 'document with private_key_jwt only' => [[
+            McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::PRIVATE_KEY_JWT_ONLY_URL,
+            McpOAuthParameters::REDIRECT_URI => McpOAuthClientMetadataMockClientCallback::WEB_REDIRECT_URI,
+        ]];
         yield 'duplicated client_id' => [
             [],
             sprintf('&%s=%s', McpOAuthParameters::CLIENT_ID, rawurlencode(McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID)),

@@ -1,6 +1,7 @@
 ## Unreleased
 
 ### Changes
+* A client ID metadata document that names another `token_endpoint_auth_method` than `none` is accepted when its `token_endpoint_auth_methods_supported` lists `none`. The token endpoint authenticates no client, so ChatGPT, whose document names `private_key_jwt` and lists `none`, is no longer refused as an unsupported application. A document without `none` is still refused.
 * `ApiTokenAuthenticator` is now an entry point. A request without an `Authorization` header to a firewall that uses it alone answers 401 with the same body as a rejected token; before, it answered 500 ("Full authentication is required to access this resource."). A firewall that combines it with another authenticator that is an entry point must set `entry_point`.
 
 ## [7.0.0](https://github.com/anzusystems/auth-bundle/compare/6.1.0...7.0.0) (2026-12-07)

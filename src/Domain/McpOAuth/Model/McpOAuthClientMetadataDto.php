@@ -26,6 +26,12 @@ final class McpOAuthClientMetadataDto
     /**
      * @var array<mixed>|null
      */
+    #[Serialize(serializedName: 'token_endpoint_auth_methods_supported')]
+    public ?array $tokenEndpointAuthMethodsSupported = null;
+
+    /**
+     * @var array<mixed>|null
+     */
     #[Serialize(serializedName: 'grant_types')]
     public ?array $grantTypes = null;
 }

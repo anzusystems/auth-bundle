@@ -21,6 +21,8 @@ final class McpOAuthClientMetadataMockClientCallback
     public const string WEB_HTTP_REDIRECT_URI = 'http://' . self::WEB_CLIENT_HOST . '/callback';
     public const string WRONG_CLIENT_ID_URL = self::CLIENT_URL_PREFIX . 'wrong-client-id';
     public const string CLIENT_SECRET_URL = self::CLIENT_URL_PREFIX . 'client-secret';
+    public const string PRIVATE_KEY_JWT_URL = self::CLIENT_URL_PREFIX . 'private-key-jwt';
+    public const string PRIVATE_KEY_JWT_ONLY_URL = self::CLIENT_URL_PREFIX . 'private-key-jwt-only';
     public const string TOO_LARGE_URL = self::CLIENT_URL_PREFIX . 'too-large';
     public const string NOT_FOUND_URL = self::CLIENT_URL_PREFIX . 'not-found';
     public const string HTML_URL = self::CLIENT_URL_PREFIX . 'html';
@@ -68,6 +70,18 @@ final class McpOAuthClientMetadataMockClientCallback
                 'client_id' => self::CLIENT_SECRET_URL,
                 'redirect_uris' => [self::LOCALHOST_REDIRECT_URI],
                 'token_endpoint_auth_method' => 'client_secret_basic',
+            ]),
+            self::PRIVATE_KEY_JWT_URL => $this->createJsonResponse([
+                'client_id' => self::PRIVATE_KEY_JWT_URL,
+                'redirect_uris' => [self::WEB_REDIRECT_URI],
+                'token_endpoint_auth_method' => 'private_key_jwt',
+                'token_endpoint_auth_methods_supported' => ['none', 'private_key_jwt'],
+            ]),
+            self::PRIVATE_KEY_JWT_ONLY_URL => $this->createJsonResponse([
+                'client_id' => self::PRIVATE_KEY_JWT_ONLY_URL,
+                'redirect_uris' => [self::WEB_REDIRECT_URI],
+                'token_endpoint_auth_method' => 'private_key_jwt',
+                'token_endpoint_auth_methods_supported' => ['private_key_jwt'],
             ]),
             self::TOO_LARGE_URL => $this->createJsonResponse([
                 'client_id' => self::TOO_LARGE_URL,

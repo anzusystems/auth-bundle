@@ -1,7 +1,38 @@
 ## Unreleased
 
+### Features
+* Tokens have the format `anzu_pat_{selector}_{secret}`, `anzu_mat_…` and `anzu_mrt_…`: a selector of 16 and a secret of 64 lower-case hex characters. The stored hash is an HMAC-SHA256 of the token kind, the selector, the user id and the secret with the server key, so a database or Redis dump alone gives no token, and a row moved to another user no longer verifies.
+* New option `personal_access_token.token_format` (`old` or `new`, default `new`). `old` issues tokens in the format of 7.x and reads both formats, so a host can deploy before it switches.
+* An access token of the new format is kept on its connection in the database, not in Redis. Only the latest access token of a connection is valid, and Redis down no longer blocks a request with such a token.
+* A refused personal access token, access token or refresh token is logged at info level with a reason code (`malformedToken`, `unknownToken`, `invalidSecret`, `legacyTokenRejected`, `revoked`, `expired`, `userDisabled`, `clientMismatch`, `resourceMismatch`), the token type and the ids of the token, the user and the client, never the token.
+* New optional section `mcp_oauth.registration`: `POST /oauth/register` (RFC 7591) answers a fixed `client_id` for redirect URIs made of one of `allowed_redirect_uri_prefixes` and one path segment of 1 to 128 letters, digits, `_` and `-`, stores nothing and is rate-limited and kept out of the audit log like `/oauth/token`. The authorization server metadata name it as `registration_endpoint` only when the section is enabled.
+* A connection whose client ID is `mcp_oauth.registration.client_id` does not rotate its refresh token, also with the registration disabled: a refresh returns the same refresh token, extends it by `refresh_token_lifetime` up to the end of the connection, and answers `503 temporarily_unavailable` when another refresh of the connection won at the same moment. Every such refresh is logged at info level with the client IP, and a refresh before half of the previous access token lifetime also at warning level.
+* `McpOAuthParameters` carry the client IP of the token request.
+
+### Changes
+* A refresh token with a known selector and a wrong secret answers `invalid_grant` without revoking the connection; only a secret the connection really issued (the previous one or one from the rotated list) revokes it after the grace period, or within it when the connection verified an access token since that rotation. Its warning reads `MCP OAuth connection revoked: a rotated refresh token was used again.`
+* Every HMAC input starts with its purpose, so a value computed for one purpose never matches another.
+* `/oauth/token` refuses an authorization code that is not 64 lower-case hex characters before it reads Redis.
+* The client metadata cache keeps documents signed with the server key under a new key prefix; a changed entry is dropped and the document fetched again.
+* The registration log keeps strings up to 512 characters and lists up to 10 items; another type is logged by its type name. Refused tokens without a stored row are logged within the rate limit of the client IP.
+* `McpOAuthAccessTokenAuthenticator` answers 503 for Redis down only for an access token of the old format with `token_format: old`.
+* The size limit of a client metadata document moved to `McpOAuthClientMetadataDto::MAX_DOCUMENT_BYTES` and also limits the body of `/oauth/register`.
+* BC change: `AbstractPersonalAccessToken::hashToken()` and `AbstractMcpOAuthGrant::hashToken()` are removed. Tokens are created, hashed and parsed by `McpTokenUtil`, which needs the server key.
+* BC change: the new option `personal_access_token.token_hash_key` is required when `personal_access_token` is enabled: a secret of at least 64 characters, the same for every process of the host, for example `%env(AUTH_TOKEN_HASH_KEY)%`. A missing or shorter value fails when a token is created or verified. A new value invalidates every token of the new format and every authorization flow in progress.
+* BC change: add the nullable `selector` CHAR(16) with a unique index to the personal access token table, and `selector` CHAR(16) with a unique index, `access_token_hash` CHAR(64) and `access_token_expires_at` DATETIME, all nullable, to the connection table with a migration. Give every existing connection a random selector of 16 lower-case hex characters, in MySQL `LOWER(HEX(RANDOM_BYTES(8)))`.
+* BC change: only the latest access token of a connection is valid. A process that still calls with the previous access token after another process refreshed the connection gets 401.
+* BC change: with `token_format: new` an access token of the old format (`anzu_mat_` and 64 hex characters, kept in Redis) is refused with 401, and the client refreshes it. Keep `token_format: old` until every process of the host runs this version, and do not go back to an earlier version after the switch: it refuses every token of the new format.
+* BC change: authorization codes and authorization requests in Redis are keyed and signed with the server key. A code or request written by an earlier version counts as missing, so an authorization flow in progress during the upgrade fails once.
+* BC change: removed `PersonalAccessTokenRepository::findOneActiveByTokenHash()` (use `findOneBySelector()` or `findOneByTokenHash()`, both without a status filter), `PersonalAccessTokenFacade::TOKEN_BYTES_LENGTH`, `McpOAuthSecretFactory::createAccessToken()` and `createRefreshToken()`, `McpOAuthCodeStore::consumeOneByCodeHash()` (now `consumeOneByCode()` with the plain code, and `create()` takes the plain code), `McpOAuthClientMetadataClient::MAX_DOCUMENT_BYTES` and `AbstractMcpTokenAuthenticator::assertUserEnabled()`. `McpOAuthGrantFactory::createFromCode()` and `McpOAuthGrantManager::rotateRefreshToken()` take the selector and the access token hash. `PersonalAccessTokenAuthenticator`, `McpOAuthAccessTokenAuthenticator`, `PersonalAccessTokenFacade`, `McpOAuthTokenFacade`, `McpOAuthAuthorizationFacade`, `McpOAuthCodeStore`, `McpOAuthAuthorizationRequestStore`, `McpOAuthAuthorizationRequestAdmMapper`, `McpOAuthRedirectUriChecker`, `McpOAuthClientResolver` and `McpOAuthServerController` have new constructor arguments; they are autowired. `McpOAuthConfiguration` has four new arguments of the registration, all with defaults.
+
+## [7.1.1](https://github.com/anzusystems/auth-bundle/compare/7.1.0...7.1.1) (2026-12-10)
+
 ### Changes
 * A client ID metadata document that names another `token_endpoint_auth_method` than `none` is accepted when its `token_endpoint_auth_methods_supported` lists `none`. The token endpoint authenticates no client, so ChatGPT, whose document names `private_key_jwt` and lists `none`, is no longer refused as an unsupported application. A document without `none` is still refused.
+
+## [7.1.0](https://github.com/anzusystems/auth-bundle/compare/7.0.0...7.1.0) (2026-12-10)
+
+### Changes
 * `ApiTokenAuthenticator` is now an entry point. A request without an `Authorization` header to a firewall that uses it alone answers 401 with the same body as a rejected token; before, it answered 500 ("Full authentication is required to access this resource."). A firewall that combines it with another authenticator that is an entry point must set `entry_point`.
 
 ## [7.0.0](https://github.com/anzusystems/auth-bundle/compare/6.1.0...7.0.0) (2026-12-07)

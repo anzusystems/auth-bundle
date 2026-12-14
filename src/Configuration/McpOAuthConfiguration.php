@@ -4,15 +4,21 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Configuration;
 
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use InvalidArgumentException;
 
 final readonly class McpOAuthConfiguration
 {
     public const string CONSENT_URL_REQUEST_ID_PLACEHOLDER = '{requestId}';
+    // The "/" right after the host keeps https://host.com.evil.com/ from passing as the prefix https://host.com/.
+    public const string REGISTRATION_REDIRECT_URI_PREFIX_PATTERN = '~^https://[a-z0-9-]+(?:\.[a-z0-9-]+)+/[A-Za-z0-9._\~/-]*\z~';
+
+    private const array REGISTRATION_CLIENT_ID_FORBIDDEN_CHARACTERS = [':', '/'];
 
     /**
      * @param list<string> $allowedClientHosts
+     * @param list<string> $registrationAllowedRedirectUriPrefixes
      */
     public function __construct(
         public string $issuer,
@@ -23,8 +29,22 @@ final readonly class McpOAuthConfiguration
         public int $refreshTokenLifetime,
         public int $grantLifetime,
         public array $allowedClientHosts,
+        public bool $registrationEnabled = false,
+        public string $registrationClientId = '',
+        public string $registrationClientName = '',
+        public array $registrationAllowedRedirectUriPrefixes = [],
     ) {
         self::assertAllowedClientHosts($allowedClientHosts);
+    }
+
+    public static function isRegistrationClientIdValid(string $clientId): bool
+    {
+        return StringHelper::isNotEmpty($clientId)
+            && mb_strlen($clientId) <= AbstractMcpOAuthGrant::CLIENT_ID_MAX_LENGTH
+            && array_all(
+                self::REGISTRATION_CLIENT_ID_FORBIDDEN_CHARACTERS,
+                static fn (string $character): bool => false === str_contains($clientId, $character),
+            );
     }
 
     /**
@@ -42,6 +62,20 @@ final readonly class McpOAuthConfiguration
         }
 
         throw new InvalidArgumentException('Required allowed_hosts with at least one host and only host names at path "anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts", otherwise every client is refused.');
+    }
+
+    public function isRegisteredClientId(string $clientId): bool
+    {
+        return $this->registrationEnabled && $this->isNonRotatingClientId($clientId);
+    }
+
+    /**
+     * Ignores registrationEnabled: connections of the registered client keep refreshing without rotation after the
+     * registration is switched off, because their client would refuse a rotated refresh token.
+     */
+    public function isNonRotatingClientId(string $clientId): bool
+    {
+        return StringHelper::isNotEmpty($this->registrationClientId) && StringHelper::isSame($clientId, $this->registrationClientId);
     }
 
     private static function isBlankOrHostName(string $host): bool

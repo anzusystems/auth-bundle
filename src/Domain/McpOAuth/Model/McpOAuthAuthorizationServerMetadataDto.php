@@ -46,6 +46,8 @@ final readonly class McpOAuthAuthorizationServerMetadataDto
         public bool $clientIdMetadataDocumentSupported = true,
         #[Serialize(serializedName: 'authorization_response_iss_parameter_supported')]
         public bool $authorizationResponseIssParameterSupported = true,
+        #[Serialize(serializedName: 'registration_endpoint')]
+        public ?string $registrationEndpoint = null,
     ) {
     }
 }

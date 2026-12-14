@@ -12,6 +12,7 @@ use AnzuSystems\AuthBundle\Command\NotifyExpiringPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\RevokePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\UpdatePersonalAccessTokenToolsCommand;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\OAuth2AuthUserRepositoryInterface;
@@ -25,6 +26,7 @@ use AnzuSystems\AuthBundle\Controller\Api\OAuth2AuthController;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\Handler\McpOAuthRequestDecidedExceptionHandler;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthClientRegistrationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
@@ -63,6 +65,7 @@ use AnzuSystems\AuthBundle\Security\PersonalAccessTokenToolScopeProvider;
 use AnzuSystems\AuthBundle\Security\Voter\McpVoter;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\JwtHandler;
 use AnzuSystems\AuthBundle\Util\HttpUtil;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\AuthBundle\Util\StatelessTokenUtil;
 use AnzuSystems\CommonBundle\DependencyInjection\AnzuSystemsCommonExtension;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
@@ -91,6 +94,12 @@ final class AnzuSystemsAuthExtension extends Extension
         'redis_service_id',
         'rate_limiter',
     ];
+    private const array MCP_OAUTH_REGISTRATION_REQUIRED_STRING_OPTIONS = [
+        'client_id',
+        'client_name',
+    ];
+    private const string MCP_OAUTH_REGISTRATION_PREFIXES_OPTION = 'allowed_redirect_uri_prefixes';
+    private const string MCP_OAUTH_REGISTRATION_REQUIRED_FORMAT = 'Required %s at path "anzu_systems_auth.mcp_oauth.registration.%s".';
 
     /**
      * @throws Exception
@@ -255,6 +264,17 @@ final class AnzuSystemsAuthExtension extends Extension
         ;
 
         $container
+            ->register(McpTokenConfiguration::class)
+            ->setArgument('$configuredTokenHashKey', $config['token_hash_key'])
+            ->setArgument('$configuredTokenFormat', $config['token_format'])
+        ;
+
+        $container
+            ->register(McpTokenUtil::class)
+            ->setAutowired(true)
+        ;
+
+        $container
             ->register(PersonalAccessTokenManager::class)
             ->setAutowired(true)
             ->setAutoconfigured(true)
@@ -364,6 +384,10 @@ final class AnzuSystemsAuthExtension extends Extension
             McpOAuthConfiguration::assertAllowedClientHosts($allowedClientHosts);
             $allowedClientHosts = array_values($allowedClientHosts);
         }
+        $registration = $config['registration'];
+        if ($registration['enabled']) {
+            $this->assertMcpOAuthRegistration($registration);
+        }
         $entityClass = $config['entity_class'];
 
         $container
@@ -376,6 +400,13 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setArgument('$refreshTokenLifetime', $config['refresh_token_lifetime'])
             ->setArgument('$grantLifetime', $config['grant_lifetime'])
             ->setArgument('$allowedClientHosts', $allowedClientHosts)
+            ->setArgument('$registrationEnabled', $registration['enabled'])
+            ->setArgument('$registrationClientId', (string) $registration['client_id'])
+            ->setArgument('$registrationClientName', $registration['enabled'] ? (string) $registration['client_name'] : '')
+            ->setArgument(
+                '$registrationAllowedRedirectUriPrefixes',
+                $registration['enabled'] ? array_values($registration[self::MCP_OAUTH_REGISTRATION_PREFIXES_OPTION]) : [],
+            )
         ;
 
         $container
@@ -397,17 +428,19 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setArgument('$entityClass', $entityClass)
         ;
 
-        foreach ([McpOAuthSecretFactory::class, McpOAuthParametersFactory::class, McpOAuthRedirectUriChecker::class] as $serviceClass) {
+        foreach ([McpOAuthSecretFactory::class, McpOAuthParametersFactory::class] as $serviceClass) {
             $container->register($serviceClass);
         }
 
         foreach ([
+            McpOAuthRedirectUriChecker::class,
             McpOAuthRedirectUrlFactory::class,
             McpOAuthResponseFactory::class,
             McpOAuthServerMetadataProvider::class,
             McpOAuthAuthorizationRequestAdmMapper::class,
             McpOAuthAuthorizationFacade::class,
             McpOAuthGrantFacade::class,
+            McpOAuthClientRegistrationFacade::class,
             McpOAuthAccessTokenAuthenticator::class,
         ] as $serviceClass) {
             $container
@@ -473,6 +506,25 @@ final class AnzuSystemsAuthExtension extends Extension
                 ->setAutowired(true)
                 ->setAutoconfigured(true)
             ;
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $registration
+     */
+    private function assertMcpOAuthRegistration(array $registration): void
+    {
+        foreach (self::MCP_OAUTH_REGISTRATION_REQUIRED_STRING_OPTIONS as $option) {
+            if (false === is_string($registration[$option]) || StringHelper::isEmpty($registration[$option])) {
+                throw new InvalidArgumentException(sprintf(self::MCP_OAUTH_REGISTRATION_REQUIRED_FORMAT, $option, $option));
+            }
+        }
+        if (empty($registration[self::MCP_OAUTH_REGISTRATION_PREFIXES_OPTION])) {
+            throw new InvalidArgumentException(sprintf(
+                self::MCP_OAUTH_REGISTRATION_REQUIRED_FORMAT,
+                self::MCP_OAUTH_REGISTRATION_PREFIXES_OPTION,
+                self::MCP_OAUTH_REGISTRATION_PREFIXES_OPTION,
+            ));
         }
     }
 }

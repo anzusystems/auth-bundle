@@ -35,5 +35,10 @@ return [
                 'scope_delimiter' => ' ',
             ],
         ],
+        'mcp_oauth' => [
+            'registration' => [
+                'enabled' => false,
+            ],
+        ],
     ],
 ];

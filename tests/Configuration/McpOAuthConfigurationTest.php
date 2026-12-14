@@ -11,6 +11,8 @@ use PHPUnit\Framework\TestCase;
 
 final class McpOAuthConfigurationTest extends TestCase
 {
+    private const string REGISTRATION_CLIENT_ID = 'example-app';
+
     /**
      * @param list<string|null> $allowedClientHosts
      */
@@ -53,11 +55,43 @@ final class McpOAuthConfigurationTest extends TestCase
         yield 'host with spaces and capital letters' => [[' Client.Example.com ']];
     }
 
+    #[DataProvider('registrationClientIdDataProvider')]
+    public function testRegistrationClientId(
+        bool $registrationEnabled,
+        string $registrationClientId,
+        string $clientId,
+        bool $expectedRegistered,
+        bool $expectedNonRotating,
+    ): void {
+        $configuration = $this->createConfiguration(
+            allowedClientHosts: ['client.example.com'],
+            registrationEnabled: $registrationEnabled,
+            registrationClientId: $registrationClientId,
+        );
+
+        self::assertSame($expectedRegistered, $configuration->isRegisteredClientId($clientId));
+        self::assertSame($expectedNonRotating, $configuration->isNonRotatingClientId($clientId));
+    }
+
+    /**
+     * @return iterable<string, array{bool, string, string, bool, bool}>
+     */
+    public static function registrationClientIdDataProvider(): iterable
+    {
+        yield 'enabled registration' => [true, self::REGISTRATION_CLIENT_ID, self::REGISTRATION_CLIENT_ID, true, true];
+        yield 'disabled registration with its client_id' => [false, self::REGISTRATION_CLIENT_ID, self::REGISTRATION_CLIENT_ID, false, true];
+        yield 'without a client_id' => [false, '', '', false, false];
+        yield 'another client_id' => [true, self::REGISTRATION_CLIENT_ID, 'https://client.example.com/oauth/client-metadata', false, false];
+    }
+
     /**
      * @param list<string|null> $allowedClientHosts
      */
-    private function createConfiguration(array $allowedClientHosts): McpOAuthConfiguration
-    {
+    private function createConfiguration(
+        array $allowedClientHosts,
+        bool $registrationEnabled = false,
+        string $registrationClientId = '',
+    ): McpOAuthConfiguration {
         return new McpOAuthConfiguration(
             issuer: 'https://mcp.example.com',
             resourceRoute: '_mcp_endpoint_example',
@@ -67,6 +101,8 @@ final class McpOAuthConfigurationTest extends TestCase
             refreshTokenLifetime: 2_592_000,
             grantLifetime: 7_776_000,
             allowedClientHosts: $allowedClientHosts,
+            registrationEnabled: $registrationEnabled,
+            registrationClientId: $registrationClientId,
         );
     }
 }

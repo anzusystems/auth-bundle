@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Entity;
 
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
@@ -77,6 +78,15 @@ abstract class AbstractMcpOAuthGrant implements IdentifiableInterface, TimeTrack
     #[ORM\Column(type: Types::STRING, length: self::TOKEN_HASH_LENGTH, unique: true, nullable: true, options: ['fixed' => true])]
     protected ?string $previousRefreshTokenHash = null;
 
+    #[ORM\Column(type: Types::STRING, length: McpTokenUtil::SELECTOR_LENGTH, unique: true, nullable: true, options: ['fixed' => true])]
+    protected ?string $selector = null;
+
+    #[ORM\Column(type: Types::STRING, length: self::TOKEN_HASH_LENGTH, nullable: true, options: ['fixed' => true])]
+    protected ?string $accessTokenHash = null;
+
+    #[ORM\Column(type: Types::DATETIME_IMMUTABLE, nullable: true)]
+    protected ?DateTimeImmutable $accessTokenExpiresAt = null;
+
     #[ORM\Column(type: Types::DATETIME_IMMUTABLE)]
     protected DateTimeImmutable $refreshTokenRotatedAt;
 
@@ -105,11 +115,6 @@ abstract class AbstractMcpOAuthGrant implements IdentifiableInterface, TimeTrack
         $this->refreshTokenExpiresAt = AnzuApp::date();
         $this->expiresAt = AnzuApp::date();
         $this->lastUsedAt = AnzuApp::date();
-    }
-
-    public static function hashToken(string $plainToken): string
-    {
-        return hash('sha256', $plainToken);
     }
 
     public function isActive(DateTimeImmutable $now): bool
@@ -258,6 +263,42 @@ abstract class AbstractMcpOAuthGrant implements IdentifiableInterface, TimeTrack
     public function setPreviousRefreshTokenHash(?string $previousRefreshTokenHash): static
     {
         $this->previousRefreshTokenHash = $previousRefreshTokenHash;
+
+        return $this;
+    }
+
+    public function getSelector(): ?string
+    {
+        return $this->selector;
+    }
+
+    public function setSelector(?string $selector): static
+    {
+        $this->selector = $selector;
+
+        return $this;
+    }
+
+    public function getAccessTokenHash(): ?string
+    {
+        return $this->accessTokenHash;
+    }
+
+    public function setAccessTokenHash(?string $accessTokenHash): static
+    {
+        $this->accessTokenHash = $accessTokenHash;
+
+        return $this;
+    }
+
+    public function getAccessTokenExpiresAt(): ?DateTimeImmutable
+    {
+        return $this->accessTokenExpiresAt;
+    }
+
+    public function setAccessTokenExpiresAt(?DateTimeImmutable $accessTokenExpiresAt): static
+    {
+        $this->accessTokenExpiresAt = $accessTokenExpiresAt;
 
         return $this;
     }

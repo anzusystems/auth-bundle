@@ -17,6 +17,7 @@ final readonly class McpOAuthServerMetadataProvider
     public const string ROUTE_AUTHORIZE = 'auth_mcp_oauth_authorize';
     public const string ROUTE_AUTHORIZE_COMPLETE = 'auth_mcp_oauth_authorize_complete';
     public const string ROUTE_TOKEN = 'auth_mcp_oauth_token';
+    public const string ROUTE_REGISTER = 'auth_mcp_oauth_register';
     public const string QUERY_REQUEST = 'request';
     public const string QUERY_APPROVAL = 'approval';
 
@@ -101,6 +102,9 @@ final readonly class McpOAuthServerMetadataProvider
             issuer: $this->provideIssuer(),
             authorizationEndpoint: $this->provideIssuer() . $this->urlGenerator->generate(self::ROUTE_AUTHORIZE),
             tokenEndpoint: $this->provideIssuer() . $this->urlGenerator->generate(self::ROUTE_TOKEN),
+            registrationEndpoint: $this->configuration->registrationEnabled
+                ? $this->provideIssuer() . $this->urlGenerator->generate(self::ROUTE_REGISTER)
+                : null,
         );
     }
 }

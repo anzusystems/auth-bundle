@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Security\Authentication;
 
+use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
+use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
@@ -12,7 +14,6 @@ use DateTimeImmutable;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
-use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Http\Authenticator\AbstractAuthenticator;
 use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
@@ -63,13 +64,14 @@ abstract class AbstractMcpTokenAuthenticator extends AbstractAuthenticator imple
     }
 
     /**
-     * @throws AuthenticationException
+     * A refusal without a stored row is logged within a limit per client IP, so a flood of made-up tokens does not
+     * flood the log too.
      */
-    protected function assertUserEnabled(AnzuUser $user): void
+    protected function isFailureLogged(Request $request, McpTokenFailure $failure, ?McpOAuthRateLimiter $rateLimiter): bool
     {
-        if (false === $user->isEnabled()) {
-            throw new AuthenticationException(sprintf('User (%d) is not active or is disabled!', (int) $user->getId()));
-        }
+        return is_int($failure->tokenId)
+            || null === $rateLimiter
+            || $rateLimiter->isAcceptedForTokenFailureLog($request);
     }
 
     protected function isLastUsedAtOutdated(?DateTimeImmutable $lastUsedAt, DateTimeImmutable $now): bool

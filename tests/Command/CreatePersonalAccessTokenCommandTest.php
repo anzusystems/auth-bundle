@@ -6,9 +6,11 @@ namespace AnzuSystems\AuthBundle\Tests\Command;
 
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use Doctrine\Common\Collections\Collection;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -22,6 +24,7 @@ final class CreatePersonalAccessTokenCommandTest extends AbstractKernelTestCase
     private const string OPTION_WRITE_TOOL = '--write-tool';
     private const string OPTION_READ_TOOL = '--read-tool';
     private const string OPTION_EXPLICIT_READ_TOOL = '--explicit-read-tool';
+    private const string PRINTED_TOKEN_PATTERN = '~\b(anzu_pat_\S+)~';
 
     /**
      * @param array<string, mixed> $options
@@ -48,6 +51,12 @@ final class CreatePersonalAccessTokenCommandTest extends AbstractKernelTestCase
         self::assertSame($expectedWriteTools, $personalAccessToken->getWriteTools());
         self::assertSame($expectedReadTools, $personalAccessToken->getReadTools());
         self::assertSame($expectedExplicitReadTools, $personalAccessToken->getExplicitReadTools());
+        self::assertMatchesRegularExpression(self::PRINTED_TOKEN_PATTERN, $commandTester->getDisplay());
+        preg_match(pattern: self::PRINTED_TOKEN_PATTERN, subject: $commandTester->getDisplay(), matches: $matches);
+        $plainToken = self::getContainer()->get(McpTokenUtil::class)->createPlainTokenFromValue(McpTokenKind::PersonalAccessToken, $matches[1]);
+        self::assertNotNull($plainToken);
+        self::assertFalse($plainToken->isLegacy());
+        self::assertSame($plainToken->selector, $personalAccessToken->getSelector());
     }
 
     /**

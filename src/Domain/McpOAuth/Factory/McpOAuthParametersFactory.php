@@ -18,10 +18,7 @@ final readonly class McpOAuthParametersFactory
 
     public function createFromQueryString(string $queryString): McpOAuthParameters
     {
-        $values = HeaderUtils::parseQuery(query: $queryString, ignoreBrackets: true);
-        unset($values[self::EMPTY_PAIR_NAME]);
-
-        return new McpOAuthParameters($values);
+        return new McpOAuthParameters($this->parseQueryString($queryString));
     }
 
     /**
@@ -33,6 +30,20 @@ final readonly class McpOAuthParametersFactory
             throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_REQUEST);
         }
 
-        return $request->getContent() |> $this->createFromQueryString(...);
+        return new McpOAuthParameters(
+            values: $this->parseQueryString($request->getContent()),
+            clientIp: $request->getClientIp(),
+        );
+    }
+
+    /**
+     * @return array<string, list<string>>
+     */
+    private function parseQueryString(string $queryString): array
+    {
+        $values = HeaderUtils::parseQuery(query: $queryString, ignoreBrackets: true);
+        unset($values[self::EMPTY_PAIR_NAME]);
+
+        return $values;
     }
 }

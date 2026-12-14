@@ -63,10 +63,10 @@ final class McpOAuthMetadataControllerTest extends AbstractControllerTestCase
                 'scopes_supported' => [AbstractMcpOAuthGrant::SCOPE],
                 'client_id_metadata_document_supported' => true,
                 'authorization_response_iss_parameter_supported' => true,
+                'registration_endpoint' => McpOAuthTestConfiguration::REGISTER_URI,
             ],
             $response,
         );
-        self::assertArrayNotHasKey('registration_endpoint', $response);
     }
 
     #[DataProvider('notFoundDataProvider')]

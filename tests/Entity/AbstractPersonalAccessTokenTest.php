@@ -11,16 +11,6 @@ use PHPUnit\Framework\TestCase;
 
 final class AbstractPersonalAccessTokenTest extends TestCase
 {
-    public function testHashTokenProducesDeterministicSha256(): void
-    {
-        $plainToken = AbstractPersonalAccessToken::TOKEN_PREFIX . str_repeat('a', 64);
-        $hash = AbstractPersonalAccessToken::hashToken($plainToken);
-
-        self::assertSame(AbstractPersonalAccessToken::TOKEN_HASH_LENGTH, strlen($hash));
-        self::assertSame(hash('sha256', $plainToken), $hash);
-        self::assertSame($hash, AbstractPersonalAccessToken::hashToken($plainToken));
-    }
-
     public function testNewTokenIsNotRevokedIsReadOnlyAndHasDefaultExpiry(): void
     {
         $personalAccessToken = new PersonalAccessToken();

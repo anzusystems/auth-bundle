@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Store;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationRequestDto;
+use AnzuSystems\AuthBundle\Model\Enum\McpHmacPurpose;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Traits\SerializerAwareTrait;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use Redis;
@@ -15,13 +17,14 @@ final class McpOAuthAuthorizationRequestStore
     use SerializerAwareTrait;
 
     public const int LIFETIME_SECONDS = 600;
+    public const string KEY_PREFIX = 'mcp_oauth_request:';
 
-    private const string KEY_PREFIX = 'mcp_oauth_request:';
     private const string DECISION_KEY_PREFIX = 'mcp_oauth_request_decision:';
     private const string DECISION_CLAIMED = '1';
 
     public function __construct(
         private readonly Redis $redis,
+        private readonly McpTokenUtil $tokenUtil,
     ) {
     }
 
@@ -31,6 +34,7 @@ final class McpOAuthAuthorizationRequestStore
      */
     public function create(McpOAuthAuthorizationRequestDto $request): void
     {
+        $request->signature = $this->createSignature($request);
         $this->redis->set(
             key: self::KEY_PREFIX . $request->requestId,
             value: $this->serializer->serialize($request),
@@ -69,6 +73,8 @@ final class McpOAuthAuthorizationRequestStore
      */
     public function updateDecision(McpOAuthAuthorizationRequestDto $request): bool
     {
+        $request->signature = $this->createSignature($request);
+
         return true === $this->redis->set(
             key: self::KEY_PREFIX . $request->requestId,
             value: $this->serializer->serialize($request),
@@ -101,7 +107,40 @@ final class McpOAuthAuthorizationRequestStore
         if (false === is_string($value)) {
             return null;
         }
+        $request = $this->serializer->deserialize($value, McpOAuthAuthorizationRequestDto::class);
+        $signature = $request->signature;
+        if (false === $this->tokenUtil->isRecordSignatureMatching(
+            signature: $signature,
+            purpose: McpHmacPurpose::AuthorizationRequestRecord,
+            secret: $request->requestId,
+            payload: $this->serializePayload($request),
+        )) {
+            return null;
+        }
+        $request->signature = $signature;
 
-        return $this->serializer->deserialize($value, McpOAuthAuthorizationRequestDto::class);
+        return $request;
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    private function createSignature(McpOAuthAuthorizationRequestDto $request): string
+    {
+        return $this->tokenUtil->createRecordSignature(
+            purpose: McpHmacPurpose::AuthorizationRequestRecord,
+            secret: $request->requestId,
+            payload: $this->serializePayload($request),
+        );
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    private function serializePayload(McpOAuthAuthorizationRequestDto $request): string
+    {
+        $request->signature = null;
+
+        return $this->serializer->serialize($request);
     }
 }

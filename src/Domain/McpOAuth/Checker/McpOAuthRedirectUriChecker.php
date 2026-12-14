@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Checker;
 
+use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthClientMetadataDto;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 
@@ -12,6 +13,8 @@ final readonly class McpOAuthRedirectUriChecker
     public const string SCHEME_HTTPS = 'https';
     public const string SCHEME_HTTP = 'http';
     public const array LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+    // One segment after the prefix: no "/", ".", "?", "%" or "#", so the address cannot leave the path of the prefix.
+    public const string REGISTERED_CLIENT_SEGMENT_PATTERN = '~^[A-Za-z0-9_-]{1,128}\z~';
 
     private const string FRAGMENT_SEPARATOR = '#';
     private const string USERINFO_SEPARATOR = '@';
@@ -20,16 +23,29 @@ final readonly class McpOAuthRedirectUriChecker
     // parse_url() reads ":12ab" or ":+12" as a port; a port above 65535 already fails parse_url().
     private const string LOOPBACK_AUTHORITY_PATTERN = '~^http://(?:\[[^\]]+\]|[^/?:]+)(?::[1-9][0-9]{0,4})?(?:[/?]|$)~i';
 
+    public function __construct(
+        private McpOAuthConfiguration $configuration,
+    ) {
+    }
+
     public function isRegistered(McpOAuthClientMetadataDto $client, string $redirectUri): bool
     {
         if (false === $this->isAcceptable($redirectUri)) {
             return false;
+        }
+        if ($this->configuration->isRegisteredClientId($client->clientId)) {
+            return $this->isRegisteredClientRedirectUri($redirectUri);
         }
 
         return array_any(
             $client->redirectUris,
             fn (mixed $registeredUri): bool => is_string($registeredUri) && $this->isSame($registeredUri, $redirectUri),
         );
+    }
+
+    public function isAllowedForRegistration(string $redirectUri): bool
+    {
+        return $this->isAcceptable($redirectUri) && $this->isRegisteredClientRedirectUri($redirectUri);
     }
 
     public function isLoopback(string $redirectUri): bool
@@ -58,6 +74,15 @@ final readonly class McpOAuthRedirectUriChecker
         }
 
         return StringHelper::isSame(strtolower($scheme), self::SCHEME_HTTPS);
+    }
+
+    private function isRegisteredClientRedirectUri(string $redirectUri): bool
+    {
+        return array_any(
+            $this->configuration->registrationAllowedRedirectUriPrefixes,
+            static fn (string $prefix): bool => str_starts_with($redirectUri, $prefix)
+                && 1 === preg_match(self::REGISTERED_CLIENT_SEGMENT_PATTERN, substr($redirectUri, strlen($prefix))),
+        );
     }
 
     private function isSame(string $registeredUri, string $redirectUri): bool

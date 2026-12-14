@@ -17,6 +17,9 @@ final class McpOAuthAuthorizationRequestDto
     public ?string $approvalHash = null;
 
     #[Serialize]
+    public ?string $signature = null;
+
+    #[Serialize]
     public ?int $userId = null;
 
     #[Serialize]

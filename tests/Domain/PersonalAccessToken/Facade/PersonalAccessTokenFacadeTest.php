@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\PersonalAccessToken\Facade;
 
+use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Mcp\McpToolDefinitions;
@@ -34,8 +38,11 @@ final class PersonalAccessTokenFacadeTest extends TestCase
     private const string WRITE_TOOL = 'example_write';
     private const string READ_TOOL = 'example_read';
     private const string GRANTED_PERMISSION = 'example_granted';
+    private const string TOKEN_HASH_KEY = 'example-token-hash-key-of-at-least-sixty-four-characters-0123456789';
+    private const string NEW_TOKEN_PATTERN = '~^anzu_pat_([0-9a-f]{16})_[0-9a-f]{64}\z~';
 
     private PersonalAccessTokenFacade $facade;
+    private McpTokenUtil $tokenUtil;
     private ?object $persistedEntity = null;
 
     public static function setUpBeforeClass(): void
@@ -85,6 +92,11 @@ final class PersonalAccessTokenFacadeTest extends TestCase
             self::READ_TOOL => new McpToolDefinition(permission: self::GRANTED_PERMISSION, readOnly: true),
             self::WRITE_TOOL => new McpToolDefinition(permission: self::GRANTED_PERMISSION),
         ]);
+        $tokenConfiguration = new McpTokenConfiguration(
+            configuredTokenHashKey: self::TOKEN_HASH_KEY,
+            configuredTokenFormat: McpTokenFormat::New->value,
+        );
+        $this->tokenUtil = new McpTokenUtil($tokenConfiguration);
         $this->facade = new PersonalAccessTokenFacade(
             validator: new Validator($innerValidator),
             manager: $manager,
@@ -94,6 +106,8 @@ final class PersonalAccessTokenFacadeTest extends TestCase
                 toolDefinitions: $toolDefinitions,
             ),
             grantableToolsValidator: new PersonalAccessTokenGrantableToolsValidator(),
+            tokenUtil: $this->tokenUtil,
+            tokenConfiguration: $tokenConfiguration,
             entityClass: PersonalAccessToken::class,
         );
         $this->persistedEntity = null;
@@ -106,11 +120,12 @@ final class PersonalAccessTokenFacadeTest extends TestCase
         $result = $this->facade->create($user, 'test-token');
 
         self::assertStringStartsWith(AbstractPersonalAccessToken::TOKEN_PREFIX, $result->token);
-        self::assertMatchesRegularExpression(
-            sprintf('~^[0-9a-f]{%d}$~', PersonalAccessTokenFacade::TOKEN_BYTES_LENGTH * 2),
-            substr($result->token, strlen(AbstractPersonalAccessToken::TOKEN_PREFIX)),
-        );
-        self::assertSame(AbstractPersonalAccessToken::hashToken($result->token), $result->personalAccessToken->getTokenHash());
+        self::assertMatchesRegularExpression(self::NEW_TOKEN_PATTERN, $result->token);
+        preg_match(pattern: self::NEW_TOKEN_PATTERN, subject: $result->token, matches: $matches);
+        self::assertSame($matches[1], $result->personalAccessToken->getSelector());
+        $plainToken = $this->tokenUtil->createPlainTokenFromValue(McpTokenKind::PersonalAccessToken, $result->token);
+        self::assertNotNull($plainToken);
+        self::assertSame($this->tokenUtil->createTokenHash($plainToken, self::USER_ID), $result->personalAccessToken->getTokenHash());
         self::assertSame('test-token', $result->personalAccessToken->getName());
         self::assertSame($user, $result->personalAccessToken->getUser());
         self::assertSame([], $result->personalAccessToken->getWriteTools());

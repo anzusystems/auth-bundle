@@ -26,7 +26,8 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestSto
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthCodeStore;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
-use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Model\Enum\McpHmacPurpose;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Validator\Validator;
@@ -57,6 +58,7 @@ final readonly class McpOAuthAuthorizationFacade
         private PersonalAccessTokenToolResolver $toolResolver,
         private PersonalAccessTokenGrantableToolsValidator $grantableToolsValidator,
         private Validator $validator,
+        private McpTokenUtil $tokenUtil,
     ) {
     }
 
@@ -98,7 +100,7 @@ final readonly class McpOAuthAuthorizationFacade
                 redirectUri: $redirectUri,
                 codeChallenge: (string) $parameters->findOne(McpOAuthParameters::CODE_CHALLENGE),
                 resource: $this->metadataProvider->provideResource(),
-                browserBindingHash: AbstractMcpOAuthGrant::hashToken($browserBinding),
+                browserBindingHash: $this->tokenUtil->createHmac(McpHmacPurpose::BrowserBinding, $browserBinding),
                 expiresAt: AnzuApp::date()->modify(sprintf('+%d seconds', McpOAuthAuthorizationRequestStore::LIFETIME_SECONDS)),
                 state: $state,
             ));
@@ -180,7 +182,7 @@ final readonly class McpOAuthAuthorizationFacade
         $code = $this->secretFactory->createCode();
         try {
             $this->codeStore->create(
-                codeHash: AbstractMcpOAuthGrant::hashToken($code),
+                plainCode: $code,
                 code: new McpOAuthCodeDto(
                     clientId: $request->clientId,
                     clientName: $request->clientName,
@@ -215,8 +217,8 @@ final readonly class McpOAuthAuthorizationFacade
         }
         $approvalHash = $request->approvalHash;
         if (null === $approvalHash
-            || false === $this->isSecretMatching($request->browserBindingHash, $browserBinding)
-            || false === $this->isSecretMatching($approvalHash, $approval)
+            || false === $this->tokenUtil->isHmacMatching(expectedHash: $request->browserBindingHash, purpose: McpHmacPurpose::BrowserBinding, value: $browserBinding)
+            || false === $this->tokenUtil->isHmacMatching(expectedHash: $approvalHash, purpose: McpHmacPurpose::Approval, value: $approval)
         ) {
             // A guess that brings a secret gets no second try; a prefetch or a tab without any secret leaves the
             // request to the browser that started it.
@@ -285,7 +287,7 @@ final readonly class McpOAuthAuthorizationFacade
     private function storeDecision(McpOAuthAuthorizationRequestDto $request): McpOAuthConsentResultDto
     {
         $approval = $this->secretFactory->createApproval();
-        $request->approvalHash = AbstractMcpOAuthGrant::hashToken($approval);
+        $request->approvalHash = $this->tokenUtil->createHmac(McpHmacPurpose::Approval, $approval);
         if (false === $this->requestStore->updateDecision($request)) {
             throw new NotFoundHttpException();
         }
@@ -293,10 +295,5 @@ final readonly class McpOAuthAuthorizationFacade
         return new McpOAuthConsentResultDto(
             $this->metadataProvider->provideAuthorizationCompleteUrl(requestId: $request->requestId, approval: $approval),
         );
-    }
-
-    private function isSecretMatching(string $expectedHash, ?string $secret): bool
-    {
-        return is_string($secret) && hash_equals($expectedHash, AbstractMcpOAuthGrant::hashToken($secret));
     }
 }

@@ -23,17 +23,42 @@ final class McpOAuthGrantManager extends AbstractManager
 
     public function rotateRefreshToken(
         AbstractMcpOAuthGrant $grant,
+        ?string $selector,
         string $refreshTokenHash,
         DateTimeImmutable $refreshTokenExpiresAt,
+        ?string $accessTokenHash,
+        ?DateTimeImmutable $accessTokenExpiresAt,
         bool $flush = true,
     ): AbstractMcpOAuthGrant {
         $this->trackModification($grant);
         $grant
+            ->setSelector($selector)
             ->setPreviousRefreshTokenHash($grant->getRefreshTokenHash())
             ->setRefreshTokenHash($refreshTokenHash)
             ->setRefreshTokenRotatedAt(AnzuApp::date())
             ->setLastUsedAt(AnzuApp::date())
             ->setRefreshTokenExpiresAt($refreshTokenExpiresAt)
+            ->setAccessTokenHash($accessTokenHash)
+            ->setAccessTokenExpiresAt($accessTokenExpiresAt)
+        ;
+        $this->flush($flush);
+
+        return $grant;
+    }
+
+    public function extendRefreshToken(
+        AbstractMcpOAuthGrant $grant,
+        DateTimeImmutable $refreshTokenExpiresAt,
+        string $accessTokenHash,
+        DateTimeImmutable $accessTokenExpiresAt,
+        bool $flush = true,
+    ): AbstractMcpOAuthGrant {
+        $this->trackModification($grant);
+        $grant
+            ->setLastUsedAt(AnzuApp::date())
+            ->setRefreshTokenExpiresAt($refreshTokenExpiresAt)
+            ->setAccessTokenHash($accessTokenHash)
+            ->setAccessTokenExpiresAt($accessTokenExpiresAt)
         ;
         $this->flush($flush);
 

@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Controller\Api;
 
+use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthPageException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRateLimitException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRedirectException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRegistrationException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthClientRegistrationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthParametersFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
@@ -34,6 +37,7 @@ final class McpOAuthServerController extends AbstractAnzuApiController
 {
     private const string QUERY_STRING = 'QUERY_STRING';
     private const string LOG_MESSAGE_TOKEN_FAILED = 'MCP OAuth token request failed.';
+    private const string LOG_MESSAGE_REGISTRATION_FAILED = 'MCP OAuth client registration failed.';
 
     public function __construct(
         private readonly McpHostChecker $mcpHostChecker,
@@ -44,6 +48,8 @@ final class McpOAuthServerController extends AbstractAnzuApiController
         private readonly McpOAuthResponseFactory $responseFactory,
         private readonly McpOAuthRateLimiter $rateLimiter,
         private readonly LoggerInterface $logger,
+        private readonly McpOAuthClientRegistrationFacade $registrationFacade,
+        private readonly McpOAuthConfiguration $configuration,
     ) {
     }
 
@@ -162,6 +168,35 @@ final class McpOAuthServerController extends AbstractAnzuApiController
         } catch (Throwable $exception) {
             // The exception listener of the application would log the request body with the refresh token and verifier.
             $this->logger->error(self::LOG_MESSAGE_TOKEN_FAILED, ['exception' => $exception]);
+
+            return $this->responseFactory->createServerErrorResponse();
+        }
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    #[Route('/oauth/register', name: McpOAuthServerMetadataProvider::ROUTE_REGISTER, methods: [Request::METHOD_POST])]
+    public function register(Request $request): JsonResponse
+    {
+        AuditLogResourceHelper::excludeFromAuditLogs($request);
+        $this->denyUnlessMcpHost($request);
+        if (false === $this->configuration->registrationEnabled) {
+            throw $this->createNotFoundException();
+        }
+        try {
+            $this->rateLimiter->consume($request);
+
+            return $this->registrationFacade->register(
+                contentType: $request->headers->get('Content-Type'),
+                content: $request->getContent(),
+            ) |> $this->responseFactory->createRegistrationResponse(...);
+        } catch (McpOAuthRateLimitException $exception) {
+            return $this->responseFactory->createTokenRateLimitResponse($exception);
+        } catch (McpOAuthRegistrationException $exception) {
+            return $this->responseFactory->createRegistrationErrorResponse($exception);
+        } catch (Throwable $exception) {
+            $this->logger->error(self::LOG_MESSAGE_REGISTRATION_FAILED, ['exception' => $exception]);
 
             return $this->responseFactory->createServerErrorResponse();
         }

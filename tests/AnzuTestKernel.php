@@ -23,6 +23,7 @@ final class AnzuTestKernel extends AnzuKernel
      * "test" logs in by JSON credentials, this one by OAuth2.
      */
     public const string ENVIRONMENT_OAUTH2 = 'test_oauth2';
+    public const string ENVIRONMENT_OLD_TOKEN_FORMAT = 'test_old_token_format';
 
     public function registerBundles(): iterable
     {

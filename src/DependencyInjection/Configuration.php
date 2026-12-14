@@ -11,6 +11,7 @@ use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Model\Enum\AuthType;
 use AnzuSystems\AuthBundle\Model\Enum\JwtAlgorithm;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Model\SsoUserDto;
 use Exception;
 use Symfony\Component\Config\Definition\Builder\NodeDefinition;
@@ -52,6 +53,16 @@ final class Configuration implements ConfigurationInterface
                         ->ifTrue(static fn (?string $entityClass): bool => is_string($entityClass) && false === is_a($entityClass, AbstractPersonalAccessToken::class, true))
                         ->thenInvalid('Invalid personal_access_token entity_class "%s".')
                     ->end()
+                ->end()
+                // No enumNode, validate() or cannotBeEmpty(): an env placeholder reaches them as "" and would fail the
+                // build of the container. McpTokenConfiguration checks both options when a token is created or verified.
+                ->scalarNode('token_hash_key')
+                    ->defaultValue('')
+                    ->info('Secret of at least 64 characters, the same for every process, e.g. %env(AUTH_TOKEN_HASH_KEY)%; checked when a token is created or verified.')
+                ->end()
+                ->scalarNode('token_format')
+                    ->defaultValue(McpTokenFormat::Default->value)
+                    ->info('old or new; checked when a token is created or verified.')
                 ->end()
             ->end()
         ;
@@ -98,7 +109,7 @@ final class Configuration implements ConfigurationInterface
                 ->end()
                 ->scalarNode('rate_limiter')
                     ->defaultNull()
-                    ->info('Service id of a rate limiter factory, e.g. limiter.mcp_oauth; consumed per client IP by /oauth/authorize, /oauth/authorize/complete and /oauth/token.')
+                    ->info('Service id of a rate limiter factory, e.g. limiter.mcp_oauth; consumed per client IP by /oauth/authorize, /oauth/authorize/complete, /oauth/token and /oauth/register.')
                 ->end()
                 ->integerNode('access_token_lifetime')
                     ->defaultValue(3_600)
@@ -127,6 +138,34 @@ final class Configuration implements ConfigurationInterface
                         ->scalarNode('http_client')
                             ->defaultValue('http_client')
                             ->cannotBeEmpty()
+                        ->end()
+                    ->end()
+                ->end()
+                ->arrayNode('registration')
+                    ->canBeEnabled()
+                    ->children()
+                        ->scalarNode('client_id')
+                            ->defaultNull()
+                            ->info('Fixed client_id returned by /oauth/register; not a URL.')
+                            ->validate()
+                                ->ifTrue(static fn (?string $clientId): bool => is_string($clientId) && false === McpOAuthConfiguration::isRegistrationClientIdValid($clientId))
+                                ->thenInvalid('The mcp_oauth registration client_id "%s" must have at most 255 characters and no ":" or "/".')
+                            ->end()
+                        ->end()
+                        ->scalarNode('client_name')
+                            ->defaultNull()
+                            ->validate()
+                                ->ifTrue(static fn (?string $clientName): bool => is_string($clientName) && mb_strlen($clientName) > AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH)
+                                ->thenInvalid('The mcp_oauth registration client_name "%s" is longer than 255 characters.')
+                            ->end()
+                        ->end()
+                        ->arrayNode('allowed_redirect_uri_prefixes')
+                            ->scalarPrototype()
+                                ->validate()
+                                    ->ifTrue(static fn (string $prefix): bool => 1 !== preg_match(McpOAuthConfiguration::REGISTRATION_REDIRECT_URI_PREFIX_PATTERN, $prefix))
+                                    ->thenInvalid('The mcp_oauth registration redirect URI prefix "%s" must be https, with a host, "/" right after it and a path of letters, digits and "._~/-".')
+                                ->end()
+                            ->end()
                         ->end()
                     ->end()
                 ->end()

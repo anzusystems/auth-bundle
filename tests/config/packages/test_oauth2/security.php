@@ -23,6 +23,10 @@ return [
                 'pattern' => '^/auth/',
                 'security' => false,
             ],
+            'mcp_oauth' => [
+                'pattern' => ['^/oauth/', '^/\.well-known/oauth-'],
+                'security' => false,
+            ],
             'token_api' => [
                 'pattern' => '^/token-api/',
                 'stateless' => true,

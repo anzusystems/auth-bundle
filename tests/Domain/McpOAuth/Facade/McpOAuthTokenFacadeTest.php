@@ -17,19 +17,24 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthCodeStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\Contracts\AnzuApp;
 use Doctrine\DBAL\Connection;
+use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Redis;
 
 final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
 {
     use LogAssertionsTrait;
 
-    private const string CODE = 'example-code';
+    private const int CODE_BYTES = 32;
 
     protected function setUp(): void
     {
@@ -38,12 +43,11 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
         $this->getEntityManager()->clear();
     }
 
-    public function testConcurrentRotationKeepsTheGrant(): void
+    #[DataProvider('concurrentRefreshDataProvider')]
+    public function testConcurrentRefreshKeepsTheGrant(string $clientId, string $redirectUri, string $expectedError): void
     {
-        $tokens = $this->exchangeCode();
-        $grant = AbstractMcpOAuthGrant::hashToken($tokens->refreshToken)
-            |> $this->getGrantRepository()->findOneByRefreshTokenHash(...);
-        self::assertInstanceOf(AbstractMcpOAuthGrant::class, $grant);
+        $tokens = $this->exchangeCode(clientId: $clientId, redirectUri: $redirectUri);
+        $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
         $grantId = (int) $grant->getId();
         $this->getDbalConnection()->update(
             table: McpOAuthTestConfiguration::GRANT_TABLE,
@@ -56,11 +60,11 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
             $this->getFacade()->issue(new McpOAuthParameters([
                 McpOAuthParameters::GRANT_TYPE => [McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_REFRESH_TOKEN],
                 McpOAuthParameters::REFRESH_TOKEN => [$tokens->refreshToken],
-                McpOAuthParameters::CLIENT_ID => [McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID],
+                McpOAuthParameters::CLIENT_ID => [$clientId],
             ]));
             self::fail('Expected ' . McpOAuthTokenException::class);
         } catch (McpOAuthTokenException $exception) {
-            self::assertSame(McpOAuthException::ERROR_INVALID_GRANT, $exception->error);
+            self::assertSame($expectedError, $exception->error);
         } finally {
             self::getContainer()->get('doctrine')->resetManager();
         }
@@ -74,14 +78,34 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
             ),
             [$grantId],
         );
-        self::assertSame(AbstractMcpOAuthGrant::hashToken($tokens->refreshToken), $storedGrant[McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_HASH] ?? null);
+        self::assertSame(
+            $this->createTokenHash(plainToken: $tokens->refreshToken, kind: McpTokenKind::RefreshToken),
+            $storedGrant[McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_HASH] ?? null,
+        );
         self::assertNull($storedGrant[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT] ?? null);
         self::assertSame($accessTokenCount, $this->countAccessTokens());
         $this->assertInfoLoggedOnce(McpOAuthTokenFacade::LOG_MESSAGE_REFRESH_RACE_LOST, [
             'userId' => UserFixtures::TOKEN_MANAGER_ID,
-            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            'clientId' => $clientId,
             'grantId' => $grantId,
         ]);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function concurrentRefreshDataProvider(): iterable
+    {
+        yield 'rotation' => [
+            McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI,
+            McpOAuthException::ERROR_INVALID_GRANT,
+        ];
+        yield 'extension of the registered client' => [
+            McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
+            McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
+            McpOAuthException::ERROR_TEMPORARILY_UNAVAILABLE,
+        ];
     }
 
     public function testAccessTokenLivesForTheConfiguredLifetime(): void
@@ -91,19 +115,24 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
         $tokens = $this->exchangeCode();
 
         self::assertSame($lifetime, $tokens->expiresIn);
-        $ttl = $this->getRedis()->ttl(McpOAuthAccessTokenStore::KEY_PREFIX . AbstractMcpOAuthGrant::hashToken($tokens->accessToken));
-        self::assertEqualsWithDelta($lifetime, $ttl, 5);
+        self::assertEqualsWithDelta(
+            AnzuApp::date()->getTimestamp() + $lifetime,
+            $this->findGrantByRefreshToken($tokens->refreshToken)->getAccessTokenExpiresAt()?->getTimestamp(),
+            5,
+        );
     }
 
-    private function exchangeCode(): McpOAuthTokenResponseDto
-    {
-        $code = self::CODE . (random_bytes(8) |> bin2hex(...));
+    private function exchangeCode(
+        string $clientId = McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+        string $redirectUri = McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI,
+    ): McpOAuthTokenResponseDto {
+        $code = random_bytes(self::CODE_BYTES) |> bin2hex(...);
         self::getContainer()->get(McpOAuthCodeStore::class)->create(
-            codeHash: AbstractMcpOAuthGrant::hashToken($code),
+            plainCode: $code,
             code: new McpOAuthCodeDto(
-                clientId: McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+                clientId: $clientId,
                 clientName: McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_NAME,
-                redirectUri: McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI,
+                redirectUri: $redirectUri,
                 codeChallenge: McpOAuthTestConfiguration::createCodeChallenge(McpOAuthTestConfiguration::CODE_VERIFIER),
                 resource: McpOAuthTestConfiguration::RESOURCE,
                 userId: UserFixtures::TOKEN_MANAGER_ID,
@@ -114,10 +143,27 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
         return $this->getFacade()->issue(new McpOAuthParameters([
             McpOAuthParameters::GRANT_TYPE => [McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_AUTHORIZATION_CODE],
             McpOAuthParameters::CODE => [$code],
-            McpOAuthParameters::REDIRECT_URI => [McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI],
-            McpOAuthParameters::CLIENT_ID => [McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID],
+            McpOAuthParameters::REDIRECT_URI => [$redirectUri],
+            McpOAuthParameters::CLIENT_ID => [$clientId],
             McpOAuthParameters::CODE_VERIFIER => [McpOAuthTestConfiguration::CODE_VERIFIER],
         ]));
+    }
+
+    private function findGrantByRefreshToken(string $refreshToken): AbstractMcpOAuthGrant
+    {
+        $selector = $this->getTokenUtil()->createPlainTokenFromValue(McpTokenKind::RefreshToken, $refreshToken)?->selector
+            ?? throw new LogicException('The refresh token is not of the new format.');
+
+        return $this->getGrantRepository()->findOneBySelector($selector)
+            ?? throw new LogicException('No grant holds the refresh token.');
+    }
+
+    private function createTokenHash(string $plainToken, McpTokenKind $kind): string
+    {
+        $token = $this->getTokenUtil()->createPlainTokenFromValue($kind, $plainToken)
+            ?? throw new LogicException('The token has no known format.');
+
+        return $this->getTokenUtil()->createTokenHash($token, UserFixtures::TOKEN_MANAGER_ID);
     }
 
     private function countAccessTokens(): int
@@ -138,6 +184,11 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
     private function getDbalConnection(): Connection
     {
         return self::getContainer()->get('doctrine.dbal.default_connection');
+    }
+
+    private function getTokenUtil(): McpTokenUtil
+    {
+        return self::getContainer()->get(McpTokenUtil::class);
     }
 
     private function getRedis(): Redis

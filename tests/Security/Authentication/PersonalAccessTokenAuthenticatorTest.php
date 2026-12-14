@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Security\Authentication;
 
+use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
@@ -21,6 +24,7 @@ use Doctrine\ORM\Query;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
@@ -37,6 +41,7 @@ final class PersonalAccessTokenAuthenticatorTest extends TestCase
     private const string READ_TOOL = 'example_read';
     private const string EXPLICIT_READ_TOOL = 'example_explicit_read';
     private const string WRITE_TOOL = 'example_write';
+    private const string TOKEN_HASH_KEY = 'example-token-hash-key-of-at-least-sixty-four-characters-0123456789';
 
     private PersonalAccessTokenAuthenticator $authenticator;
     private ?AbstractPersonalAccessToken $storedToken = null;
@@ -80,8 +85,13 @@ final class PersonalAccessTokenAuthenticatorTest extends TestCase
         $manager->setCurrentAnzuUserProvider($this->createStub(CurrentAnzuUserProvider::class));
 
         $this->authenticator = new PersonalAccessTokenAuthenticator(
-            new PersonalAccessTokenRepository($registry, PersonalAccessToken::class),
-            $manager,
+            personalAccessTokenRepo: new PersonalAccessTokenRepository($registry, PersonalAccessToken::class),
+            personalAccessTokenManager: $manager,
+            tokenUtil: new McpTokenUtil(new McpTokenConfiguration(
+                configuredTokenHashKey: self::TOKEN_HASH_KEY,
+                configuredTokenFormat: McpTokenFormat::New->value,
+            )),
+            logger: new NullLogger(),
         );
         $this->storedToken = null;
     }

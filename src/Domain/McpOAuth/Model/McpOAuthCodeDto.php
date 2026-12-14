@@ -6,23 +6,26 @@ namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Model;
 
 use AnzuSystems\SerializerBundle\Attributes\Serialize;
 
-final readonly class McpOAuthCodeDto
+final class McpOAuthCodeDto
 {
+    #[Serialize]
+    public ?string $signature = null;
+
     public function __construct(
         #[Serialize]
-        public string $clientId,
+        public readonly string $clientId,
         #[Serialize]
-        public string $clientName,
+        public readonly string $clientName,
         #[Serialize]
-        public string $redirectUri,
+        public readonly string $redirectUri,
         #[Serialize]
-        public string $codeChallenge,
+        public readonly string $codeChallenge,
         #[Serialize]
-        public string $resource,
+        public readonly string $resource,
         #[Serialize]
-        public int $userId,
+        public readonly int $userId,
         #[Serialize]
-        public McpOAuthConsentDto $tools,
+        public readonly McpOAuthConsentDto $tools,
     ) {
     }
 }

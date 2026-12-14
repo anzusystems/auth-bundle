@@ -10,6 +10,7 @@ use AnzuSystems\AuthBundle\Command\NotifyExpiringPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\RevokePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\UpdatePersonalAccessTokenToolsCommand;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
 use AnzuSystems\AuthBundle\Contracts\PersonalAccessTokenExpiryNotifierInterface;
 use AnzuSystems\AuthBundle\Controller\Api\McpOAuthAuthorizationRequestController;
@@ -18,6 +19,7 @@ use AnzuSystems\AuthBundle\Controller\Api\McpOAuthServerController;
 use AnzuSystems\AuthBundle\DependencyInjection\AnzuSystemsAuthExtension;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\Handler\McpOAuthRequestDecidedExceptionHandler;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthClientRegistrationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
@@ -48,6 +50,7 @@ use AnzuSystems\AuthBundle\Security\PersonalAccessTokenToolScopeProvider;
 use AnzuSystems\AuthBundle\Security\Voter\McpVoter;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\McpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScopeProviderInterface;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -76,6 +79,18 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
             'allowed_hosts' => ['client.example.com'],
         ],
     ];
+    private const string REGISTRATION_CLIENT_ID = 'example-app';
+    private const string REGISTRATION_CLIENT_NAME = 'Example App';
+    private const string REGISTRATION_PREFIX = 'https://redirect.example.com/r/app-';
+    private const array REGISTRATION_CONFIG = [
+        'enabled' => true,
+        'client_id' => self::REGISTRATION_CLIENT_ID,
+        'client_name' => self::REGISTRATION_CLIENT_NAME,
+        'allowed_redirect_uri_prefixes' => [self::REGISTRATION_PREFIX],
+    ];
+    private const string ENV_TOKEN_HASH_KEY = '%env(AUTH_TOKEN_HASH_KEY)%';
+    private const string ENV_TOKEN_FORMAT = '%env(AUTH_TOKEN_FORMAT)%';
+    private const string ENV_PLACEHOLDER_FORMAT = '%%env(%s)%%';
 
     private ?ContainerBuilder $configuration;
 
@@ -159,6 +174,34 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
 
         $facadeArguments = $this->configuration->getDefinition(PersonalAccessTokenFacade::class)->getArguments();
         self::assertSame(PersonalAccessToken::class, $facadeArguments['$entityClass']);
+
+        $this->assertHasDefinition(McpTokenConfiguration::class);
+        $this->assertHasDefinition(McpTokenUtil::class);
+        $tokenConfigurationArguments = $this->configuration->getDefinition(McpTokenConfiguration::class)->getArguments();
+        self::assertSame('', $tokenConfigurationArguments['$configuredTokenHashKey']);
+        self::assertSame('new', $tokenConfigurationArguments['$configuredTokenFormat']);
+    }
+
+    public function testTokenOptionsTakeEnvPlaceholders(): void
+    {
+        $this->configuration = new ContainerBuilder();
+        $config = $this->getEmptyConfig();
+        $config['personal_access_token'] = [
+            'token_hash_key' => self::ENV_TOKEN_HASH_KEY,
+            'token_format' => self::ENV_TOKEN_FORMAT,
+        ] + self::PERSONAL_ACCESS_TOKEN_CONFIG;
+
+        new AnzuSystemsAuthExtension()->load([$config], $this->configuration);
+
+        $tokenConfigurationArguments = $this->configuration->getDefinition(McpTokenConfiguration::class)->getArguments();
+        self::assertSame(
+            self::ENV_TOKEN_HASH_KEY,
+            $this->configuration->resolveEnvPlaceholders($tokenConfigurationArguments['$configuredTokenHashKey'], self::ENV_PLACEHOLDER_FORMAT),
+        );
+        self::assertSame(
+            self::ENV_TOKEN_FORMAT,
+            $this->configuration->resolveEnvPlaceholders($tokenConfigurationArguments['$configuredTokenFormat'], self::ENV_PLACEHOLDER_FORMAT),
+        );
     }
 
     public function testCreateRoleIsRefused(): void
@@ -199,6 +242,7 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
             McpOAuthAuthorizationFacade::class,
             McpOAuthTokenFacade::class,
             McpOAuthGrantFacade::class,
+            McpOAuthClientRegistrationFacade::class,
             McpOAuthAccessTokenAuthenticator::class,
             McpVoter::class,
             McpOAuthRequestDecidedExceptionHandler::class,
@@ -218,6 +262,10 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         self::assertSame(2_592_000, $configurationArguments['$refreshTokenLifetime']);
         self::assertSame(7_776_000, $configurationArguments['$grantLifetime']);
         self::assertSame(['client.example.com'], $configurationArguments['$allowedClientHosts']);
+        self::assertFalse($configurationArguments['$registrationEnabled']);
+        self::assertSame('', $configurationArguments['$registrationClientId']);
+        self::assertSame('', $configurationArguments['$registrationClientName']);
+        self::assertSame([], $configurationArguments['$registrationAllowedRedirectUriPrefixes']);
 
         self::assertSame(McpOAuthGrant::class, $this->configuration->getDefinition(McpOAuthGrantRepository::class)->getArgument('$entityClass'));
         self::assertSame(McpOAuthGrant::class, $this->configuration->getDefinition(McpOAuthGrantFactory::class)->getArgument('$entityClass'));
@@ -225,6 +273,45 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         self::assertSame('cache.app', (string) $this->configuration->getDefinition(McpOAuthClientResolver::class)->getArgument('$cache'));
         self::assertSame('http_client', (string) $this->configuration->getDefinition(McpOAuthClientMetadataClient::class)->getArgument('$httpClient'));
         self::assertSame('limiter.mcp_oauth', (string) $this->configuration->getDefinition(McpOAuthRateLimiter::class)->getArgument('$rateLimiterFactory'));
+    }
+
+    /**
+     * @param array<string, mixed> $registration
+     * @param list<string> $expectedPrefixes
+     */
+    #[DataProvider('mcpOAuthRegistrationDataProvider')]
+    public function testMcpOAuthRegistrationConfiguration(
+        array $registration,
+        bool $expectedEnabled,
+        string $expectedClientName,
+        array $expectedPrefixes,
+    ): void {
+        $this->configuration = new ContainerBuilder();
+        $config = $this->getEmptyConfig();
+        $config['personal_access_token'] = self::PERSONAL_ACCESS_TOKEN_CONFIG;
+        $config['mcp_oauth'] = ['registration' => $registration] + self::MCP_OAUTH_CONFIG;
+
+        new AnzuSystemsAuthExtension()->load([$config], $this->configuration);
+
+        $configurationArguments = $this->configuration->getDefinition(McpOAuthConfiguration::class)->getArguments();
+        self::assertSame($expectedEnabled, $configurationArguments['$registrationEnabled']);
+        self::assertSame(self::REGISTRATION_CLIENT_ID, $configurationArguments['$registrationClientId']);
+        self::assertSame($expectedClientName, $configurationArguments['$registrationClientName']);
+        self::assertSame($expectedPrefixes, $configurationArguments['$registrationAllowedRedirectUriPrefixes']);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, bool, string, list<string>}>
+     */
+    public static function mcpOAuthRegistrationDataProvider(): iterable
+    {
+        yield 'enabled' => [self::REGISTRATION_CONFIG, true, self::REGISTRATION_CLIENT_NAME, [self::REGISTRATION_PREFIX]];
+        yield 'disabled with the client_id of its connections' => [
+            ['enabled' => false, 'client_id' => self::REGISTRATION_CLIENT_ID],
+            false,
+            '',
+            [],
+        ];
     }
 
     /**
@@ -290,6 +377,35 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
             InvalidConfigurationException::class,
             'Invalid mcp_oauth entity_class',
         ];
+        foreach (['client_id', 'client_name', 'allowed_redirect_uri_prefixes'] as $option) {
+            $registration = self::REGISTRATION_CONFIG;
+            unset($registration[$option]);
+
+            yield 'registration without ' . $option => [
+                ['registration' => $registration] + self::MCP_OAUTH_CONFIG,
+                self::PERSONAL_ACCESS_TOKEN_CONFIG,
+                InvalidArgumentException::class,
+                sprintf('"anzu_systems_auth.mcp_oauth.registration.%s"', $option),
+            ];
+        }
+        $invalidRegistrations = [
+            'client_id with a colon' => [['client_id' => 'example:app'], 'and no ":" or "/"'],
+            'client_id with a slash' => [['client_id' => 'example/app'], 'and no ":" or "/"'],
+            'client_id longer than 255 characters' => [['client_id' => str_repeat('a', 256)], 'at most 255 characters'],
+            'client_name longer than 255 characters' => [['client_name' => str_repeat('a', 256)], 'is longer than 255 characters'],
+            'http prefix' => [['allowed_redirect_uri_prefixes' => ['http://redirect.example.com/r/app-']], 'must be https'],
+            'prefix with a question mark' => [['allowed_redirect_uri_prefixes' => ['https://redirect.example.com/r?app-']], 'must be https'],
+            'prefix with a percent sign' => [['allowed_redirect_uri_prefixes' => ['https://redirect.example.com/r%2Fapp-']], 'must be https'],
+            'prefix without a slash after the host' => [['allowed_redirect_uri_prefixes' => ['https://redirect.example.com']], 'must be https'],
+        ];
+        foreach ($invalidRegistrations as $name => [$registration, $expectedMessage]) {
+            yield 'registration ' . $name => [
+                ['registration' => $registration + self::REGISTRATION_CONFIG] + self::MCP_OAUTH_CONFIG,
+                self::PERSONAL_ACCESS_TOKEN_CONFIG,
+                InvalidConfigurationException::class,
+                $expectedMessage,
+            ];
+        }
     }
 
     public function testFullConfiguration(): void

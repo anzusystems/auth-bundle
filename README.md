@@ -71,8 +71,10 @@ $routes
 
 ## Personal access tokens
 
-Opt-in personal access token (PAT) authentication: an sha256-hashed bearer token bound to a user, with optional expiration,
-revocation and expiry notifications. Disabled by default — a project that does not enable it needs no schema or
+Opt-in personal access token (PAT) authentication: a bearer token bound to a user and stored as an HMAC with a server
+key, with optional expiration, revocation and expiry notifications. A token has the format
+`anzu_pat_{selector}_{secret}`, a selector of 16 and a secret of 64 lower-case hex characters. A token of the old format
+(`anzu_pat_` and a SHA-256 hash in the database) is still accepted until a later release removes it. Disabled by default — a project that does not enable it needs no schema or
 configuration changes after a bundle upgrade.
 
 Tokens are issued and managed only with the `anzu:personal-access-token:*` commands. They are meant for systems and
@@ -98,7 +100,28 @@ anzu_systems_auth:
   personal_access_token:
     enabled: true
     entity_class: App\Domain\PersonalAccessToken\Entity\PersonalAccessToken
+    token_hash_key: '%env(AUTH_TOKEN_HASH_KEY)%'
+    token_format: '%env(AUTH_TOKEN_FORMAT)%'   # old or new, new by default
 ```
+
+`token_hash_key` is required: a secret of at least 64 characters (`openssl rand -hex 32`), the same for every process of
+the host. It hashes personal access tokens, MCP access and refresh tokens, and signs authorization codes, authorization
+requests and cached client metadata documents. It is checked when a token is first created or verified, not when the
+container is built, so an env placeholder works. Change it only when it leaks: a new value invalidates every token of
+the new format, every MCP connection (each client connects again with a consent) and every authorization flow in
+progress. List the personal access tokens to issue again with
+`SELECT id, user_id, name, expires_at FROM personal_access_token WHERE selector IS NOT NULL AND revoked_at IS NULL;`,
+revoke each with `anzu:personal-access-token:revoke` and create it again.
+
+`token_format: old` issues tokens as 7.x did (SHA-256, MCP access tokens in Redis, personal access tokens without a
+selector) and reads both formats. `new` issues the new format, keeps the MCP access token on its connection in the
+database and refuses an MCP access token of the old format with 401; the client refreshes it. Deploy with `old`, switch
+to `new` when every process of the host runs this version, and do not go back to an earlier version after the switch:
+it refuses every token of the new format. Going back to `old` is safe.
+
+The migration adds the nullable `selector` with a unique index to the personal access token table, and `selector`,
+`access_token_hash` and `access_token_expires_at` to the MCP connection table. Give every existing connection a random
+selector of 16 lower-case hex characters, in MySQL `LOWER(HEX(RANDOM_BYTES(8)))`.
 
 The `user` relation targets `AnzuSystems\Contracts\Entity\AnzuUser` — make sure doctrine
 `resolve_target_entities` maps it to the project user class. Add the doctrine mapping for the bundle's `Entity`
@@ -202,8 +225,9 @@ Opt-in OAuth 2.1 authorization server for the MCP endpoint of the application (`
 publishes a client ID metadata document (CIMD) connects without a token: it finds the server through
 `/.well-known/oauth-protected-resource` (RFC 9728) and `/.well-known/oauth-authorization-server` (RFC 8414), sends the
 user to `/oauth/authorize`, and the user gives the consent on a page of the host admin. The client gets an access token
-`anzu_mat_…` and a refresh token `anzu_mrt_…` with the tools of the consent. There is no dynamic client registration
-and no client secret; clients without CIMD stay on personal access tokens.
+`anzu_mat_…` and a refresh token `anzu_mrt_…` with the tools of the consent. There is no client secret. A client without
+CIMD connects through the optional registration with a fixed `client_id` (`registration` below) or stays on personal
+access tokens.
 
 Requirements:
 
@@ -262,7 +286,29 @@ anzu_systems_auth:
         - client.example.com
       cache_pool: cache.app           # caches a valid document for 1 hour, a refused one for 1 minute
       http_client: http_client        # the bundle sets redirects, timeout and headers on every request
+    registration:
+      enabled: false
+      # The client_id every registration answers; no ":" or "/", at most 255 characters.
+      client_id: example-app
+      # The name shown on the consent page, at most 255 characters.
+      client_name: Example App
+      # https, "/" right after the host and a path of letters, digits and "._~/-".
+      allowed_redirect_uri_prefixes:
+        - https://redirect.example.com/r/app-
 ```
+
+`POST /oauth/register` (RFC 7591) accepts a JSON document of at most 5 KiB whose `redirect_uris` are each one of
+`allowed_redirect_uri_prefixes` followed by one path segment of 1 to 128 letters, digits, `_` and `-`. It answers 201
+with the configured `client_id` and `client_name` and `token_endpoint_auth_method: none`, `400 invalid_redirect_uri` or
+`400 invalid_client_metadata`, and stores nothing: `/oauth/authorize` checks the redirect URI of that `client_id`
+against the prefixes again and fetches no client metadata document. The metadata of the authorization server name
+`registration_endpoint` only when the registration is enabled.
+
+A connection whose client ID is `registration.client_id` does not rotate its refresh token, also with the registration
+disabled, so keep the `client_id` while such connections exist. A refresh returns the same refresh token and a new
+access token, extends the refresh token by `refresh_token_lifetime` up to the end of the connection, and answers
+`503 temporarily_unavailable` when another refresh of the connection won at the same moment. Its tokens have the new
+format also with `token_format: old`.
 
 The authorization code lives 60 seconds and a pending request 10 minutes. A client metadata document must be served
 over `https` on port 443 from an allowed host, without redirects, within 5 seconds, as at most 5 KiB of JSON. Its
@@ -272,7 +318,7 @@ be one of `redirect_uris` and use `https`, or `http` on a loopback host, where i
 
 ### Rate limit
 
-`/oauth/authorize`, `/oauth/authorize/complete` and `/oauth/token` take one token per request from the limiter of
+`/oauth/authorize`, `/oauth/authorize/complete`, `/oauth/token` and `/oauth/register` take one token per request from the limiter of
 `rate_limiter`, keyed by the client IP (`Request::getClientIp()`, so behind a proxy configure the trusted proxies). The
 option is required and takes the id of any `RateLimiterFactoryInterface` service, usually one from the framework
 config (it requires `symfony/rate-limiter`):
@@ -318,8 +364,9 @@ security:
 
 The entry point answers 401 with `WWW-Authenticate: Bearer resource_metadata="…", scope="mcp"`, which starts the OAuth
 flow in the client; a rejected `anzu_mat_` token adds `error="invalid_token"`. A personal access token keeps its own
-401 without `resource_metadata`. When Redis is down the authenticator answers 503 with `Retry-After: 30`, so the clients do
-not all refresh at once (common-bundle 12.3 or later keeps the header in the JSON error response). The admin controllers belong behind the admin firewall (JWT or session), not behind a firewall that accepts
+401 without `resource_metadata`. When Redis is down an access token of the old format with `token_format: old` gets 503
+with `Retry-After: 30`, so the clients do not all refresh at once (common-bundle 12.3 or later keeps the header in the
+JSON error response); an access token of the new format needs no Redis. The admin controllers belong behind the admin firewall (JWT or session), not behind a firewall that accepts
 tokens.
 
 ### Routes
@@ -332,6 +379,7 @@ $routes->import(resource: McpOAuthGrantController::class, type: 'attribute')->pr
 
 `McpOAuthServerController` is imported without a prefix: the well-known paths must be at the root of the host. Its
 routes carry `McpHostRouteListener::ALLOWED_ON_MCP_HOST` and answer 404 on any other host than the MCP one.
+`/oauth/register` answers 404 when the registration is disabled.
 
 ### Consent page
 
@@ -365,18 +413,32 @@ transaction as the delete of the user: the `user` foreign key has no `ON DELETE`
 
 ### Logs and monitoring
 
-`/oauth/token`, approve and deny are excluded from the audit log, which stores response bodies. An unexpected error of
-`/oauth/token` is logged without the request body and answers `500 server_error`. A host that sends request bodies to
+`/oauth/token`, `/oauth/register`, approve and deny are excluded from the audit log, which stores response bodies. An
+unexpected error of `/oauth/token` or `/oauth/register` is logged without the request body and answers
+`500 server_error`. A host that sends request bodies to
 an external error monitor removes them for `/oauth/`. A new connection is logged at info level with the user, the
 client, the connection id and the tools, and so is a change of its tools, with the previous and the new tools. A
 connection revoked after a reused refresh token is logged at warning level.
 A refresh refused because another refresh of the same connection rotated the token at the same moment, and a rotated
-refresh token used again within the 60 second grace, are logged at info level. No log holds a token.
+refresh token used again within the 60 second grace, are logged at info level. A rotated refresh token used again within
+the grace revokes the connection when the connection verified an access token since that rotation.
+
+A refused personal access token, access token or refresh token is logged at info level as `MCP token refused.` with
+`reason` (`malformedToken`, `unknownToken`, `invalidSecret`, `legacyTokenRejected`, `revoked`, `expired`,
+`userDisabled`, `clientMismatch`, `resourceMismatch`), `tokenType`, `tokenId`, `userId` and `clientId`. A refused token
+without a stored row is logged within the rate limit of the client IP. A registration is logged at info level with
+`redirect_uris`, `grant_types`, `response_types`, `token_endpoint_auth_method` and `client_name` of the document, a
+refused one also with `error`; strings are cut to 512 characters, lists to 10 items, and another type is logged by its
+type name. Every refresh of a connection that does not rotate its refresh token is logged at info level with the client
+IP, and also at warning level when the previous access token had more than half of its lifetime left. No log holds a
+token. The classes that log are `PersonalAccessTokenAuthenticator`, `McpOAuthAccessTokenAuthenticator`,
+`McpOAuthTokenFacade` and `McpOAuthClientRegistrationFacade`; a host can send their logs to its own channel.
 
 ### Proxy and firewall rules
 
-The paths `/.well-known/oauth-*`, `/oauth/token` and the MCP endpoint without an `Authorization` header or with
-`Bearer anzu_mat_…` must reach the application. `/oauth/authorize*` is opened in the browser of the user. The cookie
+The paths `/.well-known/oauth-*`, `/oauth/token`, `/oauth/register` and the MCP endpoint without an `Authorization`
+header or with `Bearer anzu_mat_…`, in both formats (`anzu_mat_{selector}_{secret}` and `anzu_mat_` with 64 hex
+characters), must reach the application. `/oauth/authorize*` is opened in the browser of the user. The cookie
 prefix `__Host-` needs a secure context, so a local host must be `https` or `*.localhost`.
 
 ### Permissions
@@ -424,7 +486,8 @@ A connection keeps its write tools only while its user holds `auth_mcp_connectWi
 the access token authenticator checks it on every request. Every refresh sets `lastUsedAt` of a connection; a request
 updates it at most once in 5 minutes, without raising its locking version. A connection ends 90 days after the
 consent by default, or 30 days after its last refresh. A refresh token used again more than 60 seconds after its
-rotation revokes the connection.
+rotation revokes the connection. Only the latest access token of a connection is valid, and a connection of the
+registered client keeps its refresh token on refresh.
 
 ### Notifications
 

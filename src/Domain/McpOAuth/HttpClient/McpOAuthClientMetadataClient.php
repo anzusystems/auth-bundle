@@ -23,7 +23,6 @@ final class McpOAuthClientMetadataClient
     use SerializerAwareTrait;
 
     public const int TIMEOUT_SECONDS = 5;
-    public const int MAX_DOCUMENT_BYTES = 5_120;
     public const string USER_AGENT = 'anzusystems-auth-bundle';
     public const string CONTENT_TYPE_JSON = 'application/json';
 
@@ -64,7 +63,7 @@ final class McpOAuthClientMetadataClient
             if (false === str_starts_with(strtolower($contentType), self::CONTENT_TYPE_JSON)) {
                 throw $this->createRefusedException(url: $url, reason: 'not JSON');
             }
-            if ((int) (array_first($headers[self::HEADER_CONTENT_LENGTH] ?? []) ?? 0) > self::MAX_DOCUMENT_BYTES) {
+            if ((int) (array_first($headers[self::HEADER_CONTENT_LENGTH] ?? []) ?? 0) > McpOAuthClientMetadataDto::MAX_DOCUMENT_BYTES) {
                 throw $this->createRefusedException(url: $url, reason: self::REASON_TOO_LARGE);
             }
             $content = $this->readLimitedContent($response)
@@ -95,7 +94,7 @@ final class McpOAuthClientMetadataClient
         $content = '';
         foreach ($this->httpClient->stream($response) as $chunk) {
             $content .= $chunk->getContent();
-            if (strlen($content) > self::MAX_DOCUMENT_BYTES) {
+            if (strlen($content) > McpOAuthClientMetadataDto::MAX_DOCUMENT_BYTES) {
                 $response->cancel();
 
                 return null;

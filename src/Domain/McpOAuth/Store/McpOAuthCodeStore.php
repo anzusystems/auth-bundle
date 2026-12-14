@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Store;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
+use AnzuSystems\AuthBundle\Model\Enum\McpHmacPurpose;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Traits\SerializerAwareTrait;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use Redis;
@@ -15,11 +17,11 @@ final class McpOAuthCodeStore
     use SerializerAwareTrait;
 
     public const int LIFETIME_SECONDS = 60;
-
-    private const string KEY_PREFIX = 'mcp_oauth_code:';
+    public const string KEY_PREFIX = 'mcp_oauth_code:';
 
     public function __construct(
         private readonly Redis $redis,
+        private readonly McpTokenUtil $tokenUtil,
     ) {
     }
 
@@ -27,10 +29,11 @@ final class McpOAuthCodeStore
      * @throws RedisException
      * @throws SerializerException
      */
-    public function create(string $codeHash, McpOAuthCodeDto $code): void
+    public function create(string $plainCode, McpOAuthCodeDto $code): void
     {
+        $code->signature = $this->createSignature(plainCode: $plainCode, code: $code);
         $this->redis->set(
-            key: self::KEY_PREFIX . $codeHash,
+            key: $this->createKey($plainCode),
             value: $this->serializer->serialize($code),
             options: ['nx', 'ex' => self::LIFETIME_SECONDS],
         );
@@ -40,13 +43,47 @@ final class McpOAuthCodeStore
      * @throws RedisException
      * @throws SerializerException
      */
-    public function consumeOneByCodeHash(string $codeHash): ?McpOAuthCodeDto
+    public function consumeOneByCode(string $plainCode): ?McpOAuthCodeDto
     {
-        $value = $this->redis->getDel(self::KEY_PREFIX . $codeHash);
+        $value = $this->redis->getDel($this->createKey($plainCode));
         if (false === is_string($value)) {
             return null;
         }
+        $code = $this->serializer->deserialize($value, McpOAuthCodeDto::class);
+        $signature = $code->signature;
 
-        return $this->serializer->deserialize($value, McpOAuthCodeDto::class);
+        return $this->tokenUtil->isRecordSignatureMatching(
+            signature: $signature,
+            purpose: McpHmacPurpose::AuthorizationCodeRecord,
+            secret: $plainCode,
+            payload: $this->serializePayload($code),
+        ) ? $code : null;
+    }
+
+    private function createKey(string $plainCode): string
+    {
+        return self::KEY_PREFIX . $this->tokenUtil->createHmac(McpHmacPurpose::AuthorizationCode, $plainCode);
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    private function createSignature(string $plainCode, McpOAuthCodeDto $code): string
+    {
+        return $this->tokenUtil->createRecordSignature(
+            purpose: McpHmacPurpose::AuthorizationCodeRecord,
+            secret: $plainCode,
+            payload: $this->serializePayload($code),
+        );
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    private function serializePayload(McpOAuthCodeDto $code): string
+    {
+        $code->signature = null;
+
+        return $this->serializer->serialize($code);
     }
 }

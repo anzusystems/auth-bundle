@@ -6,17 +6,34 @@ namespace AnzuSystems\AuthBundle\Tests\Security\Authentication;
 
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenToolsUpdateDto;
+use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
+use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use DateTimeImmutable;
+use LogicException;
+use Monolog\Level;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Response;
 
 final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
 {
+    use LogAssertionsTrait;
     use McpOAuthTestTrait;
+
+    private const string REFUSAL_UNKNOWN_SELECTOR = 'unknownSelector';
+    private const string REFUSAL_OTHER_SECRET = 'otherSecret';
+    private const string REFUSAL_OTHER_USER = 'otherUser';
+    private const string REFUSAL_REVOKED = 'revoked';
+    private const string REFUSAL_EXPIRED = 'expired';
+    private const string REFUSAL_DISABLED_USER = 'disabledUser';
 
     public function testTokenReachesTheMcpEndpointWithItsTools(): void
     {
@@ -70,20 +87,81 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         self::assertSame([], $body['explicitToolNames']);
     }
 
-    public function testRevokedTokenIsRefused(): void
+    #[DataProvider('refusedTokenDataProvider')]
+    public function testRefusedTokenIsLogged(string $refusal, McpTokenFailureReason $expectedReason, ?int $expectedUserId): void
     {
         $token = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
-        self::getContainer()->get(PersonalAccessTokenFacade::class)->revoke($token->personalAccessToken);
-
-        self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($token->token)->getStatusCode());
-    }
-
-    public function testExpiredTokenIsRefused(): void
-    {
-        $token = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
-        $token->personalAccessToken->setExpiresAt(new DateTimeImmutable('-1 year'));
+        $personalAccessToken = $token->personalAccessToken;
+        $selector = (string) $personalAccessToken->getSelector();
+        $plainToken = match ($refusal) {
+            self::REFUSAL_UNKNOWN_SELECTOR => sprintf('%s%s_%s', AbstractPersonalAccessToken::TOKEN_PREFIX, McpOAuthTestConfiguration::UNKNOWN_SELECTOR, substr($token->token, -64)),
+            self::REFUSAL_OTHER_SECRET => sprintf('%s%s_%s', AbstractPersonalAccessToken::TOKEN_PREFIX, $selector, McpOAuthTestConfiguration::UNKNOWN_SECRET),
+            default => $token->token,
+        };
+        if (self::REFUSAL_OTHER_USER === $refusal) {
+            $personalAccessToken->setUser($this->getUser(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID));
+        }
+        if (self::REFUSAL_REVOKED === $refusal) {
+            $personalAccessToken->setRevokedAt(new DateTimeImmutable('-1 hour'));
+        }
+        if (self::REFUSAL_EXPIRED === $refusal) {
+            $personalAccessToken->setExpiresAt(new DateTimeImmutable('-1 year'));
+        }
+        if (self::REFUSAL_DISABLED_USER === $refusal) {
+            $this->getUser(UserFixtures::TOKEN_MANAGER_ID)->setEnabled(false);
+        }
         $this->getEntityManager()->flush();
 
-        self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($token->token)->getStatusCode());
+        $response = $this->requestMcpEndpoint($plainToken);
+
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
+        self::assertIsString(json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR)['message']);
+        $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
+            'reason' => $expectedReason->value,
+            'tokenType' => McpTokenKind::PersonalAccessToken->value,
+            'tokenId' => is_int($expectedUserId) ? $personalAccessToken->getId() : null,
+            'userId' => $expectedUserId,
+            'clientId' => null,
+        ]);
+        $this->assertNotLogged(secret: $plainToken, expectedLevel: Level::Info);
+    }
+
+    /**
+     * @return iterable<string, array{string, McpTokenFailureReason, int|null}>
+     */
+    public static function refusedTokenDataProvider(): iterable
+    {
+        yield 'unknown selector' => [self::REFUSAL_UNKNOWN_SELECTOR, McpTokenFailureReason::UnknownToken, null];
+        yield 'known selector with another secret' => [self::REFUSAL_OTHER_SECRET, McpTokenFailureReason::InvalidSecret, UserFixtures::TOKEN_MANAGER_ID];
+        yield 'token moved to another user' => [self::REFUSAL_OTHER_USER, McpTokenFailureReason::InvalidSecret, UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID];
+        yield 'revoked token' => [self::REFUSAL_REVOKED, McpTokenFailureReason::Revoked, UserFixtures::TOKEN_MANAGER_ID];
+        yield 'expired token' => [self::REFUSAL_EXPIRED, McpTokenFailureReason::Expired, UserFixtures::TOKEN_MANAGER_ID];
+        yield 'disabled user' => [self::REFUSAL_DISABLED_USER, McpTokenFailureReason::UserDisabled, UserFixtures::TOKEN_MANAGER_ID];
+    }
+
+    #[DataProvider('legacyTokenDataProvider')]
+    public function testLegacyTokenWorks(string $legacyToken): void
+    {
+        $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;
+        $plainToken = $this->getTokenUtil()->createPlainTokenFromValue(McpTokenKind::PersonalAccessToken, $legacyToken)
+            ?? throw new LogicException('The personal access token has no known format.');
+        self::assertTrue($plainToken->isLegacy());
+        $personalAccessToken
+            ->setSelector(null)
+            ->setTokenHash($this->getTokenUtil()->createLegacyTokenHash($plainToken));
+        $this->getEntityManager()->flush();
+
+        $response = $this->requestMcpEndpoint($legacyToken);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function legacyTokenDataProvider(): iterable
+    {
+        yield '64 hex characters' => [AbstractPersonalAccessToken::TOKEN_PREFIX . str_repeat('ab', 32)];
+        yield 'seeded token' => [AbstractPersonalAccessToken::TOKEN_PREFIX . 'example_sys_api_token'];
     }
 }

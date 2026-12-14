@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade;
 
+use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenCreateResult;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenToolsUpdateDto;
@@ -12,6 +13,9 @@ use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessT
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Validator\Validator;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -20,7 +24,6 @@ use Random\RandomException;
 
 final readonly class PersonalAccessTokenFacade
 {
-    public const int TOKEN_BYTES_LENGTH = 32;
     public const string LOG_MESSAGE_TOOLS_UPDATED = 'Personal access token tools updated.';
 
     private const string FIELD_REVOKED_AT = 'revokedAt';
@@ -35,6 +38,8 @@ final readonly class PersonalAccessTokenFacade
         private PersonalAccessTokenRepository $repository,
         private PersonalAccessTokenToolResolver $toolResolver,
         private PersonalAccessTokenGrantableToolsValidator $grantableToolsValidator,
+        private McpTokenUtil $tokenUtil,
+        private McpTokenConfiguration $tokenConfiguration,
         private string $entityClass,
     ) {
     }
@@ -60,12 +65,16 @@ final readonly class PersonalAccessTokenFacade
             throw new ValidationException()
                 ->addFormattedError(self::FIELD_EXPIRES_AT, ValidationException::ERROR_FIELD_INVALID);
         }
-        $plainToken = AbstractPersonalAccessToken::TOKEN_PREFIX . bin2hex(random_bytes(self::TOKEN_BYTES_LENGTH));
+        $selector = $this->tokenConfiguration->tokenFormat->is(McpTokenFormat::New) ? $this->tokenUtil->createSelector() : null;
+        $plainToken = null === $selector
+            ? $this->tokenUtil->createLegacyToken(McpTokenKind::PersonalAccessToken)
+            : $this->tokenUtil->createToken(McpTokenKind::PersonalAccessToken, $selector);
         $personalAccessToken = new $this->entityClass();
         $personalAccessToken
             ->setUser($user)
             ->setName($name)
-            ->setTokenHash(AbstractPersonalAccessToken::hashToken($plainToken))
+            ->setSelector($selector)
+            ->setTokenHash($this->tokenUtil->createTokenHash($plainToken, (int) $user->getId()))
             ->setWriteTools($writeTools)
             ->setReadTools($readTools)
             ->setExplicitReadTools($explicitReadTools)
@@ -79,7 +88,7 @@ final readonly class PersonalAccessTokenFacade
         $this->validator->validate($personalAccessToken);
         $this->manager->create($personalAccessToken);
 
-        return new PersonalAccessTokenCreateResult($plainToken, $personalAccessToken);
+        return new PersonalAccessTokenCreateResult($plainToken->value, $personalAccessToken);
     }
 
     public function deleteByUser(AnzuUser $user): void

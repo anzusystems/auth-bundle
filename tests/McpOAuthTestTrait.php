@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests;
 
+use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthSecretFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationServerMetadataDto;
@@ -11,9 +12,12 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthTokenResponseDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
@@ -67,12 +71,14 @@ trait McpOAuthTestTrait
     /**
      * @return array<string, string>
      */
-    protected function createAuthorizationQuery(): array
-    {
+    protected function createAuthorizationQuery(
+        string $clientId = McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+        string $redirectUri = self::LOOPBACK_REDIRECT_URI,
+    ): array {
         return [
             McpOAuthParameters::RESPONSE_TYPE => McpOAuthAuthorizationServerMetadataDto::RESPONSE_TYPE_CODE,
-            McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
-            McpOAuthParameters::REDIRECT_URI => self::LOOPBACK_REDIRECT_URI,
+            McpOAuthParameters::CLIENT_ID => $clientId,
+            McpOAuthParameters::REDIRECT_URI => $redirectUri,
             McpOAuthParameters::CODE_CHALLENGE => McpOAuthTestConfiguration::createCodeChallenge(self::CODE_VERIFIER),
             McpOAuthParameters::CODE_CHALLENGE_METHOD => McpOAuthAuthorizationServerMetadataDto::CODE_CHALLENGE_METHOD_S256,
             McpOAuthParameters::STATE => self::STATE,
@@ -126,12 +132,17 @@ trait McpOAuthTestTrait
         return $code;
     }
 
-    protected function runAuthorizationFlow(int $userId, McpOAuthConsentDto $consent = new McpOAuthConsentDto()): McpOAuthTokenResponseDto
-    {
-        $response = $this->startAuthorizationRequest()
+    protected function runAuthorizationFlow(
+        int $userId,
+        McpOAuthConsentDto $consent = new McpOAuthConsentDto(),
+        string $clientId = McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+        string $redirectUri = self::LOOPBACK_REDIRECT_URI,
+    ): McpOAuthTokenResponseDto {
+        $response = $this->createAuthorizationQuery(clientId: $clientId, redirectUri: $redirectUri)
+            |> $this->startAuthorizationRequest(...)
             |> (fn (string $requestId): string => $this->approveRequest(requestId: $requestId, userId: $userId, consent: $consent))
             |> $this->completeAuthorization(...)
-            |> $this->createCodeExchangeFields(...)
+            |> (fn (string $code): array => $this->createCodeExchangeFields(code: $code, clientId: $clientId, redirectUri: $redirectUri))
             |> $this->requestToken(...);
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
 
@@ -141,13 +152,16 @@ trait McpOAuthTestTrait
     /**
      * @return array<string, string>
      */
-    protected function createCodeExchangeFields(string $code): array
-    {
+    protected function createCodeExchangeFields(
+        string $code,
+        string $clientId = McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+        string $redirectUri = self::LOOPBACK_REDIRECT_URI,
+    ): array {
         return [
             McpOAuthParameters::GRANT_TYPE => McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_AUTHORIZATION_CODE,
             McpOAuthParameters::CODE => $code,
-            McpOAuthParameters::REDIRECT_URI => self::LOOPBACK_REDIRECT_URI,
-            McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            McpOAuthParameters::REDIRECT_URI => $redirectUri,
+            McpOAuthParameters::CLIENT_ID => $clientId,
             McpOAuthParameters::CODE_VERIFIER => self::CODE_VERIFIER,
         ];
     }
@@ -155,12 +169,14 @@ trait McpOAuthTestTrait
     /**
      * @return array<string, string>
      */
-    protected function createRefreshFields(string $refreshToken): array
-    {
+    protected function createRefreshFields(
+        string $refreshToken,
+        string $clientId = McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+    ): array {
         return [
             McpOAuthParameters::GRANT_TYPE => McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_REFRESH_TOKEN,
             McpOAuthParameters::REFRESH_TOKEN => $refreshToken,
-            McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            McpOAuthParameters::CLIENT_ID => $clientId,
         ];
     }
 
@@ -213,13 +229,52 @@ trait McpOAuthTestTrait
     protected function findGrantByRefreshToken(string $refreshToken): AbstractMcpOAuthGrant
     {
         $this->getEntityManager()->clear();
-        $grant = AbstractMcpOAuthGrant::hashToken($refreshToken)
-            |> self::getContainer()->get(McpOAuthGrantRepository::class)->findOneByRefreshTokenHash(...);
+        $plainToken = $this->getTokenUtil()->createPlainTokenFromValue(McpTokenKind::RefreshToken, $refreshToken)
+            ?? throw new LogicException('The refresh token has no known format.');
+        $repository = self::getContainer()->get(McpOAuthGrantRepository::class);
+        $grant = $plainToken->isLegacy()
+            ? $repository->findOneByRefreshTokenHash($this->getTokenUtil()->createLegacyTokenHash($plainToken))
+            : $repository->findOneBySelector((string) $plainToken->selector);
         if ($grant instanceof AbstractMcpOAuthGrant) {
             return $grant;
         }
 
         throw new LogicException('No grant holds the refresh token.');
+    }
+
+    protected function createTokenHash(string $plainToken, McpTokenKind $kind, int $userId): string
+    {
+        $token = $this->getTokenUtil()->createPlainTokenFromValue($kind, $plainToken)
+            ?? throw new LogicException('The token has no known format.');
+
+        return $this->getTokenUtil()->createTokenHash($token, $userId);
+    }
+
+    /**
+     * Gives the grant tokens of the old format, as a connection created with token_format old holds them.
+     */
+    protected function createLegacyTokens(int $grantId): McpOAuthTokenResponseDto
+    {
+        $accessToken = $this->getTokenUtil()->createLegacyToken(McpTokenKind::AccessToken);
+        $refreshToken = $this->getTokenUtil()->createLegacyToken(McpTokenKind::RefreshToken);
+        $this->stampGrant($grantId, [
+            McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_HASH => $this->getTokenUtil()->createLegacyTokenHash($refreshToken),
+            McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_HASH => null,
+            McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => null,
+        ]);
+        self::getContainer()->get(McpOAuthAccessTokenStore::class)
+            ->create($this->getTokenUtil()->createLegacyTokenHash($accessToken), $this->getStoredGrant($grantId));
+
+        return new McpOAuthTokenResponseDto(
+            accessToken: $accessToken->value,
+            expiresIn: self::getContainer()->get(McpOAuthConfiguration::class)->accessTokenLifetime,
+            refreshToken: $refreshToken->value,
+        );
+    }
+
+    protected function getTokenUtil(): McpTokenUtil
+    {
+        return self::getContainer()->get(McpTokenUtil::class);
     }
 
     protected function getStoredGrant(int $grantId): AbstractMcpOAuthGrant
@@ -267,6 +322,23 @@ trait McpOAuthTestTrait
     /**
      * phpredis reconnects by itself after close(), so only a host that refuses the connection fails every command.
      */
+    /**
+     * @param string|int|null $value null removes the field
+     */
+    protected function changeRedisRecord(string $key, string $field, string|int|null $value): void
+    {
+        $record = $this->getMcpOAuthRedis()->get($key);
+        if (false === is_string($record)) {
+            throw new LogicException(sprintf('The Redis record "%s" does not exist.', $key));
+        }
+        $data = json_decode(json: $record, associative: true, flags: JSON_THROW_ON_ERROR);
+        $data[$field] = $value;
+        if (null === $value) {
+            unset($data[$field]);
+        }
+        $this->getMcpOAuthRedis()->set(key: $key, value: json_encode(value: $data, flags: JSON_THROW_ON_ERROR), options: ['xx', 'keepttl']);
+    }
+
     protected function connectRedisToAClosedPort(): void
     {
         try {

@@ -8,6 +8,8 @@ use AnzuSystems\SerializerBundle\Attributes\Serialize;
 
 final class McpOAuthClientMetadataDto
 {
+    public const int MAX_DOCUMENT_BYTES = 5_120;
+
     #[Serialize(serializedName: 'client_id')]
     public string $clientId = '';
 
@@ -34,4 +36,10 @@ final class McpOAuthClientMetadataDto
      */
     #[Serialize(serializedName: 'grant_types')]
     public ?array $grantTypes = null;
+
+    /**
+     * @var array<mixed>|null
+     */
+    #[Serialize(serializedName: 'response_types')]
+    public ?array $responseTypes = null;
 }

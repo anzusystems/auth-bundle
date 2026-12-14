@@ -86,6 +86,17 @@ final class McpOAuthGrantRepository extends AbstractAnzuRepository
         return $this->findOneBy(['previousRefreshTokenHash' => $refreshTokenHash]);
     }
 
+    public function findOneBySelector(string $selector): ?AbstractMcpOAuthGrant
+    {
+        return $this->createQueryBuilder('mcpOAuthGrant')
+            ->addSelect('user')
+            ->innerJoin('mcpOAuthGrant.user', 'user')
+            ->where('mcpOAuthGrant.selector = :selector')
+            ->setParameter('selector', $selector)
+            ->getQuery()
+            ->getOneOrNullResult();
+    }
+
     /**
      * @return Collection<int, AbstractMcpOAuthGrant>
      */

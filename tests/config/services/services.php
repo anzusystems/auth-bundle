@@ -58,7 +58,9 @@ return static function (ContainerConfigurator $configurator): void {
     ;
 
     // A framework array pool is cleared by kernel.reset before every request, a filesystem pool keeps the previous run.
-    $services->set(McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL, ArrayAdapter::class);
+    $services->set(McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL, ArrayAdapter::class)
+        ->public()
+    ;
 
     // One authorization flow takes three requests, so the limit lets every test through and a test exhausts it itself.
     // The in-memory storage lives as long as the kernel of one test and has no kernel.reset tag.

@@ -8,11 +8,14 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthPageException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRateLimitException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRedirectException;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRegistrationException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthPageError;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthClientRegistrationResponseDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthErrorResponseDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthTokenResponseDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
+use AnzuSystems\SerializerBundle\Context\SerializationContext;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use AnzuSystems\SerializerBundle\Serializer;
 use Symfony\Component\HttpFoundation\Cookie;
@@ -46,7 +49,7 @@ final readonly class McpOAuthResponseFactory
      */
     public function createMetadataResponse(object $metadata): JsonResponse
     {
-        $response = $this->createJsonResponse($metadata);
+        $response = $this->createJsonResponse(data: $metadata, context: SerializationContext::create()->setSerializeNulls(false));
         $response->setPublic();
         $response->setMaxAge(self::METADATA_MAX_AGE_SECONDS);
 
@@ -147,6 +150,25 @@ final readonly class McpOAuthResponseFactory
     /**
      * @throws SerializerException
      */
+    public function createRegistrationResponse(McpOAuthClientRegistrationResponseDto $registration): JsonResponse
+    {
+        return $this->createJsonResponse(data: $registration, status: Response::HTTP_CREATED) |> $this->withoutTokenCaching(...);
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    public function createRegistrationErrorResponse(McpOAuthRegistrationException $exception): JsonResponse
+    {
+        return $this->createJsonResponse(
+            data: new McpOAuthErrorResponseDto(error: $exception->error, errorDescription: $exception->getDescription()),
+            status: Response::HTTP_BAD_REQUEST,
+        ) |> $this->withoutTokenCaching(...);
+    }
+
+    /**
+     * @throws SerializerException
+     */
     public function createServerErrorResponse(): JsonResponse
     {
         return $this->createTokenErrorResponse(new McpOAuthTokenException(McpOAuthException::ERROR_SERVER_ERROR));
@@ -155,10 +177,10 @@ final readonly class McpOAuthResponseFactory
     /**
      * @throws SerializerException
      */
-    private function createJsonResponse(object $data, int $status = Response::HTTP_OK): JsonResponse
+    private function createJsonResponse(object $data, int $status = Response::HTTP_OK, ?SerializationContext $context = null): JsonResponse
     {
         return new JsonResponse(
-            data: $this->serializer->serialize($data),
+            data: $this->serializer->serialize($data, $context),
             status: $status,
             json: true,
         );

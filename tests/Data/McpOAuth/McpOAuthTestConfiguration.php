@@ -20,8 +20,14 @@ final class McpOAuthTestConfiguration
     public const string AUTHORIZE_PATH = '/oauth/authorize';
     public const string AUTHORIZE_COMPLETE_PATH = self::AUTHORIZE_PATH . '/complete';
     public const string TOKEN_PATH = '/oauth/token';
+    public const string REGISTER_PATH = '/oauth/register';
     public const string AUTHORIZE_URI = self::ISSUER . self::AUTHORIZE_PATH;
     public const string TOKEN_URI = self::ISSUER . self::TOKEN_PATH;
+    public const string REGISTER_URI = self::ISSUER . self::REGISTER_PATH;
+    public const string REGISTRATION_CLIENT_ID = 'example-app';
+    public const string REGISTRATION_CLIENT_NAME = 'Example App';
+    public const string REGISTRATION_REDIRECT_URI_PREFIX = 'https://redirect.example.com/r/app-';
+    public const string REGISTRATION_REDIRECT_URI = self::REGISTRATION_REDIRECT_URI_PREFIX . '0123456789abcdef';
     public const string CONSENT_URL_PREFIX = 'https://admin.localhost/mcp-oauth/authorize/';
     public const string CONSENT_URL = self::CONSENT_URL_PREFIX . McpOAuthConfiguration::CONSENT_URL_REQUEST_ID_PLACEHOLDER;
     public const string REDIS_SERVICE_ID = 'TestMcpOAuthRedis';
@@ -32,16 +38,21 @@ final class McpOAuthTestConfiguration
     public const int RATE_LIMIT = 50;
     public const string CODE_VERIFIER = 'example-code-verifier-0123456789-abcdefghijklmnop';
     public const string UNKNOWN_SECRET = '0000000000000000000000000000000000000000000000000000000000000000';
+    public const string UNKNOWN_SELECTOR = '0000000000000000';
     public const string ONE_HOUR_AGO = '-1 hour';
     public const string GRANT_TABLE = 'mcp_oauth_grant';
+    public const string GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT = 'access_token_expires_at';
+    public const string GRANT_COLUMN_ACCESS_TOKEN_HASH = 'access_token_hash';
     public const string GRANT_COLUMN_EXPIRES_AT = 'expires_at';
     public const string GRANT_COLUMN_LAST_USED_AT = 'last_used_at';
     public const string GRANT_COLUMN_LOCKING_VERSION = 'locking_version';
+    public const string GRANT_COLUMN_PREVIOUS_REFRESH_TOKEN_HASH = 'previous_refresh_token_hash';
     public const string GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT = 'refresh_token_expires_at';
     public const string GRANT_COLUMN_REFRESH_TOKEN_HASH = 'refresh_token_hash';
     public const string GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT = 'refresh_token_rotated_at';
     public const string GRANT_COLUMN_RESOURCE = 'resource';
     public const string GRANT_COLUMN_REVOKED_AT = 'revoked_at';
+    public const string GRANT_COLUMN_SELECTOR = 'selector';
     public const string GRANT_COLUMN_USER_ID = 'user_id';
 
     public static function createCodeChallenge(string $codeVerifier): string

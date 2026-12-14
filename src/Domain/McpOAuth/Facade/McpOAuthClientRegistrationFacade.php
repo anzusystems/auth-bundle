@@ -20,7 +20,8 @@ use Psr\Log\LoggerInterface;
 
 /**
  * Stores nothing, so it works in the read-only mode too: a client gets the client_id of the registered client whose
- * prefix its redirect URIs have.
+ * prefix its redirect URIs have. The redirect URIs of no client are left out of the answer, because a client may list
+ * addresses of its other environments that /oauth/authorize refuses anyway.
  */
 final class McpOAuthClientRegistrationFacade
 {
@@ -62,7 +63,7 @@ final class McpOAuthClientRegistrationFacade
         return new McpOAuthClientRegistrationResponseDto(
             clientId: $registeredClient->clientId,
             clientName: $registeredClient->clientName,
-            redirectUris: $client->redirectUris,
+            redirectUris: $this->findAllowedRedirectUris(registeredClient: $registeredClient, redirectUris: $client->redirectUris),
             grantTypes: $client->grantTypes ?? McpOAuthClientRegistrationResponseDto::DEFAULT_GRANT_TYPES,
             responseTypes: $client->responseTypes ?? McpOAuthClientRegistrationResponseDto::DEFAULT_RESPONSE_TYPES,
         );
@@ -103,19 +104,34 @@ final class McpOAuthClientRegistrationFacade
         if (false === is_array($redirectUris) || false === array_is_list($redirectUris)) {
             throw new McpOAuthRegistrationException(McpOAuthException::ERROR_INVALID_REDIRECT_URI);
         }
-        $registeredClients = array_map($this->findRegisteredClientByRedirectUri(...), $redirectUris);
+        $registeredClients = array_map($this->findRegisteredClientByRedirectUri(...), $redirectUris)
+            |> array_filter(...)
+            |> array_values(...);
         $registeredClient = array_first($registeredClients);
         if (null === $registeredClient
             || false === array_all(
                 $registeredClients,
-                static fn (?McpOAuthRegisteredClient $client): bool => $client instanceof McpOAuthRegisteredClient
-                    && StringHelper::isSame($client->clientId, $registeredClient->clientId),
+                static fn (McpOAuthRegisteredClient $client): bool => StringHelper::isSame($client->clientId, $registeredClient->clientId),
             )
         ) {
             throw new McpOAuthRegistrationException(McpOAuthException::ERROR_INVALID_REDIRECT_URI);
         }
 
         return $registeredClient;
+    }
+
+    /**
+     * @param array<mixed> $redirectUris
+     *
+     * @return list<string>
+     */
+    private function findAllowedRedirectUris(McpOAuthRegisteredClient $registeredClient, array $redirectUris): array
+    {
+        return array_filter(
+            $redirectUris,
+            fn (mixed $redirectUri): bool => is_string($redirectUri)
+                && $this->redirectUriChecker->isAllowedForRegistration(client: $registeredClient, redirectUri: $redirectUri),
+        ) |> array_values(...);
     }
 
     private function findRegisteredClientByRedirectUri(mixed $redirectUri): ?McpOAuthRegisteredClient

@@ -26,6 +26,8 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
     private const string REDIRECT_URI = McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI;
     private const string PREFIX = McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI_PREFIX;
     private const string OTHER_REDIRECT_URI = self::PREFIX . 'fedcba9876543210';
+    private const string SANDBOX_REDIRECT_URI = 'https://redirect-sandbox.example.com/r/app-0123456789abcdef';
+    private const string OTHER_PATH_REDIRECT_URI = 'https://redirect.example.com/a/app-0123456789abcdef';
     private const string ROTATING_CLIENT_REDIRECT_URI = McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI;
     private const array EMPTY_LOG_CONTEXT = [
         'redirect_uris' => null,
@@ -100,6 +102,10 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
             ['redirect_uris' => [$longestRedirectUri]],
             [...$defaultResponse, 'redirect_uris' => [$longestRedirectUri]],
         ];
+        yield 'allowed redirect URI among refused ones' => [
+            ['redirect_uris' => [self::SANDBOX_REDIRECT_URI, self::REDIRECT_URI, self::OTHER_PATH_REDIRECT_URI]],
+            $defaultResponse,
+        ];
         yield 'redirect URI of another client' => [
             ['redirect_uris' => [self::ROTATING_CLIENT_REDIRECT_URI]],
             [
@@ -131,7 +137,7 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
         yield 'empty list' => [['redirect_uris' => []]];
         yield 'string instead of a list' => [['redirect_uris' => self::REDIRECT_URI]];
         yield 'number in the list' => [['redirect_uris' => [1]]];
-        yield 'one allowed and one refused' => [['redirect_uris' => [self::REDIRECT_URI, 'https://client.example.com/callback']]];
+        yield 'only refused ones' => [['redirect_uris' => [self::SANDBOX_REDIRECT_URI, self::OTHER_PATH_REDIRECT_URI]]];
         yield 'redirect URIs of two clients' => [['redirect_uris' => [self::REDIRECT_URI, self::ROTATING_CLIENT_REDIRECT_URI]]];
         $refusedRedirectUris = [
             'address off the allowed prefix' => 'https://client.example.com/callback',

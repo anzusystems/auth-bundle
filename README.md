@@ -303,12 +303,12 @@ anzu_systems_auth:
 `redirect_uri_prefix` starts with another one, so a redirect URI belongs to at most one client; the container build
 fails otherwise.
 
-`POST /oauth/register` (RFC 7591) accepts a JSON document of at most 5 KiB whose `redirect_uris` are each the
-`redirect_uri_prefix` of the same client followed by one path segment of 1 to 128 letters, digits, `_` and `-`. It
-answers 201 with the `client_id` and `client_name` of that client and `token_endpoint_auth_method: none`,
-`400 invalid_redirect_uri` (also for redirect URIs of two clients) or `400 invalid_client_metadata`, and stores
-nothing: `/oauth/authorize` checks the redirect URI of a configured `client_id` against the prefix of that client again
-and fetches no client metadata document. The metadata of the authorization server name `registration_endpoint` only
+`POST /oauth/register` (RFC 7591) accepts a JSON document of at most 5 KiB whose `redirect_uris` contain the
+`redirect_uri_prefix` of a client followed by one path segment of 1 to 128 letters, digits, `_` and `-`. It
+answers 201 with the `client_id` and `client_name` of that client, only the redirect URIs of that client and
+`token_endpoint_auth_method: none`, `400 invalid_redirect_uri` (for redirect URIs of no client or of two clients) or
+`400 invalid_client_metadata`, and stores nothing: `/oauth/authorize` checks the redirect URI of a configured
+`client_id` against the prefix of that client again and fetches no client metadata document. The metadata of the authorization server name `registration_endpoint` only
 when the registration is enabled.
 
 A connection whose client ID is a client with `rotate_refresh_token: false` does not rotate its refresh token, also with

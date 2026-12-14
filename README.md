@@ -429,8 +429,8 @@ client, the connection id and the tools, and so is a change of its tools, with t
 connection revoked after a reused refresh token is logged at warning level.
 A refresh refused because another refresh of the same connection rotated the token at the same moment, and a rotated
 refresh token used again within the 60 second grace, are logged at info level. A rotated refresh token used again within
-the grace revokes the connection when the connection verified an access token since that rotation and `token_format`
-is `new`.
+the grace revokes the connection when the connection verified an access token or rotated again since that rotation
+and `token_format` is `new`.
 
 A refused personal access token, access token or refresh token is logged at info level as `MCP token refused.` with
 `reason` (`malformedToken`, `unknownToken`, `invalidSecret`, `legacyTokenRejected`, `revoked`, `expired`,
@@ -441,8 +441,9 @@ refused token is logged. A registration is logged at info level with
 refused one also with `error`; strings are cut to 512 characters, lists to 10 items, and another type is logged by its
 type name. Every refresh of a connection that does not rotate its refresh token is logged at info level with the client
 IP, and also at warning level when the previous access token had more than half of its lifetime left. No log holds a
-token. The classes that log are `PersonalAccessTokenAuthenticator`, `McpOAuthAccessTokenAuthenticator`,
-`McpOAuthTokenFacade` and `McpOAuthClientRegistrationFacade`; a host can send their logs to its own channel.
+token. The classes that write these logs are `PersonalAccessTokenAuthenticator`,
+`McpOAuthAccessTokenAuthenticator`, `McpOAuthTokenFacade`, `McpOAuthGrantFacade` and
+`McpOAuthClientRegistrationFacade`; a host can send their logs to its own channel.
 
 ### Proxy and firewall rules
 

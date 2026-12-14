@@ -163,7 +163,8 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
 
     /**
      * The first use after every rotation is written despite the throttle: a reuse of the rotated refresh token
-     * within its grace period revokes the grant only when the grant verified an access token since that rotation.
+     * within its grace period revokes the grant only when the grant verified an access token or rotated again since
+     * that rotation.
      */
     private function isLastUsedAtToUpdate(AbstractMcpOAuthGrant $grant, DateTimeImmutable $now): bool
     {

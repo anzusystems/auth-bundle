@@ -59,7 +59,7 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
 
-        $response = $this->requestToken($this->createRefreshFields($tokens->refreshToken));
+        $response = $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...);
 
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
         $refreshedTokens = $this->createTokenResponse($response);
@@ -77,12 +77,13 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
     {
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
-        self::assertSame(Response::HTTP_OK, $this->requestToken($this->createRefreshFields($tokens->refreshToken))->getStatusCode());
+        $response = $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...);
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
         self::assertSame(Response::HTTP_OK, $this->requestMcpEndpoint($tokens->accessToken)->getStatusCode());
         $grant = $this->getStoredGrant($grantId);
         self::assertGreaterThanOrEqual($grant->getRefreshTokenRotatedAt()->getTimestamp(), $grant->getLastUsedAt()->getTimestamp());
 
-        $response = $this->requestToken($this->createRefreshFields($tokens->refreshToken));
+        $response = $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...);
 
         self::assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
         self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
@@ -106,7 +107,7 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
             McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => AnzuApp::date(self::IN_ONE_HOUR),
         ]);
 
-        $response = $this->requestToken($this->createRefreshFields($refreshToken->value));
+        $response = $this->createRefreshFields($refreshToken->value) |> $this->requestToken(...);
 
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
         $refreshedTokens = $this->createTokenResponse($response);
@@ -165,7 +166,8 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         self::assertMatchesRegularExpression(self::NEW_REFRESH_TOKEN_PATTERN, $tokens->refreshToken);
         self::assertNotNull($this->findGrantByRefreshToken($tokens->refreshToken)->getAccessTokenHash());
         self::assertSame(Response::HTTP_OK, $this->requestMcpEndpoint($tokens->accessToken)->getStatusCode());
-        $response = $this->requestToken($this->createRefreshFields(refreshToken: $tokens->refreshToken, clientId: McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID));
+        $response = $this->createRefreshFields(refreshToken: $tokens->refreshToken, clientId: McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID)
+            |> $this->requestToken(...);
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
         $refreshedTokens = $this->createTokenResponse($response);
         self::assertSame($tokens->refreshToken, $refreshedTokens->refreshToken);

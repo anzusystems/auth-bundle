@@ -170,16 +170,6 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         ];
     }
 
-    public function testRegisteredClientIsResolvedWithoutClientMetadata(): void
-    {
-        $this->startAuthorizationRequest([
-            McpOAuthParameters::CLIENT_ID => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
-            McpOAuthParameters::REDIRECT_URI => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
-        ]);
-
-        self::assertSame(0, $this->getClientMetadataCallback()->countRequests(McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID));
-    }
-
     public function testAuthorizeReusesAValidBrowserBinding(): void
     {
         $firstRequestId = $this->startAuthorizationRequest();

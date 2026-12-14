@@ -250,9 +250,7 @@ final readonly class McpOAuthTokenFacade
         if ($grant instanceof AbstractMcpOAuthGrant) {
             return $grant;
         }
-        if (false === $this->revokeOnReuse($refreshTokenHash)) {
-            throw $this->reject(McpTokenFailureReason::UnknownToken);
-        }
+        $this->revokeOnReuse($refreshTokenHash);
 
         throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
     }
@@ -262,31 +260,28 @@ final readonly class McpOAuthTokenFacade
      * @throws RedisException
      * @throws SerializerException
      */
-    private function revokeOnReuse(string $refreshTokenHash): bool
+    private function revokeOnReuse(string $refreshTokenHash): void
     {
         $grant = $this->grantRepository->findOneByPreviousRefreshTokenHash($refreshTokenHash);
         if ($grant instanceof AbstractMcpOAuthGrant) {
             $this->revokeAfterReuseGrace($grant, $grant->getRefreshTokenRotatedAt());
 
-            return true;
+            return;
         }
-        $usedRefreshToken = $this->usedRefreshTokenStore->findOneByTokenHash($refreshTokenHash);
-        if (null === $usedRefreshToken) {
-            return false;
-        }
+        $usedRefreshToken = $this->usedRefreshTokenStore->findOneByTokenHash($refreshTokenHash)
+            ?? throw $this->reject(McpTokenFailureReason::UnknownToken);
         $grant = $this->grantRepository->find($usedRefreshToken->grantId);
         if (false === $grant instanceof AbstractMcpOAuthGrant) {
-            return false;
+            throw $this->reject(McpTokenFailureReason::UnknownToken);
         }
         $this->revokeAfterReuseGrace($grant, $usedRefreshToken->rotatedAt);
-
-        return true;
     }
 
     /**
-     * Within the grace period a reuse only means two refreshes of one client, unless the grant verified an access
-     * token since the rotation: then the newer tokens are in use and the reused one was stolen. With token_format old
-     * the previous access tokens stay valid in Redis, so a later use proves nothing and a reuse is only logged.
+     * Within the grace period a reuse only means two refreshes of one client, unless the grant was used since the
+     * rotation: it verified an access token or rotated again, so the newer tokens are in use and the reused one was
+     * stolen. With token_format old the previous access tokens stay valid in Redis, so a later use proves nothing and
+     * a reuse is only logged.
      *
      * @throws McpOAuthTokenException
      */

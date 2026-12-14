@@ -54,7 +54,6 @@ final class McpOAuthTestConfiguration
     public const string GRANT_COLUMN_EXPIRES_AT = 'expires_at';
     public const string GRANT_COLUMN_LAST_USED_AT = 'last_used_at';
     public const string GRANT_COLUMN_LOCKING_VERSION = 'locking_version';
-    public const string GRANT_COLUMN_PREVIOUS_REFRESH_TOKEN_HASH = 'previous_refresh_token_hash';
     public const string GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT = 'refresh_token_expires_at';
     public const string GRANT_COLUMN_REFRESH_TOKEN_HASH = 'refresh_token_hash';
     public const string GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT = 'refresh_token_rotated_at';

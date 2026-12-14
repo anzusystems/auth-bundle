@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Util;
 
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
-use AnzuSystems\AuthBundle\Model\Enum\McpHmacPurpose;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use Random\RandomException;

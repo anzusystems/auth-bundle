@@ -42,6 +42,7 @@ use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTo
 use AnzuSystems\AuthBundle\Domain\Process\GrantAccessOnResponseProcess;
 use AnzuSystems\AuthBundle\Domain\Process\OAuth2\GrantAccessByOAuth2TokenProcess;
 use AnzuSystems\AuthBundle\Domain\Process\RefreshTokenProcess;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Event\Listener\LogoutListener;
 use AnzuSystems\AuthBundle\Security\Authentication\McpOAuthAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator;
@@ -417,8 +418,14 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         $invalidClients = [
             'client_id with a colon' => [['client_id' => 'example:app'], 'and no ":" or "/"'],
             'client_id with a slash' => [['client_id' => 'example/app'], 'and no ":" or "/"'],
-            'client_id longer than 255 characters' => [['client_id' => str_repeat('a', 256)], 'at most 255 characters'],
-            'client_name longer than 255 characters' => [['client_name' => str_repeat('a', 256)], 'is longer than 255 characters'],
+            'client_id over its length limit' => [
+                ['client_id' => str_repeat('a', AbstractMcpOAuthGrant::CLIENT_ID_MAX_LENGTH + 1)],
+                sprintf('at most %d characters', AbstractMcpOAuthGrant::CLIENT_ID_MAX_LENGTH),
+            ],
+            'client_name over its length limit' => [
+                ['client_name' => str_repeat('a', AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH + 1)],
+                sprintf('is longer than %d characters', AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH),
+            ],
             'http prefix' => [['redirect_uri_prefix' => 'http://redirect.example.com/r/app-'], 'must be https'],
             'prefix with a question mark' => [['redirect_uri_prefix' => 'https://redirect.example.com/r?app-'], 'must be https'],
             'prefix with a percent sign' => [['redirect_uri_prefix' => 'https://redirect.example.com/r%2Fapp-'], 'must be https'],

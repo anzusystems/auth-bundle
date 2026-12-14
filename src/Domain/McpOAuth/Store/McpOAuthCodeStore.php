@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Store;
 
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
-use AnzuSystems\AuthBundle\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Traits\SerializerAwareTrait;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;

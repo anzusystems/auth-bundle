@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Store;
 
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationRequestDto;
-use AnzuSystems\AuthBundle\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Traits\SerializerAwareTrait;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use Redis;
@@ -48,7 +49,7 @@ final class McpOAuthAuthorizationRequestStore
      */
     public function findOneByRequestId(string $requestId): ?McpOAuthAuthorizationRequestDto
     {
-        return $this->redis->get(self::KEY_PREFIX . $requestId) |> $this->deserialize(...);
+        return $this->deserialize(value: $this->redis->get(self::KEY_PREFIX . $requestId), requestId: $requestId);
     }
 
     /**
@@ -88,7 +89,7 @@ final class McpOAuthAuthorizationRequestStore
      */
     public function consumeOneByRequestId(string $requestId): ?McpOAuthAuthorizationRequestDto
     {
-        return $this->redis->getDel(self::KEY_PREFIX . $requestId) |> $this->deserialize(...);
+        return $this->deserialize(value: $this->redis->getDel(self::KEY_PREFIX . $requestId), requestId: $requestId);
     }
 
     /**
@@ -102,19 +103,21 @@ final class McpOAuthAuthorizationRequestStore
     /**
      * @throws SerializerException
      */
-    private function deserialize(mixed $value): ?McpOAuthAuthorizationRequestDto
+    private function deserialize(mixed $value, string $requestId): ?McpOAuthAuthorizationRequestDto
     {
         if (false === is_string($value)) {
             return null;
         }
         $request = $this->serializer->deserialize($value, McpOAuthAuthorizationRequestDto::class);
         $signature = $request->signature;
-        if (false === $this->tokenUtil->isRecordSignatureMatching(
-            signature: $signature,
-            purpose: McpHmacPurpose::AuthorizationRequestRecord,
-            secret: $request->requestId,
-            payload: $this->serializePayload($request),
-        )) {
+        if (StringHelper::isNotSame($request->requestId, $requestId)
+            || false === $this->tokenUtil->isRecordSignatureMatching(
+                signature: $signature,
+                purpose: McpHmacPurpose::AuthorizationRequestRecord,
+                secret: $requestId,
+                payload: $this->serializePayload($request),
+            )
+        ) {
             return null;
         }
         $request->signature = $signature;

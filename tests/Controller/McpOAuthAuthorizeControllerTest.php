@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Tests\Controller;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthDecision;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthPageError;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
@@ -14,7 +15,6 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvid
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthCodeStore;
-use AnzuSystems\AuthBundle\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -517,6 +517,24 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         self::assertNull($this->getRequestStore()->findOneByRequestId($requestId));
         self::$client->request(Request::METHOD_GET, $redirectUrl);
         $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
+    }
+
+    public function testRequestCopiedUnderAnotherRequestIdIsRefused(): void
+    {
+        $approvedRequestId = $this->startAuthorizationRequest();
+        parse_str((string) parse_url($this->approveRequest($approvedRequestId, UserFixtures::TOKEN_MANAGER_ID), PHP_URL_QUERY), $query);
+        $requestId = $this->startAuthorizationRequest();
+        $redis = $this->getMcpOAuthRedis();
+        $redis->set(
+            key: McpOAuthAuthorizationRequestStore::KEY_PREFIX . $requestId,
+            value: (string) $redis->get(McpOAuthAuthorizationRequestStore::KEY_PREFIX . $approvedRequestId),
+            options: ['xx', 'keepttl'],
+        );
+
+        $this->requestComplete($requestId, (string) $query[McpOAuthServerMetadataProvider::QUERY_APPROVAL]);
+
+        $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
+        self::assertNotNull($this->getRequestStore()->findOneByRequestId($approvedRequestId));
     }
 
     public function testTamperedCodeIsRefused(): void

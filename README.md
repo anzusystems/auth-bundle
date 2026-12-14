@@ -117,7 +117,8 @@ revoke each with `anzu:personal-access-token:revoke` and create it again.
 selector) and reads both formats. `new` issues the new format, keeps the MCP access token on its connection in the
 database and refuses an MCP access token of the old format with 401; the client refreshes it. Deploy with `old`, switch
 to `new` when every process of the host runs this version, and do not go back to an earlier version after the switch:
-it refuses every token of the new format. Going back to `old` is safe.
+it refuses every token of the new format. Going back to `old` keeps every token working, but MCP access tokens are
+read from Redis again, so a write to Redis gives access to any connection.
 
 The migration adds the nullable `selector` with a unique index to the personal access token table, and `selector`,
 `access_token_hash` and `access_token_expires_at` to the MCP connection table. Give every existing connection a random
@@ -428,12 +429,14 @@ client, the connection id and the tools, and so is a change of its tools, with t
 connection revoked after a reused refresh token is logged at warning level.
 A refresh refused because another refresh of the same connection rotated the token at the same moment, and a rotated
 refresh token used again within the 60 second grace, are logged at info level. A rotated refresh token used again within
-the grace revokes the connection when the connection verified an access token since that rotation.
+the grace revokes the connection when the connection verified an access token since that rotation and `token_format`
+is `new`.
 
 A refused personal access token, access token or refresh token is logged at info level as `MCP token refused.` with
 `reason` (`malformedToken`, `unknownToken`, `invalidSecret`, `legacyTokenRejected`, `revoked`, `expired`,
 `userDisabled`, `clientMismatch`, `resourceMismatch`), `tokenType`, `tokenId`, `userId` and `clientId`. A refused token
-without a stored row is logged within the rate limit of the client IP. A registration is logged at info level with
+without a stored row is logged within the rate limit of the client IP when `mcp_oauth` is enabled; without it every
+refused token is logged. A registration is logged at info level with
 `redirect_uris`, `grant_types`, `response_types`, `token_endpoint_auth_method` and `client_name` of the document, a
 refused one also with `error`; strings are cut to 512 characters, lists to 10 items, and another type is logged by its
 type name. Every refresh of a connection that does not rotate its refresh token is logged at info level with the client
@@ -491,10 +494,12 @@ anzu_systems_common:
 
 A connection keeps its write tools only while its user holds `auth_mcp_connectWithWriteTools` (or is a super admin):
 the access token authenticator checks it on every request. Every refresh sets `lastUsedAt` of a connection; a request
-updates it at most once in 5 minutes, without raising its locking version. A connection ends 90 days after the
-consent by default, or 30 days after its last refresh. A refresh token used again more than 60 seconds after its
-rotation revokes the connection. Only the latest access token of a connection is valid, and a connection of a
-registered client with `rotate_refresh_token: false` keeps its refresh token on refresh.
+updates it at most once in 5 minutes, except the first request after each rotation, which is written at once, and
+never raises its locking version. A connection ends 90 days after the consent by default, or 30 days after its last
+refresh. A refresh token used again more than 60 seconds after its rotation revokes the connection. Only the latest
+access token of the new format of a connection is valid; with `token_format: old` the previous access token stays valid
+until it expires. A connection of a registered client with `rotate_refresh_token: false` keeps its refresh token on
+refresh.
 
 ### Notifications
 

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Util;
 
-use AnzuSystems\AuthBundle\Model\Enum\McpHmacPurpose;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
@@ -140,7 +140,7 @@ final class McpTokenUtilTest extends AbstractKernelTestCase
         $hash = $this->getTokenUtil()->createTokenHash($token, self::USER_ID);
 
         self::assertSame(
-            hash_hmac('sha256', sprintf('refreshToken:%s:%d:%s', self::SELECTOR, self::USER_ID, self::SECRET), $this->getHashKey()),
+            hash_hmac(algo: 'sha256', data: sprintf('refreshToken:%s:%d:%s', self::SELECTOR, self::USER_ID, self::SECRET), key: $this->getHashKey()),
             $hash,
         );
         self::assertTrue($this->getTokenUtil()->isTokenHashMatching(expectedHash: $hash, token: $token, userId: self::USER_ID));
@@ -162,7 +162,7 @@ final class McpTokenUtilTest extends AbstractKernelTestCase
     {
         $codeHash = $this->getTokenUtil()->createHmac(McpHmacPurpose::AuthorizationCode, self::SECRET);
 
-        self::assertSame(hash_hmac('sha256', 'authorizationCode:' . self::SECRET, $this->getHashKey()), $codeHash);
+        self::assertSame(hash_hmac(algo: 'sha256', data: 'authorizationCode:' . self::SECRET, key: $this->getHashKey()), $codeHash);
         self::assertNotSame($codeHash, $this->getTokenUtil()->createHmac(McpHmacPurpose::BrowserBinding, self::SECRET));
         self::assertTrue($this->getTokenUtil()->isHmacMatching(expectedHash: $codeHash, purpose: McpHmacPurpose::AuthorizationCode, value: self::SECRET));
         self::assertFalse($this->getTokenUtil()->isHmacMatching(expectedHash: $codeHash, purpose: McpHmacPurpose::Approval, value: self::SECRET));

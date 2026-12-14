@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthSecretFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationServerMetadataDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
@@ -33,8 +34,6 @@ use Redis;
 final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
 {
     use LogAssertionsTrait;
-
-    private const int CODE_BYTES = 32;
 
     protected function setUp(): void
     {
@@ -126,7 +125,7 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
         string $clientId = McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
         string $redirectUri = McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI,
     ): McpOAuthTokenResponseDto {
-        $code = random_bytes(self::CODE_BYTES) |> bin2hex(...);
+        $code = random_bytes(McpOAuthSecretFactory::SECRET_BYTES) |> bin2hex(...);
         self::getContainer()->get(McpOAuthCodeStore::class)->create(
             plainCode: $code,
             code: new McpOAuthCodeDto(

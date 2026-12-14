@@ -40,7 +40,6 @@ use Lcobucci\JWT\Encoding\JoseEncoder;
 use Psr\Log\LoggerInterface;
 use Random\RandomException;
 use RedisException;
-use UnexpectedValueException;
 
 final readonly class McpOAuthTokenFacade
 {
@@ -184,14 +183,14 @@ final readonly class McpOAuthTokenFacade
         $value = $parameters->findOne(McpOAuthParameters::REFRESH_TOKEN)
             ?? throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_REQUEST);
         $refreshToken = $this->tokenUtil->createPlainTokenFromValue(McpTokenKind::RefreshToken, $value)
-            ?? throw $this->createRefreshFailure(McpTokenFailureReason::MalformedToken);
+            ?? throw $this->reject(McpTokenFailureReason::MalformedToken);
         $grant = $refreshToken->isLegacy()
             ? $this->findCurrentGrantByLegacyToken($refreshToken)
             : $this->findCurrentGrant($refreshToken);
         $now = AnzuApp::date();
         $reason = $this->findRefreshFailureReason(grant: $grant, clientId: $clientId, now: $now);
         if ($reason instanceof McpTokenFailureReason) {
-            throw $this->createRefreshFailure($reason, $grant);
+            throw $this->reject($reason, $grant);
         }
         $this->currentUserProvider->setCurrentUser($grant->getUser());
         if ($this->configuration->isNonRotatingClientId($grant->getClientId())) {
@@ -209,13 +208,13 @@ final readonly class McpOAuthTokenFacade
     private function findCurrentGrant(McpPlainToken $refreshToken): AbstractMcpOAuthGrant
     {
         $grant = $this->grantRepository->findOneBySelector((string) $refreshToken->selector)
-            ?? throw $this->createRefreshFailure(McpTokenFailureReason::UnknownToken);
+            ?? throw $this->reject(McpTokenFailureReason::UnknownToken);
         $refreshTokenHash = $this->tokenUtil->createTokenHash($refreshToken, (int) $grant->getUser()->getId());
         if (hash_equals($grant->getRefreshTokenHash(), $refreshTokenHash)) {
             return $grant;
         }
         $rotatedAt = $this->findRotatedAt(grant: $grant, refreshTokenHash: $refreshTokenHash)
-            ?? throw $this->createRefreshFailure(McpTokenFailureReason::InvalidSecret, $grant);
+            ?? throw $this->reject(McpTokenFailureReason::InvalidSecret, $grant);
         $this->revokeAfterReuseGrace($grant, $rotatedAt);
 
         throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
@@ -252,13 +251,14 @@ final readonly class McpOAuthTokenFacade
             return $grant;
         }
         if (false === $this->revokeOnReuse($refreshTokenHash)) {
-            throw $this->createRefreshFailure(McpTokenFailureReason::UnknownToken);
+            throw $this->reject(McpTokenFailureReason::UnknownToken);
         }
 
         throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
     }
 
     /**
+     * @throws McpOAuthTokenException
      * @throws RedisException
      * @throws SerializerException
      */
@@ -285,15 +285,20 @@ final readonly class McpOAuthTokenFacade
 
     /**
      * Within the grace period a reuse only means two refreshes of one client, unless the grant verified an access
-     * token since the rotation: then the newer tokens are in use and the reused one was stolen.
+     * token since the rotation: then the newer tokens are in use and the reused one was stolen. With token_format old
+     * the previous access tokens stay valid in Redis, so a later use proves nothing and a reuse is only logged.
+     *
+     * @throws McpOAuthTokenException
      */
     private function revokeAfterReuseGrace(AbstractMcpOAuthGrant $grant, DateTimeImmutable $rotatedAt): void
     {
         $graceEnd = $rotatedAt->modify(sprintf('+%d seconds', self::REFRESH_TOKEN_REUSE_GRACE_SECONDS));
         if ($grant->isRevoked()) {
-            return;
+            throw $this->reject(McpTokenFailureReason::Revoked, $grant);
         }
-        if (AnzuApp::date() <= $graceEnd && $grant->getLastUsedAt() <= $rotatedAt) {
+        if (AnzuApp::date() <= $graceEnd
+            && ($this->tokenConfiguration->tokenFormat->is(McpTokenFormat::Old) || $grant->getLastUsedAt() < $rotatedAt)
+        ) {
             $this->logger->info(self::LOG_MESSAGE_REUSED_IN_GRACE, $this->grantFacade->createLogContext($grant));
 
             return;
@@ -328,7 +333,7 @@ final readonly class McpOAuthTokenFacade
         return null;
     }
 
-    private function createRefreshFailure(McpTokenFailureReason $reason, ?AbstractMcpOAuthGrant $grant = null): McpOAuthTokenException
+    private function reject(McpTokenFailureReason $reason, ?AbstractMcpOAuthGrant $grant = null): McpOAuthTokenException
     {
         $failure = McpTokenFailure::createForGrant(reason: $reason, kind: McpTokenKind::RefreshToken, grant: $grant);
         $this->logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());
@@ -388,7 +393,7 @@ final readonly class McpOAuthTokenFacade
         ?string $clientIp,
     ): McpOAuthTokenResponseDto {
         $selector = $refreshToken->selector
-            ?? throw new UnexpectedValueException(sprintf('The registered client grant "%d" holds a refresh token of the old format.', (int) $grant->getId()));
+            ?? throw $this->reject(McpTokenFailureReason::LegacyTokenRejected, $grant);
         $previousAccessTokenExpiresAt = $grant->getAccessTokenExpiresAt();
         $accessToken = $this->tokenUtil->createToken(McpTokenKind::AccessToken, $selector);
         try {

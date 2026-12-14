@@ -32,6 +32,10 @@ final class McpOAuthTestConfiguration
     public const string REGISTRATION_ROTATING_CLIENT_NAME = 'Example Rotating App';
     public const string REGISTRATION_ROTATING_REDIRECT_URI_PREFIX = 'https://redirect.example.com/r/rotating-app-';
     public const string REGISTRATION_ROTATING_REDIRECT_URI = self::REGISTRATION_ROTATING_REDIRECT_URI_PREFIX . '0123456789abcdef';
+    public const string DISABLED_REGISTRATION_CLIENT_ID = 'example-disabled-registration-app';
+    public const string DISABLED_REGISTRATION_CLIENT_NAME = 'Example Disabled Registration App';
+    public const string DISABLED_REGISTRATION_REDIRECT_URI_PREFIX = 'https://redirect.example.com/r/disabled-registration-app-';
+    public const string DISABLED_REGISTRATION_REDIRECT_URI = self::DISABLED_REGISTRATION_REDIRECT_URI_PREFIX . '0123456789abcdef';
     public const string CONSENT_URL_PREFIX = 'https://admin.localhost/mcp-oauth/authorize/';
     public const string CONSENT_URL = self::CONSENT_URL_PREFIX . McpOAuthConfiguration::CONSENT_URL_REQUEST_ID_PLACEHOLDER;
     public const string REDIS_SERVICE_ID = 'TestMcpOAuthRedis';

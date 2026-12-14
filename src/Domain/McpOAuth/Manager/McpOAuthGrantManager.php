@@ -31,12 +31,14 @@ final class McpOAuthGrantManager extends AbstractManager
         bool $flush = true,
     ): AbstractMcpOAuthGrant {
         $this->trackModification($grant);
+        $now = AnzuApp::date();
         $grant
             ->setSelector($selector)
             ->setPreviousRefreshTokenHash($grant->getRefreshTokenHash())
             ->setRefreshTokenHash($refreshTokenHash)
-            ->setRefreshTokenRotatedAt(AnzuApp::date())
-            ->setLastUsedAt(AnzuApp::date())
+            ->setRefreshTokenRotatedAt($now)
+            // The columns hold whole seconds, so a first use in the second of the rotation must count as a use after it.
+            ->setLastUsedAt($now->modify('-1 second'))
             ->setRefreshTokenExpiresAt($refreshTokenExpiresAt)
             ->setAccessTokenHash($accessTokenHash)
             ->setAccessTokenExpiresAt($accessTokenExpiresAt)

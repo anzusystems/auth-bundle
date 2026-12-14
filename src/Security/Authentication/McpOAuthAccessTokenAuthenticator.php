@@ -51,7 +51,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         private readonly McpTokenUtil $tokenUtil,
         private readonly McpTokenConfiguration $tokenConfiguration,
         private readonly LoggerInterface $logger,
-        private readonly ?McpOAuthRateLimiter $rateLimiter = null,
+        private readonly McpOAuthRateLimiter $rateLimiter,
     ) {
     }
 
@@ -114,7 +114,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         ) {
             throw $this->reject(request: $request, reason: McpTokenFailureReason::InvalidSecret, grant: $grant);
         }
-        if ($grant->getAccessTokenExpiresAt() <= $now) {
+        if (false === $grant->isRevoked() && $grant->getAccessTokenExpiresAt() <= $now) {
             throw $this->reject(request: $request, reason: McpTokenFailureReason::Expired, grant: $grant);
         }
 
@@ -168,7 +168,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
     private function isLastUsedAtToUpdate(AbstractMcpOAuthGrant $grant, DateTimeImmutable $now): bool
     {
         return $this->isLastUsedAtOutdated($grant->getLastUsedAt(), $now)
-            || (false === AnzuApp::isReadOnlyMode() && $grant->getLastUsedAt() <= $grant->getRefreshTokenRotatedAt());
+            || (false === AnzuApp::isReadOnlyMode() && $grant->getLastUsedAt() < $grant->getRefreshTokenRotatedAt());
     }
 
     private function reject(Request $request, McpTokenFailureReason $reason, ?AbstractMcpOAuthGrant $grant = null): AuthenticationException

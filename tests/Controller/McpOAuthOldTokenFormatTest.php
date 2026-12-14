@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthUsedRefreshTokenStore;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\AnzuTestKernel;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Kernel\AnzuKernel;
 use AnzuSystems\Contracts\AnzuApp;
@@ -19,6 +22,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
 {
+    use LogAssertionsTrait;
     use McpOAuthTestTrait;
 
     private const string OLD_ACCESS_TOKEN_PATTERN = '~^anzu_mat_[0-9a-f]{64}\z~';
@@ -67,6 +71,26 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         self::assertNull($storedGrant->getAccessTokenHash());
         self::assertIsString($this->getMcpOAuthRedis()->get(McpOAuthUsedRefreshTokenStore::KEY_PREFIX . hash('sha256', $tokens->refreshToken)));
         self::assertSame(Response::HTTP_OK, $this->requestMcpEndpoint($refreshedTokens->accessToken)->getStatusCode());
+    }
+
+    public function testReuseWithinTheGraceAfterAUseOfThePreviousAccessTokenKeepsTheGrant(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+        self::assertSame(Response::HTTP_OK, $this->requestToken($this->createRefreshFields($tokens->refreshToken))->getStatusCode());
+        self::assertSame(Response::HTTP_OK, $this->requestMcpEndpoint($tokens->accessToken)->getStatusCode());
+        $grant = $this->getStoredGrant($grantId);
+        self::assertGreaterThanOrEqual($grant->getRefreshTokenRotatedAt()->getTimestamp(), $grant->getLastUsedAt()->getTimestamp());
+
+        $response = $this->requestToken($this->createRefreshFields($tokens->refreshToken));
+
+        self::assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
+        self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
+        $this->assertInfoLoggedOnce(McpOAuthTokenFacade::LOG_MESSAGE_REUSED_IN_GRACE, [
+            'userId' => UserFixtures::TOKEN_MANAGER_ID,
+            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            'grantId' => $grantId,
+        ]);
     }
 
     public function testNewFormatRefreshTokenIsRefreshedToTheOldFormat(): void

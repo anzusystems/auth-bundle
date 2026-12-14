@@ -20,7 +20,7 @@ use Psr\Log\LoggerInterface;
 
 /**
  * Stores nothing, so it works in the read-only mode too: a client gets the client_id of the registered client whose
- * prefix its redirect URIs have, and its redirect URI is checked again on every authorization.
+ * prefix its redirect URIs have.
  */
 final class McpOAuthClientRegistrationFacade
 {

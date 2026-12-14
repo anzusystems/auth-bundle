@@ -320,9 +320,6 @@ trait McpOAuthTestTrait
     }
 
     /**
-     * phpredis reconnects by itself after close(), so only a host that refuses the connection fails every command.
-     */
-    /**
      * @param string|int|null $value null removes the field
      */
     protected function changeRedisRecord(string $key, string $field, string|int|null $value): void
@@ -339,6 +336,9 @@ trait McpOAuthTestTrait
         $this->getMcpOAuthRedis()->set(key: $key, value: json_encode(value: $data, flags: JSON_THROW_ON_ERROR), options: ['xx', 'keepttl']);
     }
 
+    /**
+     * phpredis reconnects by itself after close(), so only a host that refuses the connection fails every command.
+     */
     protected function connectRedisToAClosedPort(): void
     {
         try {

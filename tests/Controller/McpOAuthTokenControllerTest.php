@@ -80,11 +80,11 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertNull($grant->getRevokedAt());
         self::assertSame($accessTokenSelector, $grant->getSelector());
         self::assertSame(
-            $this->createTokenHash($body['access_token'], McpTokenKind::AccessToken, UserFixtures::TOKEN_MANAGER_ID),
+            $this->createTokenHash(plainToken: $body['access_token'], kind: McpTokenKind::AccessToken, userId: UserFixtures::TOKEN_MANAGER_ID),
             $grant->getAccessTokenHash(),
         );
         self::assertSame(
-            $this->createTokenHash($body['refresh_token'], McpTokenKind::RefreshToken, UserFixtures::TOKEN_MANAGER_ID),
+            $this->createTokenHash(plainToken: $body['refresh_token'], kind: McpTokenKind::RefreshToken, userId: UserFixtures::TOKEN_MANAGER_ID),
             $grant->getRefreshTokenHash(),
         );
         self::assertEqualsWithDelta(AnzuApp::date('+1 hour')->getTimestamp(), $grant->getAccessTokenExpiresAt()?->getTimestamp(), 60);
@@ -236,11 +236,11 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertSame($grant->getId(), $rotatedGrant->getId());
         self::assertSame($grant->getSelector(), $rotatedGrant->getSelector());
         self::assertSame(
-            $this->createTokenHash($tokens->refreshToken, McpTokenKind::RefreshToken, UserFixtures::TOKEN_MANAGER_ID),
+            $this->createTokenHash(plainToken: $tokens->refreshToken, kind: McpTokenKind::RefreshToken, userId: UserFixtures::TOKEN_MANAGER_ID),
             $rotatedGrant->getPreviousRefreshTokenHash(),
         );
         self::assertSame(
-            $this->createTokenHash($refreshed->accessToken, McpTokenKind::AccessToken, UserFixtures::TOKEN_MANAGER_ID),
+            $this->createTokenHash(plainToken: $refreshed->accessToken, kind: McpTokenKind::AccessToken, userId: UserFixtures::TOKEN_MANAGER_ID),
             $rotatedGrant->getAccessTokenHash(),
         );
         self::assertGreaterThan($lastUsedAt, $rotatedGrant->getLastUsedAt());
@@ -328,13 +328,21 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
 
         $stampedRevokedAt = new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO);
         $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => $stampedRevokedAt]);
-        $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...);
+        $response = $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...);
 
+        $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_GRANT);
         self::assertEqualsWithDelta(
             $stampedRevokedAt->getTimestamp(),
             $this->getStoredGrant($grantId)->getRevokedAt()?->getTimestamp(),
             60,
         );
+        $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
+            'reason' => McpTokenFailureReason::Revoked->value,
+            'tokenType' => McpTokenKind::RefreshToken->value,
+            'tokenId' => $grantId,
+            'userId' => UserFixtures::TOKEN_MANAGER_ID,
+            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+        ]);
     }
 
     /**
@@ -373,7 +381,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         }
         $this->stampGrant($grantId, [
             McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => $rotatedAt,
-            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $rotatedAt,
+            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $rotatedAt->modify('-1 second'),
         ]);
         self::assertSame(Response::HTTP_OK, $this->requestMcpEndpoint($latest->accessToken)->getStatusCode());
         $lastUsedAt = $this->getStoredGrant($grantId)->getLastUsedAt();
@@ -399,6 +407,21 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     {
         yield 'previous refresh token' => [false];
         yield 'refresh token of the rotated list' => [true];
+    }
+
+    public function testReuseAfterAUseInTheSecondOfTheRotationRevokesTheGrant(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+        $refreshed = $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...) |> $this->createTokenResponse(...);
+        self::assertSame(Response::HTTP_OK, $this->requestMcpEndpoint($refreshed->accessToken)->getStatusCode());
+        $grant = $this->getStoredGrant($grantId);
+        self::assertSame($grant->getRefreshTokenRotatedAt()->getTimestamp(), $grant->getLastUsedAt()->getTimestamp());
+
+        $response = $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...);
+
+        $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_GRANT);
+        self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
     }
 
     /**
@@ -434,7 +457,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_GRANT);
         $storedGrant = $this->getStoredGrant($grantId);
         self::assertSame(
-            $this->createTokenHash($tokens->refreshToken, McpTokenKind::RefreshToken, UserFixtures::TOKEN_MANAGER_ID),
+            $this->createTokenHash(plainToken: $tokens->refreshToken, kind: McpTokenKind::RefreshToken, userId: UserFixtures::TOKEN_MANAGER_ID),
             $storedGrant->getRefreshTokenHash(),
         );
         self::assertSame(isset($columns[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT]), $storedGrant->isRevoked());
@@ -501,7 +524,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $this->assertTokenError(response: $response, expectedError: McpOAuthException::ERROR_TEMPORARILY_UNAVAILABLE, expectedStatusCode: Response::HTTP_SERVICE_UNAVAILABLE);
         self::assertSame((string) McpOAuthResponseFactory::RETRY_AFTER_SECONDS, $response->headers->get('Retry-After'));
         self::assertSame(
-            $this->createTokenHash($tokens->refreshToken, McpTokenKind::RefreshToken, UserFixtures::TOKEN_MANAGER_ID),
+            $this->createTokenHash(plainToken: $tokens->refreshToken, kind: McpTokenKind::RefreshToken, userId: UserFixtures::TOKEN_MANAGER_ID),
             $this->getStoredGrant($grantId)->getRefreshTokenHash(),
         );
     }
@@ -553,7 +576,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             60,
         );
         self::assertSame(
-            $this->createTokenHash($refreshed->accessToken, McpTokenKind::AccessToken, UserFixtures::TOKEN_MANAGER_ID),
+            $this->createTokenHash(plainToken: $refreshed->accessToken, kind: McpTokenKind::AccessToken, userId: UserFixtures::TOKEN_MANAGER_ID),
             $extendedGrant->getAccessTokenHash(),
         );
         self::assertSame(Response::HTTP_OK, $this->requestMcpEndpoint($refreshed->accessToken)->getStatusCode());
@@ -566,6 +589,25 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     {
         yield 'by the refresh token lifetime' => [null];
         yield 'up to the end of the grant' => ['+10 days'];
+    }
+
+    public function testRegisteredClientRefreshTokenOfTheOldFormatIsRefused(): void
+    {
+        $grantId = (int) $this->findGrantByRefreshToken($this->runRegisteredClientFlow()->refreshToken)->getId();
+        $legacyTokens = $this->createLegacyTokens($grantId);
+
+        $response = $this->createRefreshFields(refreshToken: $legacyTokens->refreshToken, clientId: McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID)
+            |> $this->requestToken(...);
+
+        $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_GRANT);
+        self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
+        $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
+            'reason' => McpTokenFailureReason::LegacyTokenRejected->value,
+            'tokenType' => McpTokenKind::RefreshToken->value,
+            'tokenId' => $grantId,
+            'userId' => UserFixtures::TOKEN_MANAGER_ID,
+            'clientId' => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
+        ]);
     }
 
     public function testRegisteredClientRefreshesWithoutRedis(): void
@@ -670,7 +712,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     private function stampUsedRefreshTokenRotatedAt(string $refreshToken, int $grantId, DateTimeImmutable $rotatedAt): void
     {
         $key = McpOAuthUsedRefreshTokenStore::KEY_PREFIX
-            . $this->createTokenHash($refreshToken, McpTokenKind::RefreshToken, UserFixtures::TOKEN_MANAGER_ID);
+            . $this->createTokenHash(plainToken: $refreshToken, kind: McpTokenKind::RefreshToken, userId: UserFixtures::TOKEN_MANAGER_ID);
         $redis = $this->getMcpOAuthRedis();
         self::assertIsString($redis->get($key));
         $usedRefreshToken = new McpOAuthUsedRefreshTokenDto(grantId: $grantId, rotatedAt: $rotatedAt);

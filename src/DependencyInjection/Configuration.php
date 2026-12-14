@@ -56,7 +56,7 @@ final class Configuration implements ConfigurationInterface
                     ->end()
                 ->end()
                 // No enumNode, validate() or cannotBeEmpty(): an env placeholder reaches them as "" and would fail the
-                // build of the container. McpTokenConfiguration checks both options when a token is created or verified.
+                // build of the container.
                 ->scalarNode('token_hash_key')
                     ->defaultValue('')
                     ->info('Secret of at least 64 characters, the same for every process, e.g. %env(AUTH_TOKEN_HASH_KEY)%; checked when a token is created or verified.')
@@ -164,7 +164,7 @@ final class Configuration implements ConfigurationInterface
                                         ->info('Fixed client_id returned by /oauth/register; not a URL.')
                                         ->validate()
                                             ->ifTrue(static fn (string $clientId): bool => false === McpOAuthConfiguration::isRegistrationClientIdValid($clientId))
-                                            ->thenInvalid('The mcp_oauth registration client_id "%s" must have at most 255 characters and no ":" or "/".')
+                                            ->thenInvalid(sprintf('The mcp_oauth registration client_id "%%s" must have at most %d characters and no ":" or "/".', AbstractMcpOAuthGrant::CLIENT_ID_MAX_LENGTH))
                                         ->end()
                                     ->end()
                                     ->scalarNode('client_name')
@@ -173,7 +173,7 @@ final class Configuration implements ConfigurationInterface
                                         ->info('Name shown on the consent page.')
                                         ->validate()
                                             ->ifTrue(static fn (string $clientName): bool => mb_strlen($clientName) > AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH)
-                                            ->thenInvalid('The mcp_oauth registration client_name "%s" is longer than 255 characters.')
+                                            ->thenInvalid(sprintf('The mcp_oauth registration client_name "%%s" is longer than %d characters.', AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH))
                                         ->end()
                                     ->end()
                                     ->scalarNode('redirect_uri_prefix')

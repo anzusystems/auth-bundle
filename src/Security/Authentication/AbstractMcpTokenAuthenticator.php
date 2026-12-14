@@ -65,7 +65,7 @@ abstract class AbstractMcpTokenAuthenticator extends AbstractAuthenticator imple
 
     /**
      * A refusal without a stored row is logged within a limit per client IP, so a flood of made-up tokens does not
-     * flood the log too.
+     * flood the log too. The limiter exists only with mcp_oauth enabled; without it every refusal is logged.
      */
     protected function isFailureLogged(Request $request, McpTokenFailure $failure, ?McpOAuthRateLimiter $rateLimiter): bool
     {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\Data\RefreshTokenStorage\InMemoryRefreshTokenStorage;
 use AnzuSystems\AuthBundle\Tests\Data\Repository\UserRepository;
 
@@ -38,6 +39,14 @@ return [
         'mcp_oauth' => [
             'registration' => [
                 'enabled' => false,
+                'clients' => [
+                    [
+                        'client_id' => McpOAuthTestConfiguration::DISABLED_REGISTRATION_CLIENT_ID,
+                        'client_name' => McpOAuthTestConfiguration::DISABLED_REGISTRATION_CLIENT_NAME,
+                        'redirect_uri_prefix' => McpOAuthTestConfiguration::DISABLED_REGISTRATION_REDIRECT_URI_PREFIX,
+                        'rotate_refresh_token' => false,
+                    ],
+                ],
             ],
         ],
     ],

@@ -117,6 +117,10 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         yield 'grant moved to another user' => [McpTokenFailureReason::InvalidSecret, true, [McpOAuthTestConfiguration::GRANT_COLUMN_USER_ID => UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID]];
         yield 'expired access token' => [McpTokenFailureReason::Expired, true, [McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
         yield 'revoked grant' => [McpTokenFailureReason::Revoked, true, [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
+        yield 'revoked grant with an expired access token' => [McpTokenFailureReason::Revoked, true, [
+            McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO),
+            McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO),
+        ]];
         yield 'expired grant' => [McpTokenFailureReason::Expired, true, [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
         yield 'grant of another resource' => [McpTokenFailureReason::ResourceMismatch, true, [McpOAuthTestConfiguration::GRANT_COLUMN_RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE]];
         yield 'disabled user' => [McpTokenFailureReason::UserDisabled, true, [], true];
@@ -250,7 +254,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $rotatedAt = new DateTimeImmutable('-10 seconds');
         $this->stampGrant($grantId, [
             McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => $rotatedAt,
-            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $rotatedAt,
+            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $rotatedAt->modify('-1 second'),
         ]);
 
         $response = $this->requestMcpEndpoint($tokens->accessToken);

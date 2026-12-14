@@ -321,7 +321,7 @@ format also with `token_format: old`.
 The authorization code lives 60 seconds and a pending request 10 minutes. A client metadata document must be served
 over `https` on port 443 from an allowed host, without redirects, within 5 seconds, as at most 5 KiB of JSON. Its
 `client_id` must be its own URL, `redirect_uris` must be a non-empty list of strings, `token_endpoint_auth_method` must
-be missing or `none`, and `grant_types`, if present, must contain `authorization_code`. The requested `redirect_uri` must
+be missing or `none`, and `grant_types`, if present, must be a list of strings with `authorization_code`. The requested `redirect_uri` must
 be one of `redirect_uris` and use `https`, or `http` on a loopback host, where its port may differ.
 
 ### Rate limit

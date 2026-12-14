@@ -213,6 +213,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         yield 'document too large without content-length' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::TOO_LARGE_URL]];
         yield 'document too large by content-length' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::TOO_LARGE_DECLARED_URL]];
         yield 'document with a redirect_uri that is not a string' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::NON_STRING_REDIRECT_URI_URL]];
+        yield 'document with a grant type that is not a string' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::NON_STRING_GRANT_TYPE_URL]];
         yield 'document redirected' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::REDIRECT_URL]];
         yield 'document of another client_id' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::WRONG_CLIENT_ID_URL]];
         yield 'document with a client secret' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::CLIENT_SECRET_URL]];
@@ -318,7 +319,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         self::getContainer()->get(McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL)
             ->get(
                 McpOAuthClientResolver::CACHE_KEY_PREFIX . hash('sha256', $clientId),
-                static fn (): string => self::WRONG_APPROVAL . McpOAuthClientResolver::RECORD_SEPARATOR . $document,
+                static fn (): string => McpOAuthTestConfiguration::UNKNOWN_SECRET . McpOAuthClientResolver::RECORD_SEPARATOR . $document,
             );
 
         $response = $this->startAuthorization([McpOAuthParameters::REDIRECT_URI => self::FOREIGN_REDIRECT_URI]);
@@ -483,30 +484,25 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         self::assertNotNull($this->getRequestStore()->findOneByRequestId($requestId));
     }
 
-    public function testTamperedRequestIsRefused(): void
+    #[DataProvider('changedRequestDataProvider')]
+    public function testChangedRequestIsRefused(string $field, ?string $value): void
     {
         $requestId = $this->startAuthorizationRequest();
         $redirectUrl = $this->approveRequest($requestId, UserFixtures::TOKEN_MANAGER_ID);
-        $this->changeRedisRecord(
-            key: McpOAuthAuthorizationRequestStore::KEY_PREFIX . $requestId,
-            field: self::FIELD_REDIRECT_URI,
-            value: self::FOREIGN_REDIRECT_URI,
-        );
-
-        self::$client->request(Request::METHOD_GET, $redirectUrl);
-
-        $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
-    }
-
-    public function testUnsignedRequestOfThePreviousVersionIsRefused(): void
-    {
-        $requestId = $this->startAuthorizationRequest();
-        $redirectUrl = $this->approveRequest($requestId, UserFixtures::TOKEN_MANAGER_ID);
-        $this->changeRedisRecord(key: McpOAuthAuthorizationRequestStore::KEY_PREFIX . $requestId, field: self::FIELD_SIGNATURE, value: null);
+        $this->changeRedisRecord(key: McpOAuthAuthorizationRequestStore::KEY_PREFIX . $requestId, field: $field, value: $value);
 
         self::assertNull($this->getRequestStore()->findOneByRequestId($requestId));
         self::$client->request(Request::METHOD_GET, $redirectUrl);
         $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
+    }
+
+    /**
+     * @return iterable<string, array{string, string|null}>
+     */
+    public static function changedRequestDataProvider(): iterable
+    {
+        yield 'changed redirect URI' => [self::FIELD_REDIRECT_URI, self::FOREIGN_REDIRECT_URI];
+        yield 'unsigned request of the previous version' => [self::FIELD_SIGNATURE, null];
     }
 
     public function testRequestCopiedUnderAnotherRequestIdIsRefused(): void

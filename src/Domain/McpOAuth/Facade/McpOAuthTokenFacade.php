@@ -212,29 +212,19 @@ final readonly class McpOAuthTokenFacade
         if (hash_equals($grant->getRefreshTokenHash(), $refreshTokenHash)) {
             return $grant;
         }
-        $rotatedAt = $this->findRotatedAt(grant: $grant, refreshTokenHash: $refreshTokenHash)
-            ?? throw $this->reject(McpTokenFailureReason::InvalidSecret, $grant);
-        $this->revokeAfterReuseGrace($grant, $rotatedAt);
-
-        throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
-    }
-
-    /**
-     * @throws RedisException
-     * @throws SerializerException
-     */
-    private function findRotatedAt(AbstractMcpOAuthGrant $grant, string $refreshTokenHash): ?DateTimeImmutable
-    {
         $previousRefreshTokenHash = $grant->getPreviousRefreshTokenHash();
         if (is_string($previousRefreshTokenHash) && hash_equals($previousRefreshTokenHash, $refreshTokenHash)) {
-            return $grant->getRefreshTokenRotatedAt();
+            $this->revokeAfterReuseGrace(grant: $grant, rotatedAt: $grant->getRefreshTokenRotatedAt(), isRotatedAgain: false);
+
+            throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
         }
         $usedRefreshToken = $this->usedRefreshTokenStore->findOneByTokenHash($refreshTokenHash);
         if (null === $usedRefreshToken || $usedRefreshToken->grantId !== $grant->getId()) {
-            return null;
+            throw $this->reject(McpTokenFailureReason::InvalidSecret, $grant);
         }
+        $this->revokeAfterReuseGrace(grant: $grant, rotatedAt: $usedRefreshToken->rotatedAt, isRotatedAgain: true);
 
-        return $usedRefreshToken->rotatedAt;
+        throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
     }
 
     /**
@@ -263,7 +253,7 @@ final readonly class McpOAuthTokenFacade
     {
         $grant = $this->grantRepository->findOneByPreviousRefreshTokenHash($refreshTokenHash);
         if ($grant instanceof AbstractMcpOAuthGrant) {
-            $this->revokeAfterReuseGrace($grant, $grant->getRefreshTokenRotatedAt());
+            $this->revokeAfterReuseGrace(grant: $grant, rotatedAt: $grant->getRefreshTokenRotatedAt(), isRotatedAgain: false);
 
             return;
         }
@@ -273,25 +263,29 @@ final readonly class McpOAuthTokenFacade
         if (false === $grant instanceof AbstractMcpOAuthGrant) {
             throw $this->reject(McpTokenFailureReason::UnknownToken);
         }
-        $this->revokeAfterReuseGrace($grant, $usedRefreshToken->rotatedAt);
+        $this->revokeAfterReuseGrace(grant: $grant, rotatedAt: $usedRefreshToken->rotatedAt, isRotatedAgain: true);
     }
 
     /**
      * Within the grace period a reuse only means two refreshes of one client, unless the grant was used since the
      * rotation: it verified an access token or rotated again, so the newer tokens are in use and the reused one was
-     * stolen. With token_format old the previous access tokens stay valid in Redis, so a later use proves nothing and
-     * a reuse is only logged.
+     * stolen. A token found in the rotated list, not as the previous one, always rotated again: lastUsedAt in whole
+     * seconds does not show a second rotation within two seconds. With token_format old the previous access tokens stay
+     * valid in Redis, so a later use proves nothing and a reuse is only logged.
      *
      * @throws McpOAuthTokenException
      */
-    private function revokeAfterReuseGrace(AbstractMcpOAuthGrant $grant, DateTimeImmutable $rotatedAt): void
+    private function revokeAfterReuseGrace(AbstractMcpOAuthGrant $grant, DateTimeImmutable $rotatedAt, bool $isRotatedAgain): void
     {
         $graceEnd = $rotatedAt->modify(sprintf('+%d seconds', self::REFRESH_TOKEN_REUSE_GRACE_SECONDS));
         if ($grant->isRevoked()) {
             throw $this->reject(McpTokenFailureReason::Revoked, $grant);
         }
         if (AnzuApp::date() <= $graceEnd
-            && ($this->tokenConfiguration->tokenFormat->is(McpTokenFormat::Old) || $grant->getLastUsedAt() < $rotatedAt)
+            && (
+                $this->tokenConfiguration->tokenFormat->is(McpTokenFormat::Old)
+                || (false === $isRotatedAgain && $grant->getLastUsedAt() < $rotatedAt)
+            )
         ) {
             $this->logger->info(self::LOG_MESSAGE_REUSED_IN_GRACE, $this->grantFacade->createLogContext($grant));
 

@@ -29,6 +29,7 @@ final class McpOAuthClientMetadataMockClientCallback
     public const string REDIRECT_URL = self::CLIENT_URL_PREFIX . 'redirect';
     public const string TOO_LARGE_DECLARED_URL = self::CLIENT_URL_PREFIX . 'too-large-declared';
     public const string NON_STRING_REDIRECT_URI_URL = self::CLIENT_URL_PREFIX . 'non-string-redirect-uri';
+    public const string NON_STRING_GRANT_TYPE_URL = self::CLIENT_URL_PREFIX . 'non-string-grant-type';
     public const string MIXED_CLIENT_ID = self::CLIENT_URL_PREFIX . 'mixed-redirect-uris';
     public const string CUSTOM_SCHEME_REDIRECT_URI = 'example-editor://client/callback';
     public const string LOOPBACK_IP_ROOT_REDIRECT_URI = 'http://127.0.0.1/';
@@ -99,6 +100,11 @@ final class McpOAuthClientMetadataMockClientCallback
             self::NON_STRING_REDIRECT_URI_URL => $this->createJsonResponse([
                 'client_id' => self::NON_STRING_REDIRECT_URI_URL,
                 'redirect_uris' => [self::LOCALHOST_REDIRECT_URI, 42],
+            ]),
+            self::NON_STRING_GRANT_TYPE_URL => $this->createJsonResponse([
+                'client_id' => self::NON_STRING_GRANT_TYPE_URL,
+                'redirect_uris' => [self::LOCALHOST_REDIRECT_URI],
+                'grant_types' => ['authorization_code', 42],
             ]),
             self::MIXED_CLIENT_ID => $this->createJsonResponse([
                 'client_id' => self::MIXED_CLIENT_ID,

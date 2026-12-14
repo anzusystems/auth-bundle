@@ -187,10 +187,8 @@ final class McpOAuthClientResolver
         if (false === $this->isPublicClient($client)) {
             return false;
         }
-        $grantTypes = $client->grantTypes;
 
-        return null === $grantTypes
-            || in_array(needle: McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_AUTHORIZATION_CODE, haystack: $grantTypes, strict: true);
+        return $client->isAuthorizationCodeGrantAllowed();
     }
 
     /**

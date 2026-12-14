@@ -315,7 +315,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     {
         return match ($token) {
             self::TOKEN_UNKNOWN_LEGACY => AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . McpOAuthTestConfiguration::UNKNOWN_SECRET,
-            self::TOKEN_UPPER_CASE => AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . strtoupper(substr($accessToken, strlen(AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX))),
+            self::TOKEN_UPPER_CASE => AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . (substr($accessToken, strlen(AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX)) |> strtoupper(...)),
             self::TOKEN_UNKNOWN_SELECTOR => sprintf('%s%s_%s', AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX, McpOAuthTestConfiguration::UNKNOWN_SELECTOR, substr($accessToken, -64)),
             self::TOKEN_OTHER_SECRET => sprintf('%s%s_%s', AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX, $selector, McpOAuthTestConfiguration::UNKNOWN_SECRET),
             default => $accessToken,

@@ -42,4 +42,28 @@ final class McpOAuthClientMetadataDto
      */
     #[Serialize(serializedName: 'response_types')]
     public ?array $responseTypes = null;
+
+    public function isAuthorizationCodeGrantAllowed(): bool
+    {
+        return self::isListContaining($this->grantTypes, McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_AUTHORIZATION_CODE);
+    }
+
+    public function isCodeResponseTypeAllowed(): bool
+    {
+        return self::isListContaining($this->responseTypes, McpOAuthAuthorizationServerMetadataDto::RESPONSE_TYPE_CODE);
+    }
+
+    /**
+     * @param array<mixed>|null $values
+     */
+    private static function isListContaining(?array $values, string $value): bool
+    {
+        if (null === $values) {
+            return true;
+        }
+
+        return array_is_list($values)
+            && array_all($values, static fn (mixed $item): bool => is_string($item))
+            && in_array(needle: $value, haystack: $values, strict: true);
+    }
 }

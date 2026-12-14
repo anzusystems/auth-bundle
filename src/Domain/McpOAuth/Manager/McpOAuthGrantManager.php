@@ -70,6 +70,8 @@ final class McpOAuthGrantManager extends AbstractManager
     /**
      * An update query, not a flush: the flush would raise the locking version and fail a refresh running meanwhile.
      * The loaded entity keeps its value, otherwise any later flush of the request would write the grant after all.
+     * Only the loaded version is written: a use verified before a rotation and written after it would count as a use
+     * of the new tokens and revoke the grant on a reuse within the grace.
      */
     public function updateLastUsedAt(AbstractMcpOAuthGrant $grant, DateTimeImmutable $lastUsedAt): void
     {
@@ -77,8 +79,10 @@ final class McpOAuthGrantManager extends AbstractManager
             ->update($grant::class, 'mcpOAuthGrant')
             ->set('mcpOAuthGrant.lastUsedAt', ':lastUsedAt')
             ->where('mcpOAuthGrant.id = :id')
+            ->andWhere('mcpOAuthGrant.lockingVersion = :lockingVersion')
             ->setParameter('lastUsedAt', $lastUsedAt)
             ->setParameter('id', $grant->getId())
+            ->setParameter('lockingVersion', $grant->getLockingVersion())
             ->getQuery()
             ->execute()
         ;

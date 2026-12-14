@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Tests\Controller;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthTokenResponseDto;
@@ -424,6 +425,32 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
     }
 
+    public function testReuseWithinTheGraceAfterASecondRotationInTheSameSecondRevokesTheGrant(): void
+    {
+        $first = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $this->findGrantByRefreshToken($first->refreshToken)->getId();
+        $second = $this->createRefreshFields($first->refreshToken) |> $this->requestToken(...) |> $this->createTokenResponse(...);
+        $this->createRefreshFields($second->refreshToken) |> $this->requestToken(...);
+
+        $response = $this->createRefreshFields($first->refreshToken) |> $this->requestToken(...);
+
+        $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_GRANT);
+        self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
+    }
+
+    public function testUseVerifiedBeforeARotationIsNotWrittenAfterIt(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+        $grantVerifiedBeforeTheRotation = clone $this->getStoredGrant($grantId);
+        $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...);
+        $lastUsedAt = $this->getStoredGrant($grantId)->getLastUsedAt();
+
+        self::getContainer()->get(McpOAuthGrantManager::class)->updateLastUsedAt($grantVerifiedBeforeTheRotation, AnzuApp::date());
+
+        self::assertEquals($lastUsedAt, $this->getStoredGrant($grantId)->getLastUsedAt());
+    }
+
     /**
      * @param array<string, DateTimeImmutable|int|string> $columns
      */
@@ -699,7 +726,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
 
         return match ($token) {
             self::TOKEN_UNKNOWN_LEGACY => AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . McpOAuthTestConfiguration::UNKNOWN_SECRET,
-            self::TOKEN_UPPER_CASE => AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . strtoupper(substr($refreshToken, strlen(AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX))),
+            self::TOKEN_UPPER_CASE => AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . (substr($refreshToken, strlen(AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX)) |> strtoupper(...)),
             self::TOKEN_UNKNOWN_SELECTOR => sprintf('%s%s_%s', AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX, McpOAuthTestConfiguration::UNKNOWN_SELECTOR, $secret),
             self::TOKEN_OTHER_SECRET => sprintf('%s%s_%s', AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX, $selector, McpOAuthTestConfiguration::UNKNOWN_SECRET),
             default => $refreshToken,

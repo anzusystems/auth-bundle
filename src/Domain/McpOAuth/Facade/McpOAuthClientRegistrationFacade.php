@@ -9,7 +9,7 @@ use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRegistrationException;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationServerMetadataDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\HttpClient\McpOAuthClientMetadataClient;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthClientMetadataDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthClientRegistrationResponseDto;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
@@ -30,7 +30,6 @@ final class McpOAuthClientRegistrationFacade
     public const string LOG_MESSAGE_REGISTERED = 'MCP OAuth client registered.';
     public const string LOG_MESSAGE_REFUSED = 'MCP OAuth client registration refused.';
 
-    private const string CONTENT_TYPE_JSON = 'application/json';
     private const string FIELD_REDIRECT_URIS = 'redirect_uris';
     private const array LOGGED_FIELDS = [self::FIELD_REDIRECT_URIS, 'grant_types', 'response_types', 'token_endpoint_auth_method', 'client_name'];
     private const int LOGGED_VALUE_MAX_LENGTH = 512;
@@ -76,7 +75,7 @@ final class McpOAuthClientRegistrationFacade
      */
     private function decode(?string $contentType, string $content): array
     {
-        if (false === str_starts_with(strtolower((string) $contentType), self::CONTENT_TYPE_JSON)
+        if (false === str_starts_with(strtolower((string) $contentType), McpOAuthClientMetadataClient::CONTENT_TYPE_JSON)
             || strlen($content) > McpOAuthClientMetadataDto::MAX_DOCUMENT_BYTES
         ) {
             throw new McpOAuthRegistrationException(McpOAuthException::ERROR_INVALID_CLIENT_METADATA);
@@ -158,27 +157,11 @@ final class McpOAuthClientRegistrationFacade
         } catch (SerializerException $exception) {
             throw new McpOAuthRegistrationException(McpOAuthException::ERROR_INVALID_CLIENT_METADATA, $exception);
         }
-        if (false === $this->isListContaining($client->grantTypes, McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_AUTHORIZATION_CODE)
-            || false === $this->isListContaining($client->responseTypes, McpOAuthAuthorizationServerMetadataDto::RESPONSE_TYPE_CODE)
-        ) {
+        if (false === $client->isAuthorizationCodeGrantAllowed() || false === $client->isCodeResponseTypeAllowed()) {
             throw new McpOAuthRegistrationException(McpOAuthException::ERROR_INVALID_CLIENT_METADATA);
         }
 
         return $client;
-    }
-
-    /**
-     * @param array<mixed>|null $values
-     */
-    private function isListContaining(?array $values, string $value): bool
-    {
-        if (null === $values) {
-            return true;
-        }
-
-        return array_is_list($values)
-            && array_all($values, static fn (mixed $item): bool => is_string($item))
-            && in_array(needle: $value, haystack: $values, strict: true);
     }
 
     /**

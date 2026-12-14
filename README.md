@@ -226,8 +226,8 @@ publishes a client ID metadata document (CIMD) connects without a token: it find
 `/.well-known/oauth-protected-resource` (RFC 9728) and `/.well-known/oauth-authorization-server` (RFC 8414), sends the
 user to `/oauth/authorize`, and the user gives the consent on a page of the host admin. The client gets an access token
 `anzu_mat_…` and a refresh token `anzu_mrt_…` with the tools of the consent. There is no client secret. A client without
-CIMD connects through the optional registration with a fixed `client_id` (`registration` below) or stays on personal
-access tokens.
+CIMD connects through the optional registration of configured clients with a fixed `client_id` (`registration` below)
+or stays on personal access tokens.
 
 Requirements:
 
@@ -288,25 +288,32 @@ anzu_systems_auth:
       http_client: http_client        # the bundle sets redirects, timeout and headers on every request
     registration:
       enabled: false
-      # The client_id every registration answers; no ":" or "/", at most 255 characters.
-      client_id: example-app
-      # The name shown on the consent page, at most 255 characters.
-      client_name: Example App
-      # https, "/" right after the host and a path of letters, digits and "._~/-".
-      allowed_redirect_uri_prefixes:
-        - https://redirect.example.com/r/app-
+      clients:
+        # The client_id the registration answers for this client; no ":" or "/", at most 255 characters.
+        - client_id: example-app
+          # The name shown on the consent page, at most 255 characters.
+          client_name: Example App
+          # https, "/" right after the host and a path of letters, digits and "._~/-".
+          redirect_uri_prefix: https://redirect.example.com/r/app-
+          rotate_refresh_token: true    # false keeps the refresh token on refresh
 ```
 
-`POST /oauth/register` (RFC 7591) accepts a JSON document of at most 5 KiB whose `redirect_uris` are each one of
-`allowed_redirect_uri_prefixes` followed by one path segment of 1 to 128 letters, digits, `_` and `-`. It answers 201
-with the configured `client_id` and `client_name` and `token_endpoint_auth_method: none`, `400 invalid_redirect_uri` or
-`400 invalid_client_metadata`, and stores nothing: `/oauth/authorize` checks the redirect URI of that `client_id`
-against the prefixes again and fetches no client metadata document. The metadata of the authorization server name
-`registration_endpoint` only when the registration is enabled.
+`registration.enabled` needs at least one client. The `client_id` of every client is unique, and no
+`redirect_uri_prefix` starts with another one, so a redirect URI belongs to at most one client; the container build
+fails otherwise.
 
-A connection whose client ID is `registration.client_id` does not rotate its refresh token, also with the registration
-disabled, so keep the `client_id` while such connections exist. A refresh returns the same refresh token and a new
-access token, extends the refresh token by `refresh_token_lifetime` up to the end of the connection, and answers
+`POST /oauth/register` (RFC 7591) accepts a JSON document of at most 5 KiB whose `redirect_uris` are each the
+`redirect_uri_prefix` of the same client followed by one path segment of 1 to 128 letters, digits, `_` and `-`. It
+answers 201 with the `client_id` and `client_name` of that client and `token_endpoint_auth_method: none`,
+`400 invalid_redirect_uri` (also for redirect URIs of two clients) or `400 invalid_client_metadata`, and stores
+nothing: `/oauth/authorize` checks the redirect URI of a configured `client_id` against the prefix of that client again
+and fetches no client metadata document. The metadata of the authorization server name `registration_endpoint` only
+when the registration is enabled.
+
+A connection whose client ID is a client with `rotate_refresh_token: false` does not rotate its refresh token, also with
+the registration disabled, so keep the client in `clients` while it has connections: removed, its connections would
+rotate, and a client that refuses a rotated refresh token would lose them. A refresh returns the same refresh token and
+a new access token, extends the refresh token by `refresh_token_lifetime` up to the end of the connection, and answers
 `503 temporarily_unavailable` when another refresh of the connection won at the same moment. Its tokens have the new
 format also with `token_format: old`.
 
@@ -486,8 +493,8 @@ A connection keeps its write tools only while its user holds `auth_mcp_connectWi
 the access token authenticator checks it on every request. Every refresh sets `lastUsedAt` of a connection; a request
 updates it at most once in 5 minutes, without raising its locking version. A connection ends 90 days after the
 consent by default, or 30 days after its last refresh. A refresh token used again more than 60 seconds after its
-rotation revokes the connection. Only the latest access token of a connection is valid, and a connection of the
-registered client keeps its refresh token on refresh.
+rotation revokes the connection. Only the latest access token of a connection is valid, and a connection of a
+registered client with `rotate_refresh_token: false` keeps its refresh token on refresh.
 
 ### Notifications
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Mapper;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationRequestAdmDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationRequestDto;
@@ -24,7 +25,9 @@ final readonly class McpOAuthAuthorizationRequestAdmMapper
             clientId: $request->clientId,
             clientName: $request->clientName,
             clientHost: (string) parse_url(
-                $this->configuration->isRegisteredClientId($request->clientId) ? $request->redirectUri : $request->clientId,
+                $this->configuration->findRegisteredClient($request->clientId) instanceof McpOAuthRegisteredClient
+                    ? $request->redirectUri
+                    : $request->clientId,
                 PHP_URL_HOST,
             ),
             redirectUriHost: (string) parse_url($request->redirectUri, PHP_URL_HOST),

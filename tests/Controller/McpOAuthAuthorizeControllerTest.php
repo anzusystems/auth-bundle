@@ -262,6 +262,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
             'a further path segment' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI . '/y',
             'a query' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI . '?y=1',
             'an empty segment' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI_PREFIX,
+            'the redirect URI of another registered client' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI,
         ];
         foreach ($registeredClientRedirectUris as $name => $redirectUri) {
             yield 'registered client with ' . $name => [[

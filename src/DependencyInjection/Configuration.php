@@ -14,6 +14,7 @@ use AnzuSystems\AuthBundle\Model\Enum\JwtAlgorithm;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Model\SsoUserDto;
 use Exception;
+use InvalidArgumentException;
 use Symfony\Component\Config\Definition\Builder\NodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
@@ -143,27 +144,50 @@ final class Configuration implements ConfigurationInterface
                 ->end()
                 ->arrayNode('registration')
                     ->canBeEnabled()
+                    ->validate()
+                        ->ifTrue(static fn (array $registration): bool => $registration['enabled'] && empty($registration['clients']))
+                        ->thenInvalid('The mcp_oauth registration needs at least one client in clients when it is enabled.')
+                    ->end()
                     ->children()
-                        ->scalarNode('client_id')
-                            ->defaultNull()
-                            ->info('Fixed client_id returned by /oauth/register; not a URL.')
+                        ->arrayNode('clients')
                             ->validate()
-                                ->ifTrue(static fn (?string $clientId): bool => is_string($clientId) && false === McpOAuthConfiguration::isRegistrationClientIdValid($clientId))
-                                ->thenInvalid('The mcp_oauth registration client_id "%s" must have at most 255 characters and no ":" or "/".')
+                                ->always($this->assertUniqueRegistrationClientIds(...))
                             ->end()
-                        ->end()
-                        ->scalarNode('client_name')
-                            ->defaultNull()
                             ->validate()
-                                ->ifTrue(static fn (?string $clientName): bool => is_string($clientName) && mb_strlen($clientName) > AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH)
-                                ->thenInvalid('The mcp_oauth registration client_name "%s" is longer than 255 characters.')
+                                ->always($this->assertSeparateRegistrationRedirectUriPrefixes(...))
                             ->end()
-                        ->end()
-                        ->arrayNode('allowed_redirect_uri_prefixes')
-                            ->scalarPrototype()
-                                ->validate()
-                                    ->ifTrue(static fn (string $prefix): bool => 1 !== preg_match(McpOAuthConfiguration::REGISTRATION_REDIRECT_URI_PREFIX_PATTERN, $prefix))
-                                    ->thenInvalid('The mcp_oauth registration redirect URI prefix "%s" must be https, with a host, "/" right after it and a path of letters, digits and "._~/-".')
+                            ->arrayPrototype()
+                                ->children()
+                                    ->scalarNode('client_id')
+                                        ->isRequired()
+                                        ->cannotBeEmpty()
+                                        ->info('Fixed client_id returned by /oauth/register; not a URL.')
+                                        ->validate()
+                                            ->ifTrue(static fn (string $clientId): bool => false === McpOAuthConfiguration::isRegistrationClientIdValid($clientId))
+                                            ->thenInvalid('The mcp_oauth registration client_id "%s" must have at most 255 characters and no ":" or "/".')
+                                        ->end()
+                                    ->end()
+                                    ->scalarNode('client_name')
+                                        ->isRequired()
+                                        ->cannotBeEmpty()
+                                        ->info('Name shown on the consent page.')
+                                        ->validate()
+                                            ->ifTrue(static fn (string $clientName): bool => mb_strlen($clientName) > AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH)
+                                            ->thenInvalid('The mcp_oauth registration client_name "%s" is longer than 255 characters.')
+                                        ->end()
+                                    ->end()
+                                    ->scalarNode('redirect_uri_prefix')
+                                        ->isRequired()
+                                        ->cannotBeEmpty()
+                                        ->validate()
+                                            ->ifTrue(static fn (string $prefix): bool => 1 !== preg_match(McpOAuthConfiguration::REGISTRATION_REDIRECT_URI_PREFIX_PATTERN, $prefix))
+                                            ->thenInvalid('The mcp_oauth registration redirect URI prefix "%s" must be https, with a host, "/" right after it and a path of letters, digits and "._~/-".')
+                                        ->end()
+                                    ->end()
+                                    ->booleanNode('rotate_refresh_token')
+                                        ->defaultTrue()
+                                        ->info('false keeps the refresh token on refresh, also with the registration disabled.')
+                                    ->end()
                                 ->end()
                             ->end()
                         ->end()
@@ -171,6 +195,47 @@ final class Configuration implements ConfigurationInterface
                 ->end()
             ->end()
         ;
+    }
+
+    /**
+     * @param list<array{client_id: string}> $clients
+     *
+     * @return list<array{client_id: string}>
+     */
+    private function assertUniqueRegistrationClientIds(array $clients): array
+    {
+        $clientIds = array_column($clients, 'client_id');
+        $duplicateClientId = array_diff_key($clientIds, array_unique($clientIds)) |> array_first(...);
+        if (is_string($duplicateClientId)) {
+            throw new InvalidArgumentException(sprintf('The mcp_oauth registration client_id "%s" is used by more than one client.', $duplicateClientId));
+        }
+
+        return $clients;
+    }
+
+    /**
+     * @param list<array{redirect_uri_prefix: string}> $clients
+     *
+     * @return list<array{redirect_uri_prefix: string}>
+     */
+    private function assertSeparateRegistrationRedirectUriPrefixes(array $clients): array
+    {
+        $prefixes = array_column($clients, 'redirect_uri_prefix');
+        foreach ($prefixes as $index => $prefix) {
+            $longerPrefix = array_find(
+                $prefixes,
+                static fn (string $otherPrefix, int $otherIndex): bool => $otherIndex !== $index && str_starts_with($otherPrefix, $prefix),
+            );
+            if (is_string($longerPrefix)) {
+                throw new InvalidArgumentException(sprintf(
+                    'The mcp_oauth registration redirect URI prefix "%s" starts with the prefix "%s" of another client, so a redirect URI would match both.',
+                    $longerPrefix,
+                    $prefix,
+                ));
+            }
+        }
+
+        return $clients;
     }
 
     private function addCookieSection(): NodeDefinition

@@ -26,6 +26,7 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
     private const string REDIRECT_URI = McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI;
     private const string PREFIX = McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI_PREFIX;
     private const string OTHER_REDIRECT_URI = self::PREFIX . 'fedcba9876543210';
+    private const string ROTATING_CLIENT_REDIRECT_URI = McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI;
     private const array EMPTY_LOG_CONTEXT = [
         'redirect_uris' => null,
         'grant_types' => null,
@@ -99,6 +100,15 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
             ['redirect_uris' => [$longestRedirectUri]],
             [...$defaultResponse, 'redirect_uris' => [$longestRedirectUri]],
         ];
+        yield 'redirect URI of another client' => [
+            ['redirect_uris' => [self::ROTATING_CLIENT_REDIRECT_URI]],
+            [
+                ...$defaultResponse,
+                'client_id' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_ID,
+                'client_name' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_NAME,
+                'redirect_uris' => [self::ROTATING_CLIENT_REDIRECT_URI],
+            ],
+        ];
     }
 
     /**
@@ -122,6 +132,7 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
         yield 'string instead of a list' => [['redirect_uris' => self::REDIRECT_URI]];
         yield 'number in the list' => [['redirect_uris' => [1]]];
         yield 'one allowed and one refused' => [['redirect_uris' => [self::REDIRECT_URI, 'https://client.example.com/callback']]];
+        yield 'redirect URIs of two clients' => [['redirect_uris' => [self::REDIRECT_URI, self::ROTATING_CLIENT_REDIRECT_URI]]];
         $refusedRedirectUris = [
             'address off the allowed prefix' => 'https://client.example.com/callback',
             'fragment' => self::REDIRECT_URI . '#fragment',

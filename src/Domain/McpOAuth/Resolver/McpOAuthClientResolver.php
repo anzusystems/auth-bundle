@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthPageException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\HttpClient\McpOAuthClientMetadataClient;
@@ -49,8 +50,9 @@ final class McpOAuthClientResolver
      */
     public function resolveByClientId(string $clientId): McpOAuthClientMetadataDto
     {
-        if ($this->configuration->isRegisteredClientId($clientId)) {
-            return $this->createRegisteredClient();
+        $registeredClient = $this->configuration->findRegisteredClient($clientId);
+        if ($registeredClient instanceof McpOAuthRegisteredClient) {
+            return $this->createRegisteredClient($registeredClient);
         }
         if (false === $this->isAllowedClientId($clientId)) {
             throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient);
@@ -107,11 +109,11 @@ final class McpOAuthClientResolver
             && in_array(needle: strtolower($host), haystack: $allowedHosts, strict: true);
     }
 
-    private function createRegisteredClient(): McpOAuthClientMetadataDto
+    private function createRegisteredClient(McpOAuthRegisteredClient $registeredClient): McpOAuthClientMetadataDto
     {
         $client = new McpOAuthClientMetadataDto();
-        $client->clientId = $this->configuration->registrationClientId;
-        $client->clientName = $this->configuration->registrationClientName;
+        $client->clientId = $registeredClient->clientId;
+        $client->clientName = $registeredClient->clientName;
 
         return $client;
     }

@@ -18,7 +18,7 @@ final readonly class McpOAuthConfiguration
 
     /**
      * @param list<string> $allowedClientHosts
-     * @param list<string> $registrationAllowedRedirectUriPrefixes
+     * @param list<McpOAuthRegisteredClient> $registrationClients
      */
     public function __construct(
         public string $issuer,
@@ -30,9 +30,7 @@ final readonly class McpOAuthConfiguration
         public int $grantLifetime,
         public array $allowedClientHosts,
         public bool $registrationEnabled = false,
-        public string $registrationClientId = '',
-        public string $registrationClientName = '',
-        public array $registrationAllowedRedirectUriPrefixes = [],
+        public array $registrationClients = [],
     ) {
         self::assertAllowedClientHosts($allowedClientHosts);
     }
@@ -64,18 +62,29 @@ final readonly class McpOAuthConfiguration
         throw new InvalidArgumentException('Required allowed_hosts with at least one host and only host names at path "anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts", otherwise every client is refused.');
     }
 
-    public function isRegisteredClientId(string $clientId): bool
+    public function findRegisteredClient(string $clientId): ?McpOAuthRegisteredClient
     {
-        return $this->registrationEnabled && $this->isNonRotatingClientId($clientId);
+        if (false === $this->registrationEnabled) {
+            return null;
+        }
+
+        return array_find(
+            $this->registrationClients,
+            static fn (McpOAuthRegisteredClient $client): bool => StringHelper::isSame($client->clientId, $clientId),
+        );
     }
 
     /**
-     * Ignores registrationEnabled: connections of the registered client keep refreshing without rotation after the
+     * Ignores registrationEnabled: connections of a non-rotating client keep refreshing without rotation after the
      * registration is switched off, because their client would refuse a rotated refresh token.
      */
     public function isNonRotatingClientId(string $clientId): bool
     {
-        return StringHelper::isNotEmpty($this->registrationClientId) && StringHelper::isSame($clientId, $this->registrationClientId);
+        return array_any(
+            $this->registrationClients,
+            static fn (McpOAuthRegisteredClient $client): bool => false === $client->rotateRefreshToken
+                && StringHelper::isSame($client->clientId, $clientId),
+        );
     }
 
     private static function isBlankOrHostName(string $host): bool

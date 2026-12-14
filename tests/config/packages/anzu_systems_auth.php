@@ -40,9 +40,19 @@ return [
             ],
             'registration' => [
                 'enabled' => true,
-                'client_id' => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
-                'client_name' => McpOAuthTestConfiguration::REGISTRATION_CLIENT_NAME,
-                'allowed_redirect_uri_prefixes' => [McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI_PREFIX],
+                'clients' => [
+                    [
+                        'client_id' => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
+                        'client_name' => McpOAuthTestConfiguration::REGISTRATION_CLIENT_NAME,
+                        'redirect_uri_prefix' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI_PREFIX,
+                        'rotate_refresh_token' => false,
+                    ],
+                    [
+                        'client_id' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_ID,
+                        'client_name' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_NAME,
+                        'redirect_uri_prefix' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI_PREFIX,
+                    ],
+                ],
             ],
         ],
     ],

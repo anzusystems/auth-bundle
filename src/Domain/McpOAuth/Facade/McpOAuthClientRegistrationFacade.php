@@ -5,20 +5,22 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Facade;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRegistrationException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationServerMetadataDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthClientMetadataDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthClientRegistrationResponseDto;
+use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Traits\SerializerAwareTrait;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use JsonException;
 use Psr\Log\LoggerInterface;
 
 /**
- * Stores nothing, so it works in the read-only mode too: every client gets the configured client_id, and its redirect
- * URIs are checked again on every authorization.
+ * Stores nothing, so it works in the read-only mode too: a client gets the client_id of the registered client whose
+ * prefix its redirect URIs have, and its redirect URI is checked again on every authorization.
  */
 final class McpOAuthClientRegistrationFacade
 {
@@ -48,6 +50,7 @@ final class McpOAuthClientRegistrationFacade
         $data = [];
         try {
             $data = $this->decode(contentType: $contentType, content: $content);
+            $registeredClient = $this->resolveRegisteredClient($data);
             $client = $this->createClientMetadata($data);
         } catch (McpOAuthRegistrationException $exception) {
             $this->logger->info(self::LOG_MESSAGE_REFUSED, [...$this->createLogContext($data), 'error' => $exception->error]);
@@ -57,8 +60,8 @@ final class McpOAuthClientRegistrationFacade
         $this->logger->info(self::LOG_MESSAGE_REGISTERED, $this->createLogContext($data));
 
         return new McpOAuthClientRegistrationResponseDto(
-            clientId: $this->configuration->registrationClientId,
-            clientName: $this->configuration->registrationClientName,
+            clientId: $registeredClient->clientId,
+            clientName: $registeredClient->clientName,
             redirectUris: $client->redirectUris,
             grantTypes: $client->grantTypes ?? McpOAuthClientRegistrationResponseDto::DEFAULT_GRANT_TYPES,
             responseTypes: $client->responseTypes ?? McpOAuthClientRegistrationResponseDto::DEFAULT_RESPONSE_TYPES,
@@ -96,19 +99,46 @@ final class McpOAuthClientRegistrationFacade
      *
      * @throws McpOAuthRegistrationException
      */
-    private function createClientMetadata(array $data): McpOAuthClientMetadataDto
+    private function resolveRegisteredClient(array $data): McpOAuthRegisteredClient
     {
         $redirectUris = $data[self::FIELD_REDIRECT_URIS] ?? null;
-        if (false === is_array($redirectUris)
-            || empty($redirectUris)
-            || false === array_is_list($redirectUris)
+        if (false === is_array($redirectUris) || false === array_is_list($redirectUris)) {
+            throw new McpOAuthRegistrationException(McpOAuthException::ERROR_INVALID_REDIRECT_URI);
+        }
+        $registeredClients = array_map($this->findRegisteredClientByRedirectUri(...), $redirectUris);
+        $registeredClient = array_first($registeredClients);
+        if (null === $registeredClient
             || false === array_all(
-                $redirectUris,
-                fn (mixed $redirectUri): bool => is_string($redirectUri) && $this->redirectUriChecker->isAllowedForRegistration($redirectUri),
+                $registeredClients,
+                static fn (?McpOAuthRegisteredClient $client): bool => $client instanceof McpOAuthRegisteredClient
+                    && StringHelper::isSame($client->clientId, $registeredClient->clientId),
             )
         ) {
             throw new McpOAuthRegistrationException(McpOAuthException::ERROR_INVALID_REDIRECT_URI);
         }
+
+        return $registeredClient;
+    }
+
+    private function findRegisteredClientByRedirectUri(mixed $redirectUri): ?McpOAuthRegisteredClient
+    {
+        if (false === is_string($redirectUri)) {
+            return null;
+        }
+
+        return array_find(
+            $this->configuration->registrationClients,
+            fn (McpOAuthRegisteredClient $client): bool => $this->redirectUriChecker->isAllowedForRegistration(client: $client, redirectUri: $redirectUri),
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @throws McpOAuthRegistrationException
+     */
+    private function createClientMetadata(array $data): McpOAuthClientMetadataDto
+    {
         try {
             $client = $this->serializer->fromArray($data, McpOAuthClientMetadataDto::class);
         } catch (SerializerException $exception) {

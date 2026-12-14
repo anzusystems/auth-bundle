@@ -5,13 +5,15 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Configuration;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class McpOAuthConfigurationTest extends TestCase
 {
-    private const string REGISTRATION_CLIENT_ID = 'example-app';
+    private const string NON_ROTATING_CLIENT_ID = 'example-app';
+    private const string ROTATING_CLIENT_ID = 'example-rotating-app';
 
     /**
      * @param list<string|null> $allowedClientHosts
@@ -58,39 +60,52 @@ final class McpOAuthConfigurationTest extends TestCase
     #[DataProvider('registrationClientIdDataProvider')]
     public function testRegistrationClientId(
         bool $registrationEnabled,
-        string $registrationClientId,
         string $clientId,
-        bool $expectedRegistered,
+        ?string $expectedRegisteredClientId,
         bool $expectedNonRotating,
     ): void {
         $configuration = $this->createConfiguration(
             allowedClientHosts: ['client.example.com'],
             registrationEnabled: $registrationEnabled,
-            registrationClientId: $registrationClientId,
+            registrationClients: [
+                new McpOAuthRegisteredClient(
+                    clientId: self::NON_ROTATING_CLIENT_ID,
+                    clientName: 'Example App',
+                    redirectUriPrefix: 'https://redirect.example.com/r/app-',
+                    rotateRefreshToken: false,
+                ),
+                new McpOAuthRegisteredClient(
+                    clientId: self::ROTATING_CLIENT_ID,
+                    clientName: 'Example Rotating App',
+                    redirectUriPrefix: 'https://redirect.example.com/r/rotating-app-',
+                ),
+            ],
         );
 
-        self::assertSame($expectedRegistered, $configuration->isRegisteredClientId($clientId));
+        self::assertSame($expectedRegisteredClientId, $configuration->findRegisteredClient($clientId)?->clientId);
         self::assertSame($expectedNonRotating, $configuration->isNonRotatingClientId($clientId));
     }
 
     /**
-     * @return iterable<string, array{bool, string, string, bool, bool}>
+     * @return iterable<string, array{bool, string, string|null, bool}>
      */
     public static function registrationClientIdDataProvider(): iterable
     {
-        yield 'enabled registration' => [true, self::REGISTRATION_CLIENT_ID, self::REGISTRATION_CLIENT_ID, true, true];
-        yield 'disabled registration with its client_id' => [false, self::REGISTRATION_CLIENT_ID, self::REGISTRATION_CLIENT_ID, false, true];
-        yield 'without a client_id' => [false, '', '', false, false];
-        yield 'another client_id' => [true, self::REGISTRATION_CLIENT_ID, 'https://client.example.com/oauth/client-metadata', false, false];
+        yield 'enabled registration, non-rotating client' => [true, self::NON_ROTATING_CLIENT_ID, self::NON_ROTATING_CLIENT_ID, true];
+        yield 'enabled registration, rotating client' => [true, self::ROTATING_CLIENT_ID, self::ROTATING_CLIENT_ID, false];
+        yield 'disabled registration, non-rotating client' => [false, self::NON_ROTATING_CLIENT_ID, null, true];
+        yield 'disabled registration, rotating client' => [false, self::ROTATING_CLIENT_ID, null, false];
+        yield 'another client_id' => [true, 'https://client.example.com/oauth/client-metadata', null, false];
     }
 
     /**
      * @param list<string|null> $allowedClientHosts
+     * @param list<McpOAuthRegisteredClient> $registrationClients
      */
     private function createConfiguration(
         array $allowedClientHosts,
         bool $registrationEnabled = false,
-        string $registrationClientId = '',
+        array $registrationClients = [],
     ): McpOAuthConfiguration {
         return new McpOAuthConfiguration(
             issuer: 'https://mcp.example.com',
@@ -102,7 +117,7 @@ final class McpOAuthConfigurationTest extends TestCase
             grantLifetime: 7_776_000,
             allowedClientHosts: $allowedClientHosts,
             registrationEnabled: $registrationEnabled,
-            registrationClientId: $registrationClientId,
+            registrationClients: $registrationClients,
         );
     }
 }

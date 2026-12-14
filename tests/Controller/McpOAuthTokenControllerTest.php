@@ -616,13 +616,42 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         yield 'in the first half of the access token lifetime' => ['+50 minutes', true];
     }
 
-    private function runRegisteredClientFlow(): McpOAuthTokenResponseDto
+    #[DataProvider('registeredClientRotationDataProvider')]
+    public function testRegisteredClientRotatesAsConfigured(string $clientId, string $redirectUri, bool $isRotating): void
     {
-        return $this->runAuthorizationFlow(
-            userId: UserFixtures::TOKEN_MANAGER_ID,
-            clientId: McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
-            redirectUri: McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
-        );
+        $tokens = $this->runRegisteredClientFlow(clientId: $clientId, redirectUri: $redirectUri);
+
+        $response = $this->createRefreshFields(refreshToken: $tokens->refreshToken, clientId: $clientId)
+            |> $this->requestToken(...);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        $refreshed = $this->createTokenResponse($response);
+        self::assertSame($isRotating, StringHelper::isNotSame($tokens->refreshToken, $refreshed->refreshToken));
+        self::assertSame($isRotating, is_string($this->findGrantByRefreshToken($refreshed->refreshToken)->getPreviousRefreshTokenHash()));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool}>
+     */
+    public static function registeredClientRotationDataProvider(): iterable
+    {
+        yield 'rotate_refresh_token: false' => [
+            McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
+            McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
+            false,
+        ];
+        yield 'rotate_refresh_token: true' => [
+            McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_ID,
+            McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI,
+            true,
+        ];
+    }
+
+    private function runRegisteredClientFlow(
+        string $clientId = McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
+        string $redirectUri = McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
+    ): McpOAuthTokenResponseDto {
+        return $this->runAuthorizationFlow(userId: UserFixtures::TOKEN_MANAGER_ID, clientId: $clientId, redirectUri: $redirectUri);
     }
 
     private function createRefreshTokenVariant(string $token, string $refreshToken, string $selector): string

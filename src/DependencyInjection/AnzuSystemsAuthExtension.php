@@ -12,6 +12,7 @@ use AnzuSystems\AuthBundle\Command\NotifyExpiringPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\RevokePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\UpdatePersonalAccessTokenToolsCommand;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
@@ -77,6 +78,7 @@ use InvalidArgumentException;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
 use Symfony\Component\DependencyInjection\Reference;
@@ -94,12 +96,6 @@ final class AnzuSystemsAuthExtension extends Extension
         'redis_service_id',
         'rate_limiter',
     ];
-    private const array MCP_OAUTH_REGISTRATION_REQUIRED_STRING_OPTIONS = [
-        'client_id',
-        'client_name',
-    ];
-    private const string MCP_OAUTH_REGISTRATION_PREFIXES_OPTION = 'allowed_redirect_uri_prefixes';
-    private const string MCP_OAUTH_REGISTRATION_REQUIRED_FORMAT = 'Required %s at path "anzu_systems_auth.mcp_oauth.registration.%s".';
 
     /**
      * @throws Exception
@@ -385,9 +381,6 @@ final class AnzuSystemsAuthExtension extends Extension
             $allowedClientHosts = array_values($allowedClientHosts);
         }
         $registration = $config['registration'];
-        if ($registration['enabled']) {
-            $this->assertMcpOAuthRegistration($registration);
-        }
         $entityClass = $config['entity_class'];
 
         $container
@@ -401,12 +394,15 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setArgument('$grantLifetime', $config['grant_lifetime'])
             ->setArgument('$allowedClientHosts', $allowedClientHosts)
             ->setArgument('$registrationEnabled', $registration['enabled'])
-            ->setArgument('$registrationClientId', (string) $registration['client_id'])
-            ->setArgument('$registrationClientName', $registration['enabled'] ? (string) $registration['client_name'] : '')
-            ->setArgument(
-                '$registrationAllowedRedirectUriPrefixes',
-                $registration['enabled'] ? array_values($registration[self::MCP_OAUTH_REGISTRATION_PREFIXES_OPTION]) : [],
-            )
+            ->setArgument('$registrationClients', array_map(
+                static fn (array $client): Definition => new Definition(McpOAuthRegisteredClient::class, [
+                    '$clientId' => $client['client_id'],
+                    '$clientName' => $client['client_name'],
+                    '$redirectUriPrefix' => $client['redirect_uri_prefix'],
+                    '$rotateRefreshToken' => $client['rotate_refresh_token'],
+                ]),
+                array_values($registration['clients']),
+            ))
         ;
 
         $container
@@ -506,25 +502,6 @@ final class AnzuSystemsAuthExtension extends Extension
                 ->setAutowired(true)
                 ->setAutoconfigured(true)
             ;
-        }
-    }
-
-    /**
-     * @param array<string, mixed> $registration
-     */
-    private function assertMcpOAuthRegistration(array $registration): void
-    {
-        foreach (self::MCP_OAUTH_REGISTRATION_REQUIRED_STRING_OPTIONS as $option) {
-            if (false === is_string($registration[$option]) || StringHelper::isEmpty($registration[$option])) {
-                throw new InvalidArgumentException(sprintf(self::MCP_OAUTH_REGISTRATION_REQUIRED_FORMAT, $option, $option));
-            }
-        }
-        if (empty($registration[self::MCP_OAUTH_REGISTRATION_PREFIXES_OPTION])) {
-            throw new InvalidArgumentException(sprintf(
-                self::MCP_OAUTH_REGISTRATION_REQUIRED_FORMAT,
-                self::MCP_OAUTH_REGISTRATION_PREFIXES_OPTION,
-                self::MCP_OAUTH_REGISTRATION_PREFIXES_OPTION,
-            ));
         }
     }
 }

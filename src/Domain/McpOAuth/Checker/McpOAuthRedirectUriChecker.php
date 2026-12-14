@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Checker;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthClientMetadataDto;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 
@@ -33,8 +34,9 @@ final readonly class McpOAuthRedirectUriChecker
         if (false === $this->isAcceptable($redirectUri)) {
             return false;
         }
-        if ($this->configuration->isRegisteredClientId($client->clientId)) {
-            return $this->isRegisteredClientRedirectUri($redirectUri);
+        $registeredClient = $this->configuration->findRegisteredClient($client->clientId);
+        if ($registeredClient instanceof McpOAuthRegisteredClient) {
+            return $this->isRegisteredClientRedirectUri(client: $registeredClient, redirectUri: $redirectUri);
         }
 
         return array_any(
@@ -43,9 +45,9 @@ final readonly class McpOAuthRedirectUriChecker
         );
     }
 
-    public function isAllowedForRegistration(string $redirectUri): bool
+    public function isAllowedForRegistration(McpOAuthRegisteredClient $client, string $redirectUri): bool
     {
-        return $this->isAcceptable($redirectUri) && $this->isRegisteredClientRedirectUri($redirectUri);
+        return $this->isAcceptable($redirectUri) && $this->isRegisteredClientRedirectUri(client: $client, redirectUri: $redirectUri);
     }
 
     public function isLoopback(string $redirectUri): bool
@@ -76,13 +78,10 @@ final readonly class McpOAuthRedirectUriChecker
         return StringHelper::isSame(strtolower($scheme), self::SCHEME_HTTPS);
     }
 
-    private function isRegisteredClientRedirectUri(string $redirectUri): bool
+    private function isRegisteredClientRedirectUri(McpOAuthRegisteredClient $client, string $redirectUri): bool
     {
-        return array_any(
-            $this->configuration->registrationAllowedRedirectUriPrefixes,
-            static fn (string $prefix): bool => str_starts_with($redirectUri, $prefix)
-                && 1 === preg_match(self::REGISTERED_CLIENT_SEGMENT_PATTERN, substr($redirectUri, strlen($prefix))),
-        );
+        return str_starts_with($redirectUri, $client->redirectUriPrefix)
+            && 1 === preg_match(self::REGISTERED_CLIENT_SEGMENT_PATTERN, substr($redirectUri, strlen($client->redirectUriPrefix)));
     }
 
     private function isSame(string $registeredUri, string $redirectUri): bool

@@ -14,7 +14,6 @@ final readonly class McpOAuthRedirectUriChecker
     public const string SCHEME_HTTPS = 'https';
     public const string SCHEME_HTTP = 'http';
     public const array LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
-    // One segment after the prefix: no "/", ".", "?", "%" or "#", so the address cannot leave the path of the prefix.
     public const string REGISTERED_CLIENT_SEGMENT_PATTERN = '~^[A-Za-z0-9_-]{1,128}\z~';
 
     private const string FRAGMENT_SEPARATOR = '#';

@@ -322,9 +322,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         };
     }
 
-    /**
-     * Counts the refusals of the last request: services_resetter clears the test log handler before every request.
-     */
     private function countRefusalLogs(McpTokenFailureReason $reason): int
     {
         return array_filter(

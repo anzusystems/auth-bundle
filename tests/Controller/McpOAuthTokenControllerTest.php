@@ -529,9 +529,6 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         );
     }
 
-    /**
-     * A grant of the old format: its lookup by hash loads the grant without the user, so the missing user fails later.
-     */
     public function testUnexpectedErrorIsLoggedWithoutSecrets(): void
     {
         $grantId = (int) $this->findGrantByRefreshToken($this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID)->refreshToken)->getId();

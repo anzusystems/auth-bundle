@@ -155,7 +155,6 @@ final readonly class McpOAuthTokenFacade
             try {
                 $this->accessTokenStore->create($this->tokenUtil->createLegacyTokenHash($accessToken), $grant);
             } catch (RedisException $exception) {
-                // Nobody holds the refresh token of this grant, so it would stay listed as a connection that cannot be used.
                 $this->grantManager->revoke($grant);
 
                 throw $exception;
@@ -365,7 +364,6 @@ final readonly class McpOAuthTokenFacade
                 accessTokenExpiresAt: $isNewFormat ? $this->grantFactory->createAccessTokenExpiresAt($now) : null,
             );
         } catch (OptimisticLockException $exception) {
-            // Two refreshes of one client raced; the other one rotated the token, so the grant stays.
             if (is_string($legacyAccessTokenHash)) {
                 $this->accessTokenStore->deleteByTokenHash($legacyAccessTokenHash);
             }

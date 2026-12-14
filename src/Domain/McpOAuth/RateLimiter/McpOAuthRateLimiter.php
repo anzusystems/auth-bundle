@@ -50,9 +50,6 @@ final readonly class McpOAuthRateLimiter
         throw new McpOAuthRateLimitException(max(0, $rateLimit->getRetryAfter()->getTimestamp() - time()));
     }
 
-    /**
-     * Shares the limit of the OAuth requests under its own key, so refused tokens never take requests from the flow.
-     */
     public function isAcceptedForTokenFailureLog(Request $request): bool
     {
         $key = $this->createKey($request);
@@ -60,7 +57,6 @@ final readonly class McpOAuthRateLimiter
         try {
             return $limiter->consume()->isAccepted();
         } catch (LockAcquiringException|LockReleasingException) {
-            // consume() lets the request through in the same case, so the refusal is logged rather than lost.
             return true;
         }
     }

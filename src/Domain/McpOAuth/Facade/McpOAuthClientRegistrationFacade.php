@@ -93,8 +93,6 @@ final class McpOAuthClientRegistrationFacade
     }
 
     /**
-     * The redirect URIs are checked before the serializer, which would report a wrong type as invalid_client_metadata.
-     *
      * @param array<string, mixed> $data
      *
      * @throws McpOAuthRegistrationException
@@ -168,8 +166,6 @@ final class McpOAuthClientRegistrationFacade
     }
 
     /**
-     * The client is anonymous, so the log gets short strings and short lists only, never its own structure.
-     *
      * @param array<string, mixed> $data
      *
      * @return array<string, mixed>

@@ -250,9 +250,6 @@ trait McpOAuthTestTrait
         return $this->getTokenUtil()->createTokenHash($token, $userId);
     }
 
-    /**
-     * Gives the grant tokens of the old format, as a connection created with token_format old holds them.
-     */
     protected function createLegacyTokens(int $grantId): McpOAuthTokenResponseDto
     {
         $accessToken = $this->getTokenUtil()->createLegacyToken(McpTokenKind::AccessToken);

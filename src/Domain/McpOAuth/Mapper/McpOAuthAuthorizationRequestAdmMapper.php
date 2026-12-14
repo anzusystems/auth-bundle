@@ -21,7 +21,6 @@ final readonly class McpOAuthAuthorizationRequestAdmMapper
             requestId: $request->requestId,
             clientId: $request->clientId,
             clientName: $request->clientName,
-            // A registered client id has neither ':' nor '/', so its host comes from the redirect URI.
             clientHost: (string) (parse_url($request->clientId, PHP_URL_HOST) ?? parse_url($request->redirectUri, PHP_URL_HOST)),
             redirectUriHost: (string) parse_url($request->redirectUri, PHP_URL_HOST),
             redirectUriLoopback: $this->redirectUriChecker->isLoopback($request->redirectUri),

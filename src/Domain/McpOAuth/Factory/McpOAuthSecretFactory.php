@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Factory;
 
-use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use Random\RandomException;
 
 final readonly class McpOAuthSecretFactory
@@ -44,22 +43,6 @@ final readonly class McpOAuthSecretFactory
     public function createCode(): string
     {
         return $this->createSecret();
-    }
-
-    /**
-     * @throws RandomException
-     */
-    public function createAccessToken(): string
-    {
-        return AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . $this->createSecret();
-    }
-
-    /**
-     * @throws RandomException
-     */
-    public function createRefreshToken(): string
-    {
-        return AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . $this->createSecret();
     }
 
     /**

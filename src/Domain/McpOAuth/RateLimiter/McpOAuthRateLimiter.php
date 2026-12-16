@@ -15,6 +15,7 @@ use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 final readonly class McpOAuthRateLimiter
 {
     public const string LOG_MESSAGE_LIMITER_UNAVAILABLE = 'MCP OAuth rate limit skipped: the lock of the rate limiter is unavailable.';
+    public const string TOKEN_FAILURE_LOG_KEY_PREFIX = 'tokenFailureLog:';
 
     // A client with IPv6 owns a whole /64 network and could take a new address for every request.
     private const int IPV4_ANONYMIZED_BYTES = 0;
@@ -47,6 +48,17 @@ final readonly class McpOAuthRateLimiter
         }
 
         throw new McpOAuthRateLimitException(max(0, $rateLimit->getRetryAfter()->getTimestamp() - time()));
+    }
+
+    public function isAcceptedForTokenFailureLog(Request $request): bool
+    {
+        $key = $this->createKey($request);
+        $limiter = $this->rateLimiterFactory->create(null === $key ? null : self::TOKEN_FAILURE_LOG_KEY_PREFIX . $key);
+        try {
+            return $limiter->consume()->isAccepted();
+        } catch (LockAcquiringException|LockReleasingException) {
+            return true;
+        }
     }
 
     private function createKey(Request $request): ?string

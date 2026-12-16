@@ -21,6 +21,8 @@ return [
         'personal_access_token' => [
             'enabled' => true,
             'entity_class' => PersonalAccessToken::class,
+            'token_hash_key' => env('AUTH_TOKEN_HASH_KEY'),
+            'token_format' => env('AUTH_TOKEN_FORMAT'),
         ],
         'mcp_oauth' => [
             'enabled' => true,
@@ -35,6 +37,22 @@ return [
                 'allowed_hosts' => env(McpOAuthTestConfiguration::ALLOWED_HOSTS_ENV)->csv(),
                 'cache_pool' => McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL,
                 'http_client' => McpOAuthTestConfiguration::CLIENT_METADATA_HTTP_CLIENT,
+            ],
+            'registration' => [
+                'enabled' => true,
+                'clients' => [
+                    [
+                        'client_id' => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
+                        'client_name' => McpOAuthTestConfiguration::REGISTRATION_CLIENT_NAME,
+                        'redirect_uri_prefix' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI_PREFIX,
+                        'rotate_refresh_token' => false,
+                    ],
+                    [
+                        'client_id' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_ID,
+                        'client_name' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_NAME,
+                        'redirect_uri_prefix' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI_PREFIX,
+                    ],
+                ],
             ],
         ],
     ],

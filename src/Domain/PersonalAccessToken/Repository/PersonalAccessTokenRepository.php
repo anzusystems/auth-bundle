@@ -6,7 +6,6 @@ namespace AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository;
 
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Repository\AbstractAnzuRepository;
-use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
@@ -29,14 +28,20 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
         parent::__construct($registry);
     }
 
-    public function findOneActiveByTokenHash(string $tokenHash): ?AbstractPersonalAccessToken
+    public function findOneBySelector(string $selector): ?AbstractPersonalAccessToken
+    {
+        return $this->createQueryBuilder('personalAccessToken')
+            ->where('personalAccessToken.selector = :selector')
+            ->setParameter('selector', $selector)
+            ->getQuery()
+            ->getOneOrNullResult();
+    }
+
+    public function findOneByTokenHash(string $tokenHash): ?AbstractPersonalAccessToken
     {
         return $this->createQueryBuilder('personalAccessToken')
             ->where('personalAccessToken.tokenHash = :tokenHash')
-            ->andWhere('personalAccessToken.revokedAt IS NULL')
-            ->andWhere('personalAccessToken.expiresAt IS NULL OR personalAccessToken.expiresAt > :now')
             ->setParameter('tokenHash', $tokenHash)
-            ->setParameter('now', AnzuApp::date())
             ->getQuery()
             ->getOneOrNullResult();
     }

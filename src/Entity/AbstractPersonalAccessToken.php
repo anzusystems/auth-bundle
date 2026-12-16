@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Entity;
 
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\Constraints\PersonalAccessTokenTools;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
@@ -51,6 +52,9 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
 
     #[ORM\Column(type: Types::STRING, length: self::TOKEN_HASH_LENGTH, unique: true)]
     protected string $tokenHash = '';
+
+    #[ORM\Column(type: Types::STRING, length: McpTokenUtil::SELECTOR_LENGTH, unique: true, nullable: true, options: ['fixed' => true])]
+    protected ?string $selector = null;
 
     /**
      * Nullable so that the previous release can still create tokens during a deploy or after a rollback.
@@ -99,11 +103,6 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
     final public function __construct()
     {
         $this->expiresAt = AnzuApp::date(self::DEFAULT_EXPIRES_AT_DATE);
-    }
-
-    public static function hashToken(string $plainToken): string
-    {
-        return hash('sha256', $plainToken);
     }
 
     public function isRevoked(): bool
@@ -162,6 +161,18 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
     public function setTokenHash(string $tokenHash): static
     {
         $this->tokenHash = $tokenHash;
+
+        return $this;
+    }
+
+    public function getSelector(): ?string
+    {
+        return $this->selector;
+    }
+
+    public function setSelector(?string $selector): static
+    {
+        $this->selector = $selector;
 
         return $this;
     }

@@ -15,6 +15,7 @@ use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Helper\CollectionHelper;
 use DateTimeImmutable;
@@ -92,7 +93,9 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
                 tools: new McpOAuthConsentDto(),
             ),
             user: $user,
-            refreshTokenHash: random_bytes(32) |> bin2hex(...) |> AbstractMcpOAuthGrant::hashToken(...),
+            selector: random_bytes(McpTokenUtil::SELECTOR_BYTES) |> bin2hex(...),
+            refreshTokenHash: random_bytes(32) |> bin2hex(...),
+            accessTokenHash: null,
         );
 
         return self::getContainer()->get(McpOAuthGrantManager::class)->create($grant);

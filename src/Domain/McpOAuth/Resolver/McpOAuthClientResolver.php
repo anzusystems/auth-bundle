@@ -5,47 +5,67 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthPageException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\HttpClient\McpOAuthClientMetadataClient;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthPageError;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationServerMetadataDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthClientMetadataDto;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
+use AnzuSystems\CommonBundle\Traits\SerializerAwareTrait;
+use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use Psr\Cache\InvalidArgumentException;
 use Symfony\Contracts\Cache\CacheInterface;
 use Symfony\Contracts\Cache\ItemInterface;
 
-final readonly class McpOAuthClientResolver
+final class McpOAuthClientResolver
 {
+    use SerializerAwareTrait;
+
     public const int CACHE_SECONDS = 3_600;
     public const int REFUSED_CACHE_SECONDS = 60;
+    public const string CACHE_KEY_PREFIX = 'mcp_oauth_signed_client_metadata_';
+    public const string RECORD_SEPARATOR = ':';
 
     private const int HTTPS_PORT = 443;
-    private const string CACHE_KEY_PREFIX = 'mcp_oauth_client_metadata_';
 
     public function __construct(
-        private McpOAuthConfiguration $configuration,
-        private McpOAuthClientMetadataClient $client,
-        private CacheInterface $cache,
+        private readonly McpOAuthConfiguration $configuration,
+        private readonly McpOAuthClientMetadataClient $client,
+        private readonly CacheInterface $cache,
+        private readonly McpTokenUtil $tokenUtil,
     ) {
     }
 
     /**
+     * The cached record is signed, so a value written into the shared cache cannot add redirect URIs to a client.
+     *
      * @throws McpOAuthPageException
      * @throws InvalidArgumentException
+     * @throws SerializerException
      */
     public function resolveByClientId(string $clientId): McpOAuthClientMetadataDto
     {
+        $registeredClient = $this->configuration->findRegisteredClient($clientId);
+        if ($registeredClient instanceof McpOAuthRegisteredClient) {
+            return $this->createRegisteredClient($registeredClient);
+        }
         if (false === $this->isAllowedClientId($clientId)) {
             throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient);
         }
 
-        $client = $this->cache->get(
-            self::CACHE_KEY_PREFIX . hash('sha256', $clientId),
-            fn (ItemInterface $item): ?McpOAuthClientMetadataDto => $this->fetchValidClientMetadata(item: $item, clientId: $clientId),
-        );
+        $cacheKey = self::CACHE_KEY_PREFIX . hash('sha256', $clientId);
+        $record = $this->getSignedClientMetadata(cacheKey: $cacheKey, clientId: $clientId);
+        $client = $this->findVerifiedClient(record: $record, clientId: $clientId);
+        if (is_string($record) && null === $client) {
+            $this->cache->delete($cacheKey);
+            $record = $this->getSignedClientMetadata(cacheKey: $cacheKey, clientId: $clientId);
+            $client = $this->findVerifiedClient(record: $record, clientId: $clientId);
+        }
 
         return $client ?? throw new McpOAuthPageException(McpOAuthPageError::UnsupportedClient);
     }
@@ -89,10 +109,32 @@ final readonly class McpOAuthClientResolver
             && in_array(needle: strtolower($host), haystack: $allowedHosts, strict: true);
     }
 
+    private function createRegisteredClient(McpOAuthRegisteredClient $registeredClient): McpOAuthClientMetadataDto
+    {
+        $client = new McpOAuthClientMetadataDto();
+        $client->clientId = $registeredClient->clientId;
+        $client->clientName = $registeredClient->clientName;
+
+        return $client;
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     */
+    private function getSignedClientMetadata(string $cacheKey, string $clientId): ?string
+    {
+        return $this->cache->get(
+            $cacheKey,
+            fn (ItemInterface $item): ?string => $this->fetchSignedClientMetadata(item: $item, clientId: $clientId),
+        );
+    }
+
     /**
      * A refused document is cached briefly as null, so random paths on an allowed host do not hold a worker each.
+     *
+     * @throws SerializerException
      */
-    private function fetchValidClientMetadata(ItemInterface $item, string $clientId): ?McpOAuthClientMetadataDto
+    private function fetchSignedClientMetadata(ItemInterface $item, string $clientId): ?string
     {
         $item->expiresAfter(self::REFUSED_CACHE_SECONDS);
         try {
@@ -104,8 +146,32 @@ final readonly class McpOAuthClientResolver
             return null;
         }
         $item->expiresAfter(self::CACHE_SECONDS);
+        $json = $this->serializer->serialize($client);
 
-        return $client;
+        return $this->tokenUtil->createRecordSignature(purpose: McpHmacPurpose::ClientMetadataRecord, secret: $clientId, payload: $json)
+            . self::RECORD_SEPARATOR
+            . $json;
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    private function findVerifiedClient(?string $record, string $clientId): ?McpOAuthClientMetadataDto
+    {
+        if (null === $record || false === str_contains($record, self::RECORD_SEPARATOR)) {
+            return null;
+        }
+        [$signature, $json] = explode(separator: self::RECORD_SEPARATOR, string: $record, limit: 2);
+        if (false === $this->tokenUtil->isRecordSignatureMatching(
+            signature: $signature,
+            purpose: McpHmacPurpose::ClientMetadataRecord,
+            secret: $clientId,
+            payload: $json,
+        )) {
+            return null;
+        }
+
+        return $this->serializer->deserialize($json, McpOAuthClientMetadataDto::class);
     }
 
     private function isValid(McpOAuthClientMetadataDto $client, string $clientId): bool
@@ -121,10 +187,8 @@ final readonly class McpOAuthClientResolver
         if (false === $this->isPublicClient($client)) {
             return false;
         }
-        $grantTypes = $client->grantTypes;
 
-        return null === $grantTypes
-            || in_array(needle: McpOAuthAuthorizationServerMetadataDto::GRANT_TYPE_AUTHORIZATION_CODE, haystack: $grantTypes, strict: true);
+        return $client->isAuthorizationCodeGrantAllowed();
     }
 
     /**

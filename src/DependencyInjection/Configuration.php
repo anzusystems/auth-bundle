@@ -11,8 +11,10 @@ use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Model\Enum\AuthType;
 use AnzuSystems\AuthBundle\Model\Enum\JwtAlgorithm;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Model\SsoUserDto;
 use Exception;
+use InvalidArgumentException;
 use Symfony\Component\Config\Definition\Builder\NodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
@@ -52,6 +54,16 @@ final class Configuration implements ConfigurationInterface
                         ->ifTrue(static fn (?string $entityClass): bool => is_string($entityClass) && false === is_a($entityClass, AbstractPersonalAccessToken::class, true))
                         ->thenInvalid('Invalid personal_access_token entity_class "%s".')
                     ->end()
+                ->end()
+                // No enumNode, validate() or cannotBeEmpty(): an env placeholder reaches them as "" and would fail the
+                // build of the container.
+                ->scalarNode('token_hash_key')
+                    ->defaultValue('')
+                    ->info('Secret of at least 64 characters, the same for every process, e.g. %env(AUTH_TOKEN_HASH_KEY)%; checked when a token is created or verified.')
+                ->end()
+                ->scalarNode('token_format')
+                    ->defaultValue(McpTokenFormat::Default->value)
+                    ->info('old or new; checked when a token is created or verified.')
                 ->end()
             ->end()
         ;
@@ -98,7 +110,7 @@ final class Configuration implements ConfigurationInterface
                 ->end()
                 ->scalarNode('rate_limiter')
                     ->defaultNull()
-                    ->info('Service id of a rate limiter factory, e.g. limiter.mcp_oauth; consumed per client IP by /oauth/authorize, /oauth/authorize/complete and /oauth/token.')
+                    ->info('Service id of a rate limiter factory, e.g. limiter.mcp_oauth; consumed per client IP by /oauth/authorize, /oauth/authorize/complete, /oauth/token and /oauth/register.')
                 ->end()
                 ->integerNode('access_token_lifetime')
                     ->defaultValue(3_600)
@@ -130,8 +142,100 @@ final class Configuration implements ConfigurationInterface
                         ->end()
                     ->end()
                 ->end()
+                ->arrayNode('registration')
+                    ->canBeEnabled()
+                    ->validate()
+                        ->ifTrue(static fn (array $registration): bool => $registration['enabled'] && empty($registration['clients']))
+                        ->thenInvalid('The mcp_oauth registration needs at least one client in clients when it is enabled.')
+                    ->end()
+                    ->children()
+                        ->arrayNode('clients')
+                            ->validate()
+                                ->always($this->assertUniqueRegistrationClientIds(...))
+                            ->end()
+                            ->validate()
+                                ->always($this->assertSeparateRegistrationRedirectUriPrefixes(...))
+                            ->end()
+                            ->arrayPrototype()
+                                ->children()
+                                    ->scalarNode('client_id')
+                                        ->isRequired()
+                                        ->cannotBeEmpty()
+                                        ->info('Fixed client_id returned by /oauth/register; not a URL.')
+                                        ->validate()
+                                            ->ifTrue(static fn (string $clientId): bool => false === McpOAuthConfiguration::isRegistrationClientIdValid($clientId))
+                                            ->thenInvalid(sprintf('The mcp_oauth registration client_id "%%s" must have at most %d characters and no ":" or "/".', AbstractMcpOAuthGrant::CLIENT_ID_MAX_LENGTH))
+                                        ->end()
+                                    ->end()
+                                    ->scalarNode('client_name')
+                                        ->isRequired()
+                                        ->cannotBeEmpty()
+                                        ->info('Name shown on the consent page.')
+                                        ->validate()
+                                            ->ifTrue(static fn (string $clientName): bool => mb_strlen($clientName) > AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH)
+                                            ->thenInvalid(sprintf('The mcp_oauth registration client_name "%%s" is longer than %d characters.', AbstractMcpOAuthGrant::CLIENT_NAME_MAX_LENGTH))
+                                        ->end()
+                                    ->end()
+                                    ->scalarNode('redirect_uri_prefix')
+                                        ->isRequired()
+                                        ->cannotBeEmpty()
+                                        ->validate()
+                                            ->ifTrue(static fn (string $prefix): bool => 1 !== preg_match(McpOAuthConfiguration::REGISTRATION_REDIRECT_URI_PREFIX_PATTERN, $prefix))
+                                            ->thenInvalid('The mcp_oauth registration redirect URI prefix "%s" must be https, with a host, "/" right after it and a path of letters, digits and "._~/-".')
+                                        ->end()
+                                    ->end()
+                                    ->booleanNode('rotate_refresh_token')
+                                        ->defaultTrue()
+                                        ->info('false keeps the refresh token on refresh, also with the registration disabled.')
+                                    ->end()
+                                ->end()
+                            ->end()
+                        ->end()
+                    ->end()
+                ->end()
             ->end()
         ;
+    }
+
+    /**
+     * @param list<array{client_id: string}> $clients
+     *
+     * @return list<array{client_id: string}>
+     */
+    private function assertUniqueRegistrationClientIds(array $clients): array
+    {
+        $clientIds = array_column($clients, 'client_id');
+        $duplicateClientId = array_diff_key($clientIds, array_unique($clientIds)) |> array_first(...);
+        if (is_string($duplicateClientId)) {
+            throw new InvalidArgumentException(sprintf('The mcp_oauth registration client_id "%s" is used by more than one client.', $duplicateClientId));
+        }
+
+        return $clients;
+    }
+
+    /**
+     * @param list<array{redirect_uri_prefix: string}> $clients
+     *
+     * @return list<array{redirect_uri_prefix: string}>
+     */
+    private function assertSeparateRegistrationRedirectUriPrefixes(array $clients): array
+    {
+        $prefixes = array_column($clients, 'redirect_uri_prefix');
+        foreach ($prefixes as $index => $prefix) {
+            $longerPrefix = array_find(
+                $prefixes,
+                static fn (string $otherPrefix, int $otherIndex): bool => $otherIndex !== $index && str_starts_with($otherPrefix, $prefix),
+            );
+            if (is_string($longerPrefix)) {
+                throw new InvalidArgumentException(sprintf(
+                    'The mcp_oauth registration redirect URI prefix "%s" starts with the prefix "%s" of another client, so a redirect URI would match both.',
+                    $longerPrefix,
+                    $prefix,
+                ));
+            }
+        }
+
+        return $clients;
     }
 
     private function addCookieSection(): NodeDefinition

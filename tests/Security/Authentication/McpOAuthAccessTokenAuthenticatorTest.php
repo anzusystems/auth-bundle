@@ -5,26 +5,32 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Security\Authentication;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
+use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
+use Monolog\Level;
+use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestCase
 {
+    use LogAssertionsTrait;
     use McpOAuthTestTrait;
 
     private const string AUTHORIZATION_SERVER_PARAMETER = 'HTTP_AUTHORIZATION';
@@ -32,6 +38,12 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     private const string WWW_AUTHENTICATE = 'Bearer resource_metadata="' . McpOAuthTestConfiguration::ISSUER
         . '/.well-known/oauth-protected-resource/mcp", scope="mcp"';
     private const string INVALID_TOKEN = ', error="invalid_token"';
+    private const string MALFORMED_TOKEN = AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . 'malformed';
+    private const string TOKEN_VALID = 'valid';
+    private const string TOKEN_UNKNOWN_LEGACY = 'unknownLegacy';
+    private const string TOKEN_UPPER_CASE = 'upperCase';
+    private const string TOKEN_UNKNOWN_SELECTOR = 'unknownSelector';
+    private const string TOKEN_OTHER_SECRET = 'otherSecret';
 
     #[DataProvider('missingTokenDataProvider')]
     public function testMissingTokenStartsTheOAuthFlow(?string $authorization): void
@@ -57,13 +69,19 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     }
 
     /**
-     * @param array<string, DateTimeImmutable|string> $columns
+     * @param array<string, DateTimeImmutable|int|string> $columns
      */
     #[DataProvider('invalidTokenDataProvider')]
-    public function testInvalidToken(array $columns, bool $disableUser = false, bool $unknownToken = false): void
-    {
+    public function testInvalidToken(
+        McpTokenFailureReason $expectedReason,
+        bool $isGrantLogged,
+        array $columns = [],
+        bool $disableUser = false,
+        string $token = self::TOKEN_VALID,
+    ): void {
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+        $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
+        $grantId = (int) $grant->getId();
         if (false === empty($columns)) {
             $this->stampGrant($grantId, $columns);
         }
@@ -71,24 +89,76 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             $this->getUser(UserFixtures::TOKEN_MANAGER_ID)->setEnabled(false);
             $this->getEntityManager()->flush();
         }
-        $accessToken = $unknownToken ? AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . McpOAuthTestConfiguration::UNKNOWN_SECRET : $tokens->accessToken;
+        $accessToken = $this->createAccessTokenVariant(token: $token, accessToken: $tokens->accessToken, selector: (string) $grant->getSelector());
 
         $response = $this->requestMcpEndpoint($accessToken);
 
         self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
         self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
+        $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
+            'reason' => $expectedReason->value,
+            'tokenType' => McpTokenKind::AccessToken->value,
+            'tokenId' => $isGrantLogged ? $grantId : null,
+            'userId' => $isGrantLogged ? $this->getStoredGrant($grantId)->getUser()->getId() : null,
+            'clientId' => $isGrantLogged ? McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID : null,
+        ]);
+        $this->assertNotLogged(secret: $accessToken, expectedLevel: Level::Info);
     }
 
     /**
-     * @return iterable<string, array{0: array<string, DateTimeImmutable|string>, 1?: bool, 2?: bool}>
+     * @return iterable<string, array{0: McpTokenFailureReason, 1: bool, 2?: array<string, DateTimeImmutable|int|string>, 3?: bool, 4?: string}>
      */
     public static function invalidTokenDataProvider(): iterable
     {
-        yield 'unknown token' => [[], false, true];
-        yield 'revoked grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
-        yield 'expired grant' => [[McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
-        yield 'grant of another resource' => [[McpOAuthTestConfiguration::GRANT_COLUMN_RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE]];
-        yield 'disabled user' => [[], true];
+        yield 'unknown token of the old format' => [McpTokenFailureReason::LegacyTokenRejected, false, [], false, self::TOKEN_UNKNOWN_LEGACY];
+        yield 'upper-case token' => [McpTokenFailureReason::MalformedToken, false, [], false, self::TOKEN_UPPER_CASE];
+        yield 'unknown selector' => [McpTokenFailureReason::UnknownToken, false, [], false, self::TOKEN_UNKNOWN_SELECTOR];
+        yield 'known selector with another secret' => [McpTokenFailureReason::InvalidSecret, true, [], false, self::TOKEN_OTHER_SECRET];
+        yield 'grant moved to another user' => [McpTokenFailureReason::InvalidSecret, true, [McpOAuthTestConfiguration::GRANT_COLUMN_USER_ID => UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID]];
+        yield 'expired access token' => [McpTokenFailureReason::Expired, true, [McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
+        yield 'revoked grant' => [McpTokenFailureReason::Revoked, true, [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
+        yield 'revoked grant with an expired access token' => [McpTokenFailureReason::Revoked, true, [
+            McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO),
+            McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO),
+        ]];
+        yield 'expired grant' => [McpTokenFailureReason::Expired, true, [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]];
+        yield 'grant of another resource' => [McpTokenFailureReason::ResourceMismatch, true, [McpOAuthTestConfiguration::GRANT_COLUMN_RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE]];
+        yield 'disabled user' => [McpTokenFailureReason::UserDisabled, true, [], true];
+    }
+
+    public function testLegacyTokenIsRejectedAfterTheSwitch(): void
+    {
+        $grantId = (int) $this->findGrantByRefreshToken($this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID)->refreshToken)->getId();
+        $legacyTokens = $this->createLegacyTokens($grantId);
+
+        $response = $this->requestMcpEndpoint($legacyTokens->accessToken);
+
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
+        self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
+        $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
+            'reason' => McpTokenFailureReason::LegacyTokenRejected->value,
+            'tokenType' => McpTokenKind::AccessToken->value,
+            'tokenId' => null,
+            'userId' => null,
+            'clientId' => null,
+        ]);
+    }
+
+    public function testRefusedTokensWithoutARowAreLoggedWithinTheLimit(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
+
+        $loggedMalformedTokens = 0;
+        for ($request = 0; $request <= McpOAuthTestConfiguration::RATE_LIMIT; ++$request) {
+            self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint(self::MALFORMED_TOKEN)->getStatusCode());
+            $loggedMalformedTokens += $this->countRefusalLogs(McpTokenFailureReason::MalformedToken);
+        }
+        $otherSecretToken = $this->createAccessTokenVariant(token: self::TOKEN_OTHER_SECRET, accessToken: $tokens->accessToken, selector: (string) $grant->getSelector());
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherSecretToken)->getStatusCode());
+
+        self::assertSame(McpOAuthTestConfiguration::RATE_LIMIT, $loggedMalformedTokens);
+        self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret));
     }
 
     public function testRevocationAppliesAtOnce(): void
@@ -102,15 +172,14 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
     }
 
-    public function testUnavailableRedisAsksTheClientToRetry(): void
+    public function testNewTokenWorksWithoutRedis(): void
     {
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $this->connectRedisToAClosedPort();
 
         $response = $this->requestMcpEndpoint($tokens->accessToken);
 
-        self::assertSame(Response::HTTP_SERVICE_UNAVAILABLE, $response->getStatusCode());
-        self::assertSame((string) McpOAuthResponseFactory::RETRY_AFTER_SECONDS, $response->headers->get('Retry-After'));
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
     }
 
     public function testPersonalAccessTokenKeepsItsOwnAnswer(): void
@@ -167,12 +236,31 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
         $lastUsedAt = new DateTimeImmutable('-1 minute');
-        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $lastUsedAt]);
+        $this->stampGrant($grantId, [
+            McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => new DateTimeImmutable('-2 minutes'),
+            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $lastUsedAt,
+        ]);
 
         $response = $this->requestMcpEndpoint($tokens->accessToken);
 
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
         self::assertSame($lastUsedAt->getTimestamp(), $this->getStoredGrant($grantId)->getLastUsedAt()->getTimestamp());
+    }
+
+    public function testFirstUseAfterARotationUpdatesLastUsedAt(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+        $rotatedAt = new DateTimeImmutable('-10 seconds');
+        $this->stampGrant($grantId, [
+            McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => $rotatedAt,
+            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $rotatedAt->modify('-1 second'),
+        ]);
+
+        $response = $this->requestMcpEndpoint($tokens->accessToken);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        self::assertGreaterThan($rotatedAt->getTimestamp(), $this->getStoredGrant($grantId)->getLastUsedAt()->getTimestamp());
     }
 
     /**
@@ -221,5 +309,26 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         yield 'some read tools' => [[ExampleTool::READ], [], []];
         yield 'an explicit read tool' => [[], [ExampleTool::EXPLICIT_READ], []];
         yield 'a write tool' => [null, [], [ExampleTool::WRITE]];
+    }
+
+    private function createAccessTokenVariant(string $token, string $accessToken, string $selector): string
+    {
+        return match ($token) {
+            self::TOKEN_UNKNOWN_LEGACY => AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . McpOAuthTestConfiguration::UNKNOWN_SECRET,
+            self::TOKEN_UPPER_CASE => AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX . (substr($accessToken, strlen(AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX)) |> strtoupper(...)),
+            self::TOKEN_UNKNOWN_SELECTOR => sprintf('%s%s_%s', AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX, McpOAuthTestConfiguration::UNKNOWN_SELECTOR, substr($accessToken, -64)),
+            self::TOKEN_OTHER_SECRET => sprintf('%s%s_%s', AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX, $selector, McpOAuthTestConfiguration::UNKNOWN_SECRET),
+            default => $accessToken,
+        };
+    }
+
+    private function countRefusalLogs(McpTokenFailureReason $reason): int
+    {
+        return array_filter(
+            $this->getLogHandler()->getRecords(),
+            static fn (LogRecord $record): bool => Level::Info === $record->level
+                && McpTokenFailure::LOG_MESSAGE === $record->message
+                && $reason->value === ($record->context['reason'] ?? null),
+        ) |> count(...);
     }
 }

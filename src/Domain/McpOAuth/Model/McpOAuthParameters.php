@@ -24,6 +24,7 @@ final readonly class McpOAuthParameters
      */
     public function __construct(
         private array $values = [],
+        public ?string $clientIp = null,
     ) {
     }
 

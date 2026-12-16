@@ -22,8 +22,13 @@ final readonly class McpOAuthGrantFactory
     ) {
     }
 
-    public function createFromCode(McpOAuthCodeDto $code, AnzuUser $user, string $refreshTokenHash): AbstractMcpOAuthGrant
-    {
+    public function createFromCode(
+        McpOAuthCodeDto $code,
+        AnzuUser $user,
+        string $selector,
+        string $refreshTokenHash,
+        ?string $accessTokenHash,
+    ): AbstractMcpOAuthGrant {
         $now = AnzuApp::date();
         $expiresAt = $now->modify(sprintf('+%d seconds', $this->configuration->grantLifetime));
 
@@ -35,7 +40,10 @@ final readonly class McpOAuthGrantFactory
             ->setReadTools($code->tools->readTools)
             ->setExplicitReadTools($code->tools->explicitReadTools)
             ->setWriteTools($code->tools->writeTools)
+            ->setSelector($selector)
             ->setRefreshTokenHash($refreshTokenHash)
+            ->setAccessTokenHash($accessTokenHash)
+            ->setAccessTokenExpiresAt(null === $accessTokenHash ? null : $this->createAccessTokenExpiresAt($now))
             ->setRefreshTokenRotatedAt($now)
             ->setLastUsedAt($now)
             ->setRefreshTokenExpiresAt($this->createRefreshTokenExpiresAt(now: $now, grantExpiresAt: $expiresAt))
@@ -46,5 +54,10 @@ final readonly class McpOAuthGrantFactory
     public function createRefreshTokenExpiresAt(DateTimeImmutable $now, DateTimeImmutable $grantExpiresAt): DateTimeImmutable
     {
         return min($now->modify(sprintf('+%d seconds', $this->configuration->refreshTokenLifetime)), $grantExpiresAt);
+    }
+
+    public function createAccessTokenExpiresAt(DateTimeImmutable $now): DateTimeImmutable
+    {
+        return $now->modify(sprintf('+%d seconds', $this->configuration->accessTokenLifetime));
     }
 }

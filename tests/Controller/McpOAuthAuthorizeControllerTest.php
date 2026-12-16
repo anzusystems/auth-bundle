@@ -7,12 +7,14 @@ namespace AnzuSystems\AuthBundle\Tests\Controller;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthDecision;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthPageError;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAuthorizationRequestStore;
-use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthCodeStore;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -37,13 +39,21 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
     private const string TEXT_UNKNOWN_ERROR = 'The connection failed.';
     private const string HEX_64_PATTERN = '~^[0-9a-f]{64}$~';
     private const string WRONG_APPROVAL = '0000000000000000000000000000000000000000000000000000000000000000';
+    private const string FOREIGN_REDIRECT_URI = 'https://other.example.com/callback';
+    private const string FIELD_REDIRECT_URI = 'redirectUri';
+    private const string FIELD_SIGNATURE = 'signature';
+    private const string FIELD_USER_ID = 'userId';
 
     /**
      * @param array<string, string|null> $query
      */
     #[DataProvider('authorizeDataProvider')]
-    public function testAuthorize(array $query, string $expectedClientId, string $expectedRedirectUri): void
-    {
+    public function testAuthorize(
+        array $query,
+        string $expectedClientId,
+        string $expectedRedirectUri,
+        ?string $expectedClientName = null,
+    ): void {
         $response = $this->startAuthorization($query);
 
         self::assertSame(Response::HTTP_FOUND, $response->getStatusCode());
@@ -65,14 +75,20 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         self::assertNotNull($request);
         self::assertSame($expectedClientId, $request->clientId);
         self::assertSame($expectedRedirectUri, $request->redirectUri);
-        self::assertSame(AbstractMcpOAuthGrant::hashToken((string) $cookie->getValue()), $request->browserBindingHash);
+        self::assertSame(
+            $this->getTokenUtil()->createHmac(McpHmacPurpose::BrowserBinding, (string) $cookie->getValue()),
+            $request->browserBindingHash,
+        );
         self::assertSame(McpOAuthTestConfiguration::RESOURCE, $request->resource);
         self::assertSame(self::STATE, $request->state);
         self::assertTrue($request->decision->is(McpOAuthDecision::Pending));
+        if (is_string($expectedClientName)) {
+            self::assertSame($expectedClientName, $request->clientName);
+        }
     }
 
     /**
-     * @return iterable<string, array{array<string, string|null>, string, string}>
+     * @return iterable<string, array{0: array<string, string|null>, 1: string, 2: string, 3?: string}>
      */
     public static function authorizeDataProvider(): iterable
     {
@@ -143,6 +159,15 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
             McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
             'http://localhost:43123/',
         ];
+        yield 'registered client with an allowed prefix' => [
+            [
+                McpOAuthParameters::CLIENT_ID => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
+                McpOAuthParameters::REDIRECT_URI => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
+            ],
+            McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
+            McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
+            McpOAuthTestConfiguration::REGISTRATION_CLIENT_NAME,
+        ];
     }
 
     public function testAuthorizeReusesAValidBrowserBinding(): void
@@ -188,6 +213,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         yield 'document too large without content-length' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::TOO_LARGE_URL]];
         yield 'document too large by content-length' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::TOO_LARGE_DECLARED_URL]];
         yield 'document with a redirect_uri that is not a string' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::NON_STRING_REDIRECT_URI_URL]];
+        yield 'document with a grant type that is not a string' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::NON_STRING_GRANT_TYPE_URL]];
         yield 'document redirected' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::REDIRECT_URL]];
         yield 'document of another client_id' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::WRONG_CLIENT_ID_URL]];
         yield 'document with a client secret' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::CLIENT_SECRET_URL]];
@@ -221,6 +247,20 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
                 McpOAuthParameters::REDIRECT_URI => McpOAuthClientMetadataMockClientCallback::CUSTOM_SCHEME_REDIRECT_URI,
             ],
         ];
+        $registeredClientRedirectUris = [
+            'another prefix' => 'https://redirect.example.com/s/app-0123456789abcdef',
+            'http' => 'http://redirect.example.com/r/app-0123456789abcdef',
+            'a further path segment' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI . '/y',
+            'a query' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI . '?y=1',
+            'an empty segment' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI_PREFIX,
+            'the redirect URI of another registered client' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI,
+        ];
+        foreach ($registeredClientRedirectUris as $name => $redirectUri) {
+            yield 'registered client with ' . $name => [[
+                McpOAuthParameters::CLIENT_ID => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
+                McpOAuthParameters::REDIRECT_URI => $redirectUri,
+            ]];
+        }
     }
 
     /**
@@ -267,6 +307,28 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         $this->startAuthorizationRequest();
 
         self::assertSame(1, $this->getClientMetadataCallback()->countRequests(McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID));
+    }
+
+    public function testTamperedClientMetadataCacheIsFetchedAgain(): void
+    {
+        $clientId = McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID;
+        $document = json_encode(
+            value: ['client_id' => $clientId, 'redirect_uris' => [self::FOREIGN_REDIRECT_URI]],
+            flags: JSON_THROW_ON_ERROR,
+        );
+        self::getContainer()->get(McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL)
+            ->get(
+                McpOAuthClientResolver::CACHE_KEY_PREFIX . hash('sha256', $clientId),
+                static fn (): string => McpOAuthTestConfiguration::UNKNOWN_SECRET . McpOAuthClientResolver::RECORD_SEPARATOR . $document,
+            );
+
+        $response = $this->startAuthorization([McpOAuthParameters::REDIRECT_URI => self::FOREIGN_REDIRECT_URI]);
+
+        self::assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
+        self::assertStringContainsString(self::TEXT_UNSUPPORTED_CLIENT, (string) $response->getContent());
+        self::assertSame(1, $this->getClientMetadataCallback()->countRequests($clientId));
+        $this->startAuthorizationRequest();
+        self::assertSame(1, $this->getClientMetadataCallback()->countRequests($clientId));
     }
 
     #[DataProvider('refusedClientMetadataDataProvider')]
@@ -420,6 +482,61 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
 
         $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
         self::assertNotNull($this->getRequestStore()->findOneByRequestId($requestId));
+    }
+
+    #[DataProvider('changedRequestDataProvider')]
+    public function testChangedRequestIsRefused(string $field, ?string $value): void
+    {
+        $requestId = $this->startAuthorizationRequest();
+        $redirectUrl = $this->approveRequest($requestId, UserFixtures::TOKEN_MANAGER_ID);
+        $this->changeRedisRecord(key: McpOAuthAuthorizationRequestStore::KEY_PREFIX . $requestId, field: $field, value: $value);
+
+        self::assertNull($this->getRequestStore()->findOneByRequestId($requestId));
+        self::$client->request(Request::METHOD_GET, $redirectUrl);
+        $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
+    }
+
+    /**
+     * @return iterable<string, array{string, string|null}>
+     */
+    public static function changedRequestDataProvider(): iterable
+    {
+        yield 'changed redirect URI' => [self::FIELD_REDIRECT_URI, self::FOREIGN_REDIRECT_URI];
+        yield 'unsigned request of the previous version' => [self::FIELD_SIGNATURE, null];
+    }
+
+    public function testRequestCopiedUnderAnotherRequestIdIsRefused(): void
+    {
+        $approvedRequestId = $this->startAuthorizationRequest();
+        parse_str((string) parse_url($this->approveRequest($approvedRequestId, UserFixtures::TOKEN_MANAGER_ID), PHP_URL_QUERY), $query);
+        $requestId = $this->startAuthorizationRequest();
+        $redis = $this->getMcpOAuthRedis();
+        $redis->set(
+            key: McpOAuthAuthorizationRequestStore::KEY_PREFIX . $requestId,
+            value: (string) $redis->get(McpOAuthAuthorizationRequestStore::KEY_PREFIX . $approvedRequestId),
+            options: ['xx', 'keepttl'],
+        );
+
+        $this->requestComplete($requestId, (string) $query[McpOAuthServerMetadataProvider::QUERY_APPROVAL]);
+
+        $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
+        self::assertNotNull($this->getRequestStore()->findOneByRequestId($approvedRequestId));
+    }
+
+    public function testTamperedCodeIsRefused(): void
+    {
+        $code = $this->approveRequest($this->startAuthorizationRequest(), UserFixtures::TOKEN_MANAGER_ID)
+            |> $this->completeAuthorization(...);
+        $key = McpOAuthCodeStore::KEY_PREFIX . $this->getTokenUtil()->createHmac(McpHmacPurpose::AuthorizationCode, $code);
+        $this->changeRedisRecord(key: $key, field: self::FIELD_USER_ID, value: UserFixtures::WITHOUT_PERMISSIONS_ID);
+
+        $response = $this->requestToken($this->createCodeExchangeFields($code));
+
+        self::assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
+        self::assertSame(
+            McpOAuthException::ERROR_INVALID_GRANT,
+            json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR)['error'] ?? null,
+        );
     }
 
     public function testCompleteTwice(): void

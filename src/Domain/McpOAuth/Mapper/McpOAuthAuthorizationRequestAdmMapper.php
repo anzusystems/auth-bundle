@@ -21,7 +21,7 @@ final readonly class McpOAuthAuthorizationRequestAdmMapper
             requestId: $request->requestId,
             clientId: $request->clientId,
             clientName: $request->clientName,
-            clientHost: (string) parse_url($request->clientId, PHP_URL_HOST),
+            clientHost: (string) (parse_url($request->clientId, PHP_URL_HOST) ?? parse_url($request->redirectUri, PHP_URL_HOST)),
             redirectUriHost: (string) parse_url($request->redirectUri, PHP_URL_HOST),
             redirectUriLoopback: $this->redirectUriChecker->isLoopback($request->redirectUri),
             expiresAt: $request->expiresAt,

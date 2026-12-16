@@ -12,6 +12,8 @@ use AnzuSystems\AuthBundle\Command\NotifyExpiringPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\RevokePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\UpdatePersonalAccessTokenToolsCommand;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
+use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\OAuth2AuthUserRepositoryInterface;
@@ -25,6 +27,7 @@ use AnzuSystems\AuthBundle\Controller\Api\OAuth2AuthController;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\Handler\McpOAuthRequestDecidedExceptionHandler;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthClientRegistrationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
@@ -63,6 +66,7 @@ use AnzuSystems\AuthBundle\Security\PersonalAccessTokenToolScopeProvider;
 use AnzuSystems\AuthBundle\Security\Voter\McpVoter;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\JwtHandler;
 use AnzuSystems\AuthBundle\Util\HttpUtil;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\AuthBundle\Util\StatelessTokenUtil;
 use AnzuSystems\CommonBundle\DependencyInjection\AnzuSystemsCommonExtension;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
@@ -74,6 +78,7 @@ use InvalidArgumentException;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
 use Symfony\Component\DependencyInjection\Reference;
@@ -255,6 +260,17 @@ final class AnzuSystemsAuthExtension extends Extension
         ;
 
         $container
+            ->register(McpTokenConfiguration::class)
+            ->setArgument('$configuredTokenHashKey', $config['token_hash_key'])
+            ->setArgument('$configuredTokenFormat', $config['token_format'])
+        ;
+
+        $container
+            ->register(McpTokenUtil::class)
+            ->setAutowired(true)
+        ;
+
+        $container
             ->register(PersonalAccessTokenManager::class)
             ->setAutowired(true)
             ->setAutoconfigured(true)
@@ -364,6 +380,7 @@ final class AnzuSystemsAuthExtension extends Extension
             McpOAuthConfiguration::assertAllowedClientHosts($allowedClientHosts);
             $allowedClientHosts = array_values($allowedClientHosts);
         }
+        $registration = $config['registration'];
         $entityClass = $config['entity_class'];
 
         $container
@@ -376,6 +393,16 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setArgument('$refreshTokenLifetime', $config['refresh_token_lifetime'])
             ->setArgument('$grantLifetime', $config['grant_lifetime'])
             ->setArgument('$allowedClientHosts', $allowedClientHosts)
+            ->setArgument('$registrationEnabled', $registration['enabled'])
+            ->setArgument('$registrationClients', array_map(
+                static fn (array $client): Definition => new Definition(McpOAuthRegisteredClient::class, [
+                    '$clientId' => $client['client_id'],
+                    '$clientName' => $client['client_name'],
+                    '$redirectUriPrefix' => $client['redirect_uri_prefix'],
+                    '$rotateRefreshToken' => $client['rotate_refresh_token'],
+                ]),
+                array_values($registration['clients']),
+            ))
         ;
 
         $container
@@ -397,17 +424,19 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setArgument('$entityClass', $entityClass)
         ;
 
-        foreach ([McpOAuthSecretFactory::class, McpOAuthParametersFactory::class, McpOAuthRedirectUriChecker::class] as $serviceClass) {
+        foreach ([McpOAuthSecretFactory::class, McpOAuthParametersFactory::class] as $serviceClass) {
             $container->register($serviceClass);
         }
 
         foreach ([
+            McpOAuthRedirectUriChecker::class,
             McpOAuthRedirectUrlFactory::class,
             McpOAuthResponseFactory::class,
             McpOAuthServerMetadataProvider::class,
             McpOAuthAuthorizationRequestAdmMapper::class,
             McpOAuthAuthorizationFacade::class,
             McpOAuthGrantFacade::class,
+            McpOAuthClientRegistrationFacade::class,
             McpOAuthAccessTokenAuthenticator::class,
         ] as $serviceClass) {
             $container

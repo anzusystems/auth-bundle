@@ -8,7 +8,6 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Dotenv\Dotenv;
-use Symfony\Component\Filesystem\Filesystem;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -27,13 +26,9 @@ $kernel->boot();
 $app = new Application($kernel);
 $app->setAutoExit(false);
 
-$databasePath = $kernel->getContainer()
-    ->get('doctrine')
-    ->getConnection()
-    ->getParams()['path'];
-new Filesystem()->remove($databasePath);
-
 $commands = [
+    ['command' => 'doctrine:database:drop', '--force' => true, '--if-exists' => true],
+    ['command' => 'doctrine:database:create'],
     ['command' => 'doctrine:schema:create'],
     ['command' => 'anzusystems:fixtures:generate'],
 ];

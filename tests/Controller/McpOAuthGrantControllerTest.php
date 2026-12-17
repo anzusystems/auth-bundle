@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
+use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Security\McpPermission;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
@@ -15,6 +19,9 @@ use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\RecordingMcpOAuthGrantNotifier;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
+use AnzuSystems\CommonBundle\Log\Model\ApiLog;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -23,6 +30,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
 {
+    use ApiAlertTestTrait;
     use LogAssertionsTrait;
     use McpOAuthTestTrait;
 
@@ -33,6 +41,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     private const string UPDATE_TOOLS_URI_FORMAT = self::URI . '/%d/tools';
     private const int UNKNOWN_GRANT_ID = 999_999;
     private const string UNKNOWN_TOOL = 'example_unknown';
+    private const string PARAM_BY_USER_ID = 'byUserId';
 
     public function testGetListReturnsOwnActiveGrants(): void
     {
@@ -87,6 +96,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         self::assertSame($grantId, $response['id']);
         self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
         $this->assertAuditLogSent();
+        $this->assertRevokedBy(grantId: $grantId, userId: UserFixtures::TOKEN_MANAGER_ID);
     }
 
     public function testRevokeKeepsTheTimeOfARevokedGrant(): void
@@ -100,6 +110,8 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
 
         self::assertResponseIsSuccessful();
         self::assertSame($revokedAt->getTimestamp(), $this->getStoredGrant($grantId)->getRevokedAt()?->getTimestamp());
+        self::assertSame([], $this->getSentApiLogRecords(ApiLogEvent::Connection));
+        self::assertSame([], $this->getRecordedEvents(McpConnectionRevokedEvent::class));
     }
 
     #[DataProvider('revokeNotFoundDataProvider')]
@@ -137,6 +149,30 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         self::assertResponseIsSuccessful();
         self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
         $this->assertAuditLogSent();
+        $this->assertRevokedBy(grantId: $grantId, userId: $userId);
+    }
+
+    public function testRevokeClosesOpenAlerts(): void
+    {
+        $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
+        $connection = $this->getStoredGrant($grantId)->getMcpConnection();
+        $alertId = $this->createAlert(connection: $connection)->getId();
+        $otherConnection = $this->getStoredGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID))->getMcpConnection();
+        $otherAlertId = $this->createAlert(connection: $otherConnection)->getId();
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
+
+        $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
+
+        self::assertResponseIsSuccessful();
+        $alert = $this->findAlert($connection);
+        self::assertSame($alertId, $alert->getId());
+        self::assertSame(ApiAlertStatus::Resolved, $alert->getStatus());
+        self::assertSame(ApiAlertResolution::Disconnected, $alert->getResolution());
+        self::assertSame(UserFixtures::TOKEN_MANAGER_ID, $alert->getResolvedBy()?->getId());
+        self::assertSame(UserFixtures::TOKEN_MANAGER_ID, $alert->getModifiedBy()->getId());
+        $otherAlert = $this->findAlert($otherConnection);
+        self::assertSame($otherAlertId, $otherAlert->getId());
+        self::assertSame(ApiAlertStatus::Open, $otherAlert->getStatus());
     }
 
     #[DataProvider('managerDataProvider')]
@@ -470,6 +506,22 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     private static function createTool(string $name, bool $writeTool, bool $explicitGrant): array
     {
         return ['name' => $name, 'writeTool' => $writeTool, 'category' => ExampleTool::CATEGORY, 'explicitGrant' => $explicitGrant];
+    }
+
+    private function assertRevokedBy(int $grantId, int $userId): void
+    {
+        $connection = $this->getStoredGrant($grantId)->getMcpConnection();
+        self::assertSame(
+            [[ApiLogConnectionOperation::Revoked->value, [self::PARAM_BY_USER_ID => $userId], $this->createCredentialRecord($connection)]],
+            array_map(
+                static fn (array $record): array => [$record[ApiLog::FIELD_OPERATION], $record[ApiLog::FIELD_PARAMS], $record[ApiLog::FIELD_CREDENTIAL]],
+                $this->getSentApiLogRecords(ApiLogEvent::Connection),
+            ),
+        );
+        $events = $this->getRecordedEvents(McpConnectionRevokedEvent::class);
+        self::assertCount(1, $events);
+        self::assertSame(ApiLogConnectionOperation::Revoked, $events[0]->revocation->operation);
+        self::assertSame($userId, $events[0]->revocation->byUserId);
     }
 
     private function grantManagePermission(int $userId): void

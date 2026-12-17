@@ -154,6 +154,7 @@ final class McpOAuthServerController extends AbstractAnzuApiController
     public function token(Request $request): JsonResponse
     {
         AuditLogResourceHelper::excludeFromAuditLogs($request);
+        AuditLogResourceHelper::excludeContentFromLogs($request);
         $this->denyUnlessMcpHost($request);
         try {
             $this->rateLimiter->consume($request);

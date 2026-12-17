@@ -68,6 +68,43 @@ final class McpOAuthGrantRepository extends AbstractAnzuRepository
         );
     }
 
+    /**
+     * @param list<int> $ids
+     *
+     * @return list<array{id: int, clientId: string, clientName: string, userId: int, roles: list<string>, revokedAt: DateTimeImmutable|null, redirectUriLoopback: bool|null}>
+     */
+    public function findConnectionRowsByIds(array $ids): array
+    {
+        if (empty($ids)) {
+            return [];
+        }
+
+        return array_map(
+            static fn (array $row): array => [
+                'id' => (int) $row['id'],
+                'clientId' => (string) $row['clientId'],
+                'clientName' => (string) $row['clientName'],
+                'userId' => (int) $row['userId'],
+                'roles' => array_values($row['roles'] ?? []),
+                'revokedAt' => $row['revokedAt'],
+                'redirectUriLoopback' => $row['redirectUriLoopback'],
+            ],
+            $this->createQueryBuilder('mcpOAuthGrant')
+                ->select('mcpOAuthGrant.id AS id')
+                ->addSelect('mcpOAuthGrant.clientId AS clientId')
+                ->addSelect('mcpOAuthGrant.clientName AS clientName')
+                ->addSelect('mcpOAuthGrant.revokedAt AS revokedAt')
+                ->addSelect('mcpOAuthGrant.redirectUriLoopback AS redirectUriLoopback')
+                ->addSelect('IDENTITY(mcpOAuthGrant.user) AS userId')
+                ->addSelect('user.roles AS roles')
+                ->join('mcpOAuthGrant.user', 'user')
+                ->where('mcpOAuthGrant.id IN (:ids)')
+                ->setParameter('ids', $ids)
+                ->getQuery()
+                ->getArrayResult(),
+        );
+    }
+
     public function findOneByIdAndUser(int $id, AnzuUser $user): ?AbstractMcpOAuthGrant
     {
         return $this->findOneBy([

@@ -104,6 +104,9 @@ abstract class AbstractMcpOAuthGrant implements IdentifiableInterface, TimeTrack
     #[Serialize]
     protected DateTimeImmutable $lastUsedAt;
 
+    #[ORM\Column(type: Types::BOOLEAN, nullable: true)]
+    protected ?bool $redirectUriLoopback = null;
+
     #[ORM\Version]
     #[ORM\Column(type: Types::INTEGER, options: ['default' => 1])]
     protected int $lockingVersion = 1;
@@ -359,6 +362,18 @@ abstract class AbstractMcpOAuthGrant implements IdentifiableInterface, TimeTrack
     public function setLastUsedAt(DateTimeImmutable $lastUsedAt): static
     {
         $this->lastUsedAt = $lastUsedAt;
+
+        return $this;
+    }
+
+    public function getRedirectUriLoopback(): ?bool
+    {
+        return $this->redirectUriLoopback;
+    }
+
+    public function setRedirectUriLoopback(?bool $redirectUriLoopback): static
+    {
+        $this->redirectUriLoopback = $redirectUriLoopback;
 
         return $this;
     }

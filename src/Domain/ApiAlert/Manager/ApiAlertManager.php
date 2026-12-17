@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Manager;
+
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
+use AnzuSystems\CommonBundle\Domain\AbstractManager;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\Contracts\AnzuApp;
+use AnzuSystems\Contracts\Entity\AnzuUser;
+use DateTimeImmutable;
+use Doctrine\Common\Collections\Collection;
+
+final class ApiAlertManager extends AbstractManager
+{
+    public function __construct(
+        private readonly ApiAlertRepository $alertRepository,
+    ) {
+    }
+
+    public function create(AbstractApiAlert $alert, bool $flush = true): AbstractApiAlert
+    {
+        $this->trackCreation($alert);
+        $this->entityManager->persist($alert);
+        $this->flush($flush);
+
+        return $alert;
+    }
+
+    public function updateFromFinding(AbstractApiAlert $alert, AbstractApiAlert $found, bool $isNewerHour, bool $flush = true): AbstractApiAlert
+    {
+        $this->trackModification($alert);
+        if ($found->getSeverity()->getOrder() > $alert->getSeverity()->getOrder()) {
+            $alert->setSeverity($found->getSeverity());
+        }
+        if ($found->getLastSeenAt() > $alert->getLastSeenAt()) {
+            $alert->setLastSeenAt($found->getLastSeenAt());
+        }
+        if ($isNewerHour) {
+            $alert->setOccurrences($alert->getOccurrences() + 1);
+        }
+        $alert
+            ->setEvidence($found->getEvidence())
+            ->setCredentialName($found->getCredentialName())
+            ->setCredentialClientId($found->getCredentialClientId())
+        ;
+        $this->flush($flush);
+
+        return $alert;
+    }
+
+    public function resolve(
+        AbstractApiAlert $alert,
+        ApiAlertResolution $resolution,
+        ?AnzuUser $by,
+        ?string $note = null,
+        bool $flush = true,
+    ): AbstractApiAlert {
+        $this->trackModification($alert);
+        $alert
+            ->setStatus(ApiAlertStatus::Resolved)
+            ->setResolution($resolution)
+            ->setResolvedAt(AnzuApp::date())
+            ->setResolvedBy($by)
+            ->setNote($note)
+        ;
+        $this->flush($flush);
+
+        return $alert;
+    }
+
+    /**
+     * @return Collection<int, AbstractApiAlert>
+     */
+    public function resolveAllOpenByConnection(McpConnection $connection, ApiAlertResolution $resolution, ?AnzuUser $by): Collection
+    {
+        $alerts = $this->alertRepository->findAllOpenByConnection($connection);
+        foreach ($alerts as $alert) {
+            $this->resolve(alert: $alert, resolution: $resolution, by: $by, flush: false);
+        }
+        $this->flush();
+
+        return $alerts;
+    }
+
+    public function markOwnerNotified(AbstractApiAlert $alert, bool $flush = true): AbstractApiAlert
+    {
+        if ($alert->getOwnerNotifiedAt() instanceof DateTimeImmutable) {
+            return $alert;
+        }
+        $this->trackModification($alert);
+        $alert->setOwnerNotifiedAt(AnzuApp::date());
+        $this->flush($flush);
+
+        return $alert;
+    }
+
+    public function confirmByOwner(AbstractApiAlert $alert, bool $flush = true): AbstractApiAlert
+    {
+        if ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable) {
+            return $alert;
+        }
+        $this->trackModification($alert);
+        $alert->setOwnerConfirmedAt(AnzuApp::date());
+        $this->flush($flush);
+
+        return $alert;
+    }
+}

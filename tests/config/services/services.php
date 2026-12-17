@@ -6,8 +6,15 @@ namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
 use AnzuSystems\AuthBundle\Tests\AnzuTestKernel;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Controller\McpEndpointController;
+use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
+use AnzuSystems\AuthBundle\Tests\Data\Event\FailingMcpConnectionRevokedListener;
+use AnzuSystems\AuthBundle\Tests\Data\Event\RecordingEventListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\HttpClient\GithubSecretScanningMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -44,8 +51,11 @@ return static function (ContainerConfigurator $configurator): void {
 
     $services = $configurator->services();
 
-    // common-bundle requires a Redis service for its locks; nothing here takes a lock, so it never connects.
-    $services->set('TestRedis', Redis::class);
+    $services->set('TestRedis', Redis::class)
+        ->call('connect', [env('REDIS_HOST')])
+        ->call('setOption', [Redis::OPT_PREFIX, McpOAuthTestConfiguration::REDIS_PREFIX])
+        ->public()
+    ;
 
     $services->set(McpOAuthTestConfiguration::REDIS_SERVICE_ID, Redis::class)
         ->call('connect', [env('REDIS_HOST')])
@@ -74,6 +84,52 @@ return static function (ContainerConfigurator $configurator): void {
         ->arg('$storage', inline_service(InMemoryStorage::class))
         ->public()
     ;
+
+    foreach ([
+        McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMITER_SERVICE_ID => McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT,
+        McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMITER_SERVICE_ID => McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT,
+    ] as $rateLimiterId => $rateLimit) {
+        $services->set($rateLimiterId, RateLimiterFactory::class)
+            ->arg('$config', [
+                'id' => $rateLimiterId,
+                'policy' => 'fixed_window',
+                'limit' => $rateLimit,
+                'interval' => '1 hour',
+            ])
+            ->arg('$storage', inline_service(InMemoryStorage::class))
+            ->public()
+        ;
+    }
+
+    foreach ([McpOAuthTestConfiguration::GITHUB_KEYS_CACHE_POOL, McpOAuthTestConfiguration::API_ALERT_HISTORY_CACHE_POOL] as $cachePool) {
+        $services->set($cachePool, ArrayAdapter::class)
+            ->public()
+        ;
+    }
+
+    $services->set(GithubSecretScanningMockClientCallback::class)
+        ->arg('$cache', service(McpOAuthTestConfiguration::GITHUB_KEYS_CACHE_POOL))
+        ->public()
+    ;
+    $services->set(McpOAuthTestConfiguration::GITHUB_KEYS_HTTP_CLIENT, MockHttpClient::class)
+        ->arg('$responseFactory', service(GithubSecretScanningMockClientCallback::class))
+        ->public()
+    ;
+
+    foreach ([
+        TestCallVolumeRule::class,
+        TestNewCountryRule::class,
+        TestRevocationRule::class,
+        RecordingEventListener::class,
+        FailingMcpConnectionRevokedListener::class,
+        FailingFlushListener::class,
+    ] as $serviceClass) {
+        $services->set($serviceClass)
+            ->autowire()
+            ->autoconfigure()
+            ->public()
+        ;
+    }
 
     $services->set(McpOAuthClientMetadataMockClientCallback::class)
         ->public()

@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Exception\McpTokenAuthenticationException;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
@@ -109,13 +110,15 @@ final class PersonalAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         return null;
     }
 
-    private function reject(Request $request, McpTokenFailure $failure): AuthenticationException
+    private function reject(Request $request, McpTokenFailure $failure): McpTokenAuthenticationException
     {
-        if ($this->isFailureLogged(request: $request, failure: $failure, rateLimiter: $this->rateLimiter)) {
-            $this->logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());
-        }
-
-        return new AuthenticationException('Invalid personal access token!');
+        return $this->rejectWith(
+            request: $request,
+            failure: $failure,
+            rateLimiter: $this->rateLimiter,
+            logger: $this->logger,
+            message: 'Invalid personal access token!',
+        );
     }
 
     private function createUnauthorizedResponse(string $message): JsonResponse

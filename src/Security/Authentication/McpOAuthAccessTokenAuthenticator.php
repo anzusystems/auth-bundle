@@ -12,6 +12,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Exception\McpTokenAuthenticationException;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
@@ -19,6 +20,7 @@ use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -52,6 +54,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         private readonly McpTokenConfiguration $tokenConfiguration,
         private readonly LoggerInterface $logger,
         private readonly McpOAuthRateLimiter $rateLimiter,
+        private readonly ApiLogCollector $apiLogCollector,
     ) {
     }
 
@@ -93,6 +96,11 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
 
     public function start(Request $request, ?AuthenticationException $authException = null): Response
     {
+        $failure = $this->createEntryPointFailure($request);
+        if ($this->rateLimiter->isAcceptedForTokenFailureLog(request: $request, failure: $failure)) {
+            $this->apiLogCollector->recordAuthFailure($failure->toApiLogAuthFailure());
+        }
+
         return $this->createUnauthorizedResponse(
             message: self::MESSAGE_MISSING_TOKEN,
             wwwAuthenticate: $this->createWwwAuthenticate(),
@@ -172,14 +180,27 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
             || (false === AnzuApp::isReadOnlyMode() && $grant->getLastUsedAt() < $grant->getRefreshTokenRotatedAt());
     }
 
-    private function reject(Request $request, McpTokenFailureReason $reason, ?AbstractMcpOAuthGrant $grant = null): AuthenticationException
+    private function reject(Request $request, McpTokenFailureReason $reason, ?AbstractMcpOAuthGrant $grant = null): McpTokenAuthenticationException
     {
-        $failure = McpTokenFailure::createForGrant(reason: $reason, kind: McpTokenKind::AccessToken, grant: $grant);
-        if ($this->isFailureLogged(request: $request, failure: $failure, rateLimiter: $this->rateLimiter)) {
-            $this->logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());
+        return $this->rejectWith(
+            request: $request,
+            failure: McpTokenFailure::createForGrant(reason: $reason, kind: McpTokenKind::AccessToken, grant: $grant),
+            rateLimiter: $this->rateLimiter,
+            logger: $this->logger,
+            message: 'Invalid MCP OAuth access token!',
+        );
+    }
+
+    private function createEntryPointFailure(Request $request): McpTokenFailure
+    {
+        if (false === $this->hasBearerHeader($request)) {
+            return McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::MissingToken, kind: null);
         }
 
-        return new AuthenticationException('Invalid MCP OAuth access token!');
+        return McpTokenFailure::createWithoutConnection(
+            reason: McpTokenFailureReason::MalformedToken,
+            kind: McpTokenKind::findByToken($this->extractPlainToken($request)),
+        );
     }
 
     private function createWwwAuthenticate(): string

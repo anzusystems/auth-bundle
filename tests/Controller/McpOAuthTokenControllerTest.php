@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
@@ -15,9 +17,14 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthUsedRefreshTokenDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthUsedRefreshTokenStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Event\ApiAlertEscalatedEvent;
+use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
+use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
@@ -26,6 +33,9 @@ use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\RecordingMcpOAuthGrantNotifier;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
+use AnzuSystems\CommonBundle\Log\Model\ApiLog;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
@@ -35,6 +45,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
 {
+    use ApiAlertTestTrait;
     use LogAssertionsTrait;
     use McpOAuthTestTrait;
 
@@ -105,6 +116,52 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         ]);
         $this->assertNotLogged(secret: $body['refresh_token'], expectedLevel: Level::Info);
         self::assertSame([$grant->getId()], self::getContainer()->get(RecordingMcpOAuthGrantNotifier::class)->createdGrantIds);
+        self::assertSame(
+            [[ApiLogConnectionOperation::Created->value, null, $this->createCredentialRecord($grant->getMcpConnection()), UserFixtures::TOKEN_MANAGER_ID]],
+            $this->getConnectionRecords(),
+        );
+        self::assertTrue($grant->getRedirectUriLoopback());
+    }
+
+    #[DataProvider('redirectUriKindDataProvider')]
+    public function testExchangeCodeStoresTheRedirectUriKind(string $clientId, string $redirectUri, bool $expectedLoopback): void
+    {
+        $tokens = $this->runAuthorizationFlow(userId: UserFixtures::TOKEN_MANAGER_ID, clientId: $clientId, redirectUri: $redirectUri);
+        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+
+        self::assertSame($expectedLoopback, $this->getStoredGrant($grantId)->getRedirectUriLoopback());
+
+        $response = $this->createRefreshFields(refreshToken: $tokens->refreshToken, clientId: $clientId) |> $this->requestToken(...);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        self::assertSame($expectedLoopback, $this->getStoredGrant($grantId)->getRedirectUriLoopback());
+    }
+
+    /**
+     * @return iterable<string, array{clientId: string, redirectUri: string, expectedLoopback: bool}>
+     */
+    public static function redirectUriKindDataProvider(): iterable
+    {
+        yield 'localhost' => [
+            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            'redirectUri' => McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI,
+            'expectedLoopback' => true,
+        ];
+        yield 'loopback IP' => [
+            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+            'redirectUri' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_IP_REDIRECT_URI,
+            'expectedLoopback' => true,
+        ];
+        yield 'IPv6 loopback' => [
+            'clientId' => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
+            'redirectUri' => McpOAuthClientMetadataMockClientCallback::IPV6_LOOPBACK_REDIRECT_URI,
+            'expectedLoopback' => true,
+        ];
+        yield 'web' => [
+            'clientId' => McpOAuthClientMetadataMockClientCallback::WEB_CLIENT_ID,
+            'redirectUri' => McpOAuthClientMetadataMockClientCallback::WEB_REDIRECT_URI,
+            'expectedLoopback' => false,
+        ];
     }
 
     /**
@@ -297,6 +354,8 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
             'grantId' => $grantId,
         ]);
+        self::assertSame([], $this->getSentAuthFailureRecords());
+        self::assertSame([], $this->getConnectionRecords());
     }
 
     #[DataProvider('reusedTokenFormatDataProvider')]
@@ -326,6 +385,28 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             'lastUsedAt' => $lastUsedAt->format(DATE_ATOM),
         ]);
         $this->assertNotLogged(secret: $tokens->refreshToken, expectedLevel: Level::Warning);
+        $connection = $this->getStoredGrant($grantId)->getMcpConnection();
+        self::assertSame(
+            [[ApiLogConnectionOperation::ReuseRevoked->value, null, $this->createCredentialRecord($connection), UserFixtures::TOKEN_MANAGER_ID]],
+            $this->getConnectionRecords(),
+        );
+        $revokedEvents = $this->getRecordedEvents(McpConnectionRevokedEvent::class);
+        self::assertCount(1, $revokedEvents);
+        self::assertSame(ApiLogConnectionOperation::ReuseRevoked, $revokedEvents[0]->revocation->operation);
+        $alert = $this->findAlert($connection);
+        self::assertSame(TestRevocationRule::CODE, $alert->getRule());
+        self::assertSame(ApiAlertStatus::Resolved, $alert->getStatus());
+        self::assertSame(ApiAlertResolution::AutoDisconnected, $alert->getResolution());
+        self::assertNotNull($alert->getOwnerNotifiedAt());
+        self::assertSame(UserFixtures::TOKEN_MANAGER_ID, $alert->getCreatedBy()->getId());
+        self::assertSame([$alert->getId()], array_map(
+            static fn (ApiAlertEscalatedEvent $event): ?int => $event->alert->getId(),
+            $this->getRecordedEvents(ApiAlertEscalatedEvent::class),
+        ));
+        self::assertSame([[$alert->getId(), true]], array_map(
+            static fn (ApiAlertOwnerNotifiedEvent $event): array => [$event->alert->getId(), $event->connectionRevoked],
+            $this->getRecordedEvents(ApiAlertOwnerNotifiedEvent::class),
+        ));
 
         $stampedRevokedAt = new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO);
         $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => $stampedRevokedAt]);
@@ -496,6 +577,28 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             'clientId' => $isGrantLogged ? McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID : null,
         ]);
         $this->assertNotLogged(secret: $refreshToken, expectedLevel: Level::Info);
+        self::assertSame([[
+            ApiLog::FIELD_FAILURE_REASON => $expectedReason->value,
+            ApiLog::FIELD_TOKEN_KIND => McpTokenKind::RefreshToken->value,
+            ApiLog::FIELD_CREDENTIAL => $isGrantLogged ? $this->createCredentialRecord($storedGrant->getMcpConnection()) : null,
+            ApiLog::FIELD_USER_ID => $isGrantLogged ? $storedGrant->getUser()->getId() : null,
+        ]], $this->getSentAuthFailureRecords());
+    }
+
+    public function testInvalidRefreshIsRecordedWithinTheConnectionLimit(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
+        $refreshToken = $this->createRefreshTokenVariant(token: self::TOKEN_OTHER_SECRET, refreshToken: $tokens->refreshToken, selector: (string) $grant->getSelector());
+
+        $recorded = 0;
+        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT; ++$request) {
+            $this->assertTokenError($this->createRefreshFields($refreshToken) |> $this->requestToken(...), McpOAuthException::ERROR_INVALID_GRANT);
+            $this->assertLoggedMessageCount(1, Level::Info, McpTokenFailure::LOG_MESSAGE);
+            $recorded += count($this->getSentAuthFailureRecords());
+        }
+
+        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT, $recorded);
     }
 
     /**
@@ -560,7 +663,10 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     {
         $grantId = (int) $this->findGrantByRefreshToken($this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID)->refreshToken)->getId();
         $tokens = $this->createLegacyTokens($grantId);
+        // MySQL refuses a grant of an unknown user, and only such a grant breaks the refresh unexpectedly.
+        $this->getEntityManager()->getConnection()->executeStatement('SET FOREIGN_KEY_CHECKS = 0');
         $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_USER_ID => self::UNKNOWN_USER_ID]);
+        $this->getEntityManager()->getConnection()->executeStatement('SET FOREIGN_KEY_CHECKS = 1');
 
         $response = $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...);
 
@@ -711,6 +817,22 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI,
             true,
         ];
+    }
+
+    /**
+     * @return list<array{mixed, mixed, mixed, mixed}>
+     */
+    private function getConnectionRecords(): array
+    {
+        return array_map(
+            static fn (array $record): array => [
+                $record[ApiLog::FIELD_OPERATION],
+                $record[ApiLog::FIELD_PARAMS],
+                $record[ApiLog::FIELD_CREDENTIAL],
+                $record[ApiLog::FIELD_USER_ID],
+            ],
+            $this->getSentApiLogRecords(ApiLogEvent::Connection),
+        );
     }
 
     private function runRegisteredClientFlow(

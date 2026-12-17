@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Domain\McpLeakedToken\Factory;
+
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Exception\McpLeakedTokenRequestException;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Model\McpLeakedTokenReport;
+use AnzuSystems\CommonBundle\Helper\StringHelper;
+use JsonException;
+
+final readonly class McpLeakedTokenReportFactory
+{
+    private const array ALLOWED_URL_SCHEMES = ['http', 'https'];
+
+    /**
+     * @throws McpLeakedTokenRequestException
+     */
+    public function createFromPublicContent(string $content): McpLeakedTokenReport
+    {
+        if (strlen($content) > McpLeakedTokenReport::PUBLIC_CONTENT_MAX_BYTES) {
+            throw new McpLeakedTokenRequestException();
+        }
+        $data = $this->decode($content);
+        if (false === is_array($data) || array_is_list($data)) {
+            throw new McpLeakedTokenRequestException();
+        }
+
+        return $this->createFromItem($data) ?? throw new McpLeakedTokenRequestException();
+    }
+
+    /**
+     * @return list<McpLeakedTokenReport>
+     *
+     * @throws McpLeakedTokenRequestException
+     */
+    public function createAllFromGithubContent(string $content): array
+    {
+        $data = $this->decode($content);
+        if (false === is_array($data) || false === array_is_list($data)) {
+            throw new McpLeakedTokenRequestException();
+        }
+        $reports = [];
+        foreach ($data as $item) {
+            $report = is_array($item) ? $this->createFromItem($item) : null;
+            if ($report instanceof McpLeakedTokenReport) {
+                $reports[] = $report;
+            }
+        }
+
+        return $reports;
+    }
+
+    /**
+     * The JsonException is not passed on as the previous exception: its message can quote the body with the token.
+     *
+     * @throws McpLeakedTokenRequestException
+     */
+    private function decode(string $content): mixed
+    {
+        try {
+            return json_decode(json: $content, associative: true, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new McpLeakedTokenRequestException();
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $item
+     */
+    private function createFromItem(array $item): ?McpLeakedTokenReport
+    {
+        $token = $item[McpLeakedTokenReport::FIELD_TOKEN] ?? null;
+        if (false === is_string($token)
+            || StringHelper::isEmpty($token)
+            || mb_strlen($token) > McpLeakedTokenReport::TOKEN_MAX_LENGTH
+        ) {
+            return null;
+        }
+
+        return new McpLeakedTokenReport(
+            token: $token,
+            source: $this->createText(value: $item[McpLeakedTokenReport::FIELD_SOURCE] ?? null, maxLength: McpLeakedTokenReport::SOURCE_MAX_LENGTH),
+            url: $this->createUrl($item[McpLeakedTokenReport::FIELD_URL] ?? null),
+        );
+    }
+
+    private function createText(mixed $value, int $maxLength): ?string
+    {
+        if (false === is_string($value) || StringHelper::isEmpty($value)) {
+            return null;
+        }
+
+        return mb_substr(string: $value, start: 0, length: $maxLength);
+    }
+
+    /**
+     * The URL is shown as a link, so only a web address is kept.
+     */
+    private function createUrl(mixed $value): ?string
+    {
+        $url = $this->createText(value: $value, maxLength: McpLeakedTokenReport::URL_MAX_LENGTH);
+        if (null === $url) {
+            return null;
+        }
+        $scheme = parse_url($url, PHP_URL_SCHEME);
+        if (false === is_string($scheme) || false === in_array(needle: strtolower($scheme), haystack: self::ALLOWED_URL_SCHEMES, strict: true)) {
+            return null;
+        }
+
+        return $url;
+    }
+}

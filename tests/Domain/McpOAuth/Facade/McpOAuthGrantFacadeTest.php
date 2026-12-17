@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\McpOAuth\Facade;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
@@ -11,18 +12,33 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
+use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
+use AnzuSystems\AuthBundle\Tests\Data\Event\RecordingEventListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Helper\CollectionHelper;
+use AnzuSystems\CommonBundle\Log\Model\ApiLog;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 
 final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
 {
+    use LogAssertionsTrait;
+
+    private const string RULE = 'TEST_CALLS';
+    private const int ALERT_ID = 7;
+    private const string SOURCE = 'example-paste';
+    private const string URL = 'https://paste.example.com/1';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -77,6 +93,63 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         self::assertInstanceOf(AbstractMcpOAuthGrant::class, $storedGrant);
         self::assertNotNull($storedGrant->getRevokedAt());
         self::assertSame($rotatedVersion + 1, $storedGrant->getLockingVersion());
+    }
+
+    public function testRevokeAutomatically(): void
+    {
+        $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
+
+        $this->getFacade()->revokeAutomatically(grant: $grant, rule: self::RULE, alertId: self::ALERT_ID);
+        $this->getFacade()->revokeAutomatically(grant: $grant, rule: self::RULE, alertId: self::ALERT_ID);
+
+        $this->assertConnectionRecordedOnce(
+            grant: $grant,
+            operation: ApiLogConnectionOperation::AutoRevoked,
+            params: ['rule' => self::RULE, 'alertId' => self::ALERT_ID],
+        );
+    }
+
+    public function testRevokeLeaked(): void
+    {
+        $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
+        $leak = new McpTokenLeak(origin: McpLeakedTokenOrigin::Public, tokenKind: McpTokenKind::RefreshToken, source: self::SOURCE, url: self::URL);
+
+        $this->getFacade()->revokeLeaked(grant: $grant, leak: $leak);
+        $this->getFacade()->revokeLeaked(grant: $grant, leak: $leak);
+
+        $this->assertConnectionRecordedOnce(
+            grant: $grant,
+            operation: ApiLogConnectionOperation::LeakRevoked,
+            params: [
+                'origin' => McpLeakedTokenOrigin::Public->value,
+                'source' => self::SOURCE,
+                'url' => self::URL,
+                'tokenKind' => McpTokenKind::RefreshToken->value,
+            ],
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     */
+    private function assertConnectionRecordedOnce(AbstractMcpOAuthGrant $grant, ApiLogConnectionOperation $operation, array $params): void
+    {
+        self::assertNotNull($grant->getRevokedAt());
+        $records = array_values(array_filter(
+            $this->getSentApiLogRecords(ApiLogEvent::Connection),
+            static fn (array $record): bool => ApiLogConnectionOperation::Created->value !== $record[ApiLog::FIELD_OPERATION],
+        ));
+        self::assertSame(
+            [[$operation->value, $params, $this->createCredentialRecord($grant->getMcpConnection())]],
+            array_map(
+                static fn (array $record): array => [$record[ApiLog::FIELD_OPERATION], $record[ApiLog::FIELD_PARAMS], $record[ApiLog::FIELD_CREDENTIAL]],
+                $records,
+            ),
+        );
+        $events = self::getContainer()->get(RecordingEventListener::class)->getEvents(McpConnectionRevokedEvent::class);
+        self::assertCount(1, $events);
+        self::assertSame($operation, $events[0]->revocation->operation);
+        self::assertNull($events[0]->revocation->byUserId);
     }
 
     private function createGrant(int $userId): AbstractMcpOAuthGrant

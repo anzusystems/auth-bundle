@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Security\Authentication;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
+use AnzuSystems\AuthBundle\Exception\McpTokenAuthenticationException;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use DateTimeImmutable;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
@@ -33,8 +35,7 @@ abstract class AbstractMcpTokenAuthenticator extends AbstractAuthenticator imple
 
     public function supports(Request $request): bool
     {
-        $header = (string) $request->headers->get(self::AUTHORIZATION_HEADER);
-        if (false === str_starts_with(strtolower($header), strtolower(self::BEARER_PREFIX))) {
+        if (false === $this->hasBearerHeader($request)) {
             return false;
         }
 
@@ -63,11 +64,35 @@ abstract class AbstractMcpTokenAuthenticator extends AbstractAuthenticator imple
             |> trim(...);
     }
 
+    protected function hasBearerHeader(Request $request): bool
+    {
+        $header = (string) $request->headers->get(self::AUTHORIZATION_HEADER);
+
+        return str_starts_with(strtolower($header), strtolower(self::BEARER_PREFIX));
+    }
+
     protected function isFailureLogged(Request $request, McpTokenFailure $failure, ?McpOAuthRateLimiter $rateLimiter): bool
     {
-        return is_int($failure->tokenId)
-            || null === $rateLimiter
-            || $rateLimiter->isAcceptedForTokenFailureLog($request);
+        if ($rateLimiter instanceof McpOAuthRateLimiter) {
+            return $rateLimiter->isAcceptedForTokenFailureLog(request: $request, failure: $failure);
+        }
+
+        return $failure->isLimitedByConnection();
+    }
+
+    protected function rejectWith(
+        Request $request,
+        McpTokenFailure $failure,
+        ?McpOAuthRateLimiter $rateLimiter,
+        LoggerInterface $logger,
+        string $message,
+    ): McpTokenAuthenticationException {
+        if (false === $this->isFailureLogged(request: $request, failure: $failure, rateLimiter: $rateLimiter)) {
+            return new McpTokenAuthenticationException(message: $message, apiLogAuthFailure: null);
+        }
+        $logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());
+
+        return new McpTokenAuthenticationException(message: $message, apiLogAuthFailure: $failure->toApiLogAuthFailure());
     }
 
     protected function isLastUsedAtOutdated(?DateTimeImmutable $lastUsedAt, DateTimeImmutable $now): bool

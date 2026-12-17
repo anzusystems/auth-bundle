@@ -122,6 +122,6 @@ final class McpOAuthGrantController extends AbstractAnzuApiController
         }
         AuditLogResourceHelper::setResourceByEntity(request: $request, entity: $grant);
 
-        return $this->okResponse($this->grantFacade->revoke($grant));
+        return $this->okResponse($this->grantFacade->revoke(grant: $grant, byUser: $this->getUser()));
     }
 }

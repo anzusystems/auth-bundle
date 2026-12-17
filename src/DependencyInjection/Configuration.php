@@ -7,6 +7,8 @@ namespace AnzuSystems\AuthBundle\DependencyInjection;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
 use AnzuSystems\AuthBundle\Domain\Process\OAuth2\GrantAccessByOAuth2TokenProcess;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Model\Enum\AuthType;
@@ -36,10 +38,55 @@ final class Configuration implements ConfigurationInterface
                 ->append($this->addAuthorizationSection())
                 ->append($this->addPersonalAccessTokenSection())
                 ->append($this->addMcpOAuthSection())
+                ->append($this->addApiAlertSection())
             ->end()
         ;
 
         return $treeBuilder;
+    }
+
+    private function addApiAlertSection(): NodeDefinition
+    {
+        return new TreeBuilder('api_alert')->getRootNode()
+            ->addDefaultsIfNotSet()
+            ->canBeEnabled()
+            ->children()
+                ->scalarNode('entity_class')
+                    ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn (?string $entityClass): bool => is_string($entityClass) && false === is_a($entityClass, AbstractApiAlert::class, true))
+                        ->thenInvalid('Invalid api_alert entity_class "%s".')
+                    ->end()
+                ->end()
+                ->scalarNode('rule_setting_entity_class')
+                    ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn (?string $entityClass): bool => is_string($entityClass) && false === is_a($entityClass, AbstractApiAlertRuleSetting::class, true))
+                        ->thenInvalid('Invalid api_alert rule_setting_entity_class "%s".')
+                    ->end()
+                ->end()
+                ->arrayNode('protected_roles')
+                    ->scalarPrototype()->end()
+                    ->defaultValue([])
+                ->end()
+                ->integerNode('history_days')
+                    ->min(7)
+                    ->defaultValue(30)
+                ->end()
+                ->integerNode('learning_days')
+                    ->min(0)
+                    ->defaultValue(7)
+                ->end()
+                ->scalarNode('history_cache_pool')
+                    ->defaultNull()
+                    ->info('Cache pool that keeps the connection history before the detection window for one hour, shared by the runs of the command.')
+                ->end()
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $config): bool => $config['enabled'] && $config['learning_days'] >= $config['history_days'])
+                ->thenInvalid('api_alert.learning_days must be lower than api_alert.history_days.')
+            ->end()
+        ;
     }
 
     private function addPersonalAccessTokenSection(): NodeDefinition
@@ -112,6 +159,14 @@ final class Configuration implements ConfigurationInterface
                     ->defaultNull()
                     ->info('Service id of a rate limiter factory, e.g. limiter.mcp_oauth; consumed per client IP by /oauth/authorize, /oauth/authorize/complete, /oauth/token and /oauth/register.')
                 ->end()
+                ->scalarNode('auth_failure_log_rate_limiter')
+                    ->defaultNull()
+                    ->info('Service id of a rate limiter factory, consumed per client IP by the API log records and info logs of refused tokens without a known connection or of a revoked or expired one. Without it they are not recorded.')
+                ->end()
+                ->scalarNode('auth_failure_log_connection_rate_limiter')
+                    ->defaultNull()
+                    ->info('Service id of a rate limiter factory, consumed per connection by the API log records and info logs of the other refused tokens of a known connection. Without it every one is recorded.')
+                ->end()
                 ->integerNode('access_token_lifetime')
                     ->defaultValue(3_600)
                     ->min(60)
@@ -139,6 +194,25 @@ final class Configuration implements ConfigurationInterface
                         ->scalarNode('http_client')
                             ->defaultValue('http_client')
                             ->cannotBeEmpty()
+                        ->end()
+                    ->end()
+                ->end()
+                ->arrayNode('leaked_token')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->arrayNode('github')
+                            ->addDefaultsIfNotSet()
+                            ->children()
+                                ->scalarNode('http_client')
+                                    ->defaultValue('http_client')
+                                    ->cannotBeEmpty()
+                                ->end()
+                                ->scalarNode('cache_pool')
+                                    ->defaultValue('cache.app')
+                                    ->cannotBeEmpty()
+                                    ->info('A cache pool shared by all instances of the application, e.g. Redis. With a pool per instance every instance downloads the keys and together they use up the limit of GitHub.')
+                                ->end()
+                            ->end()
                         ->end()
                     ->end()
                 ->end()

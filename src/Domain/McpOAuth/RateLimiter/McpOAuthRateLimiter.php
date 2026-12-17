@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRateLimitException;
+use AnzuSystems\AuthBundle\Model\McpTokenFailure;
+use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\Request;
@@ -15,7 +17,6 @@ use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 final readonly class McpOAuthRateLimiter
 {
     public const string LOG_MESSAGE_LIMITER_UNAVAILABLE = 'MCP OAuth rate limit skipped: the lock of the rate limiter is unavailable.';
-    public const string TOKEN_FAILURE_LOG_KEY_PREFIX = 'tokenFailureLog:';
 
     // A client with IPv6 owns a whole /64 network and could take a new address for every request.
     private const int IPV4_ANONYMIZED_BYTES = 0;
@@ -24,6 +25,8 @@ final readonly class McpOAuthRateLimiter
     public function __construct(
         private RateLimiterFactoryInterface $rateLimiterFactory,
         private LoggerInterface $logger,
+        private ?RateLimiterFactoryInterface $authFailureLogRateLimiterFactory = null,
+        private ?RateLimiterFactoryInterface $authFailureLogConnectionRateLimiterFactory = null,
     ) {
     }
 
@@ -50,20 +53,32 @@ final readonly class McpOAuthRateLimiter
         throw new McpOAuthRateLimitException(max(0, $rateLimit->getRetryAfter()->getTimestamp() - time()));
     }
 
-    public function isAcceptedForTokenFailureLog(Request $request): bool
+    public function isAcceptedForTokenFailureLog(?Request $request, McpTokenFailure $failure): bool
     {
-        $key = $this->createKey($request);
-        $limiter = $this->rateLimiterFactory->create(null === $key ? null : self::TOKEN_FAILURE_LOG_KEY_PREFIX . $key);
+        if ($failure->isLimitedByConnection()) {
+            return null === $this->authFailureLogConnectionRateLimiterFactory
+                || $this->isAccepted(
+                    rateLimiterFactory: $this->authFailureLogConnectionRateLimiterFactory,
+                    key: ApiLogCredential::createKey(type: $failure->connection->authMethod, id: $failure->connection->id),
+                );
+        }
+
+        return $this->authFailureLogRateLimiterFactory instanceof RateLimiterFactoryInterface
+            && $this->isAccepted(rateLimiterFactory: $this->authFailureLogRateLimiterFactory, key: $this->createKey($request));
+    }
+
+    private function isAccepted(RateLimiterFactoryInterface $rateLimiterFactory, ?string $key): bool
+    {
         try {
-            return $limiter->consume()->isAccepted();
+            return $rateLimiterFactory->create($key)->consume()->isAccepted();
         } catch (LockAcquiringException|LockReleasingException) {
             return true;
         }
     }
 
-    private function createKey(Request $request): ?string
+    private function createKey(?Request $request): ?string
     {
-        $clientIp = $request->getClientIp();
+        $clientIp = $request?->getClientIp();
         if (null === $clientIp) {
             return null;
         }

@@ -18,6 +18,7 @@ use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Kernel\AnzuKernel;
 use AnzuSystems\Contracts\AnzuApp;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
@@ -32,6 +33,7 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
     private const string NEW_REFRESH_TOKEN_PATTERN = '~^anzu_mrt_[0-9a-f]{16}_[0-9a-f]{64}\z~';
     private const string SELECTOR_PATTERN = '~^[0-9a-f]{16}\z~';
     private const string IN_ONE_HOUR = '+1 hour';
+    private const string LEAKED_TOKENS_URI = '/api/mcp/leaked-tokens';
 
     public function testExchangeCodeIssuesTheOldFormat(): void
     {
@@ -152,6 +154,22 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         $personalAccessToken = $this->getStoredToken((int) $result->personalAccessToken->getId());
         self::assertNull($personalAccessToken->getSelector());
         self::assertSame(hash('sha256', $result->token), $personalAccessToken->getTokenHash());
+    }
+
+    public function testLeakedOldAccessTokenRevokesTheConnection(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+
+        self::$client->request(
+            method: Request::METHOD_POST,
+            uri: self::LEAKED_TOKENS_URI,
+            server: ['CONTENT_TYPE' => 'application/json'],
+            content: json_encode(['token' => $tokens->accessToken], JSON_THROW_ON_ERROR),
+        );
+
+        self::assertSame(Response::HTTP_ACCEPTED, self::$client->getResponse()->getStatusCode());
+        self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
     }
 
     public function testRegisteredClientGetsTheNewFormat(): void

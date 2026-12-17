@@ -1,0 +1,429 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
+
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Builder\ApiAlertDetectionContextBuilder;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertHistoryHour;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
+use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
+use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
+use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
+use DateTimeImmutable;
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\DBAL\Connection;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
+{
+    use ApiAlertTestTrait;
+
+    private const string NEWEST_NAME = 'Newest name';
+    private const string CLIENT_NAME = 'Example client';
+    private const string READ_OPERATION = TestCallVolumeRule::HISTORY_OPERATION;
+    private const string WRITE_OPERATION = 'example_write';
+    private const string ASN_A = '13335';
+    private const string ASN_B = '15169';
+    private const string IP_FORMAT = '192.0.2.%d';
+
+    public function testWindowHours(): void
+    {
+        $connection = $this->createPersonalAccessTokenConnection();
+        $hour = $this->createWindowHour();
+        $previousHour = $hour->modify('-1 hour');
+        $newestLastAt = $hour->modify('+50 minutes');
+
+        $context = $this->buildContext(
+            $previousHour,
+            $hour->modify('+1 hour'),
+            $this->createGroup(
+                connection: $connection,
+                hour: $hour,
+                toolCalls: 3,
+                operation: self::READ_OPERATION,
+                lastAt: $hour->modify('+10 minutes'),
+                credentialName: 'Older name',
+                countries: [new ApiLogValueCount(value: 'SK', count: 2), new ApiLogValueCount(value: null, count: 1)],
+                asns: [new ApiLogValueCount(value: self::ASN_A, count: 2), new ApiLogValueCount(value: self::ASN_B, count: 4)],
+                ips: $this->createIps([5 => 5, 6 => 4, 7 => 3, 8 => 3, 9 => 2, 10 => 2, 11 => 1, 12 => 1]),
+                userAgents: [new ApiLogValueCount(value: 'Mozilla/5.0 (X11; Linux x86_64)', count: 2)],
+                failureReasons: [new ApiLogValueCount(value: 'invalidSecret', count: 1)],
+                contextIds: ['context-1', 'context-2', 'context-3'],
+                responseBytesSum: 100,
+                denied: 1,
+            ),
+            $this->createGroup(
+                connection: $connection,
+                hour: $hour,
+                toolCalls: 4,
+                operation: self::WRITE_OPERATION,
+                lastAt: $newestLastAt,
+                credentialName: self::NEWEST_NAME,
+                countries: [new ApiLogValueCount(value: 'CZ', count: 5), new ApiLogValueCount(value: 'SK', count: 1)],
+                asns: [new ApiLogValueCount(value: null, count: 1), new ApiLogValueCount(value: self::ASN_A, count: 3)],
+                ips: $this->createIps([1 => 10, 2 => 9, 3 => 8, 4 => 7, 5 => 1, 6 => 1]),
+                userAgents: [new ApiLogValueCount(value: 'Claude-User/1.0', count: 3)],
+                failureReasons: [new ApiLogValueCount(value: 'invalidSecret', count: 2), new ApiLogValueCount(value: 'revoked', count: 1)],
+                contextIds: ['context-4', 'context-5,context-6', 'context-7', 'context-8'],
+                responseBytesSum: 50,
+                limited: 2,
+            ),
+            $this->createGroup(connection: $connection, hour: $previousHour, toolCalls: 2),
+        );
+
+        $windowHours = $this->getActivity(context: $context, connection: $connection)->windowHours;
+        self::assertCount(2, $windowHours);
+        self::assertEquals($previousHour, $windowHours[0]->hour);
+        self::assertSame(2, $windowHours[0]->calls);
+        $windowHour = $windowHours[1];
+        self::assertEquals($hour, $windowHour->hour);
+        self::assertSame(7, $windowHour->calls);
+        self::assertSame([self::WRITE_OPERATION => 4, self::READ_OPERATION => 3], $windowHour->operationCalls);
+        self::assertSame(150, $windowHour->responseBytes);
+        self::assertSame(1, $windowHour->denied);
+        self::assertSame(2, $windowHour->limited);
+        self::assertSame(['invalidSecret' => 3, 'revoked' => 1], $windowHour->failureReasons);
+        self::assertSame(['CZ', 'SK', null], $windowHour->countries);
+        self::assertSame([13_335, 15_169, null], $windowHour->asns);
+        self::assertSame(['claude-user', 'browser'], $windowHour->userAgentFamilies);
+        self::assertSame(
+            array_map(static fn (int $index): string => sprintf(self::IP_FORMAT, $index), range(1, ApiAlertEvidence::IPS_LIMIT)),
+            $windowHour->ips,
+        );
+        self::assertSame(['context-4', 'context-7', 'context-8', 'context-1', 'context-2'], $windowHour->contextIds);
+        self::assertSame(self::NEWEST_NAME, $windowHour->credentialName);
+        self::assertEquals($newestLastAt, $windowHour->lastAt);
+    }
+
+    public function testHistoryAndKnownValues(): void
+    {
+        $connection = $this->createPersonalAccessTokenConnection();
+        $windowFrom = $this->createWindowHour();
+        $oldestHour = $windowFrom->modify('-31 days');
+        $limitedHour = $windowFrom->modify('-3 days');
+        $historyHour = $windowFrom->modify('-2 days');
+        $this->insertHourly(
+            $this->createGroup(connection: $connection, hour: $oldestHour, toolCalls: 5, countries: [new ApiLogValueCount(value: 'AT', count: 5)]),
+            $this->createGroup(connection: $connection, hour: $limitedHour, toolCalls: 0, limited: 2),
+            $this->createGroup(
+                connection: $connection,
+                hour: $historyHour,
+                toolCalls: 3,
+                operation: self::READ_OPERATION,
+                countries: [new ApiLogValueCount(value: 'SK', count: 3)],
+                asns: [new ApiLogValueCount(value: self::ASN_A, count: 3)],
+                userAgents: [new ApiLogValueCount(value: 'Claude-User/1.0', count: 3)],
+            ),
+            $this->createGroup(
+                connection: $connection,
+                hour: $historyHour,
+                toolCalls: 4,
+                operation: self::WRITE_OPERATION,
+                countries: [new ApiLogValueCount(value: 'CZ', count: 4)],
+            ),
+            $this->createGroup(connection: $connection, hour: $windowFrom, toolCalls: 7, countries: [new ApiLogValueCount(value: 'PL', count: 7)]),
+        );
+
+        $activity = $this->getActivity(
+            context: $this->buildContext($windowFrom, $windowFrom->modify('+1 hour'), $this->createGroup(connection: $connection, hour: $windowFrom)),
+            connection: $connection,
+        );
+
+        self::assertEquals(
+            [
+                new ApiAlertHistoryHour(hour: $limitedHour, calls: 0, operationCalls: [], limited: 2),
+                new ApiAlertHistoryHour(hour: $historyHour, calls: 7, operationCalls: [self::READ_OPERATION => 3], limited: 0),
+            ],
+            $activity->historyHours,
+        );
+        self::assertEqualsCanonicalizing(['SK', 'CZ'], $activity->knownCountries);
+        self::assertSame([13_335], $activity->knownAsns);
+        self::assertSame(['claude-user'], $activity->knownUserAgentFamilies);
+        self::assertEquals($oldestHour, $activity->firstHour);
+    }
+
+    public function testHistoryIsCached(): void
+    {
+        $connection = $this->createPersonalAccessTokenConnection();
+        $windowFrom = $this->createWindowHour();
+        $firstHistoryHour = $windowFrom->modify('-2 days');
+        $this->insertHourly($this->createGroup(connection: $connection, hour: $firstHistoryHour));
+        $first = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
+
+        $newHistoryHour = $windowFrom->modify('-1 day');
+        $olderHour = $windowFrom->modify('-40 days');
+        $this->insertHourly(
+            $this->createGroup(connection: $connection, hour: $newHistoryHour),
+            $this->createGroup(connection: $connection, hour: $olderHour),
+        );
+        $second = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
+        $later = $this->buildActivity(connection: $connection, windowFrom: $windowFrom->modify('+1 hour'));
+
+        self::assertEquals($first->historyHours, $second->historyHours);
+        self::assertEquals($firstHistoryHour, $first->firstHour);
+        self::assertEquals($olderHour, $second->firstHour);
+        self::assertEquals(
+            [$firstHistoryHour, $newHistoryHour],
+            array_map(static fn (ApiAlertHistoryHour $hour): DateTimeImmutable => $hour->hour, $later->historyHours),
+        );
+    }
+
+    public function testClientConnectionsByAsn(): void
+    {
+        $connections = [
+            $this->createPersonalAccessTokenConnection(),
+            $this->createPersonalAccessTokenConnection(),
+            $this->createPersonalAccessTokenConnection(),
+            $this->createPersonalAccessTokenConnection(),
+        ];
+        $hour = $this->createWindowHour();
+        $nextHour = $hour->modify('+1 hour');
+        $lastHour = $hour->modify('+2 hours');
+        $groups = [
+            ...array_map(
+                fn (McpConnection $connection): ApiLogHourlyGroup => $this->createClientGroup(connection: $connection, hour: $hour, asn: self::ASN_A),
+                array_slice($connections, 0, 3),
+            ),
+            $this->createClientGroup(connection: $connections[3], hour: $hour, asn: self::ASN_B),
+            $this->createClientGroup(connection: $connections[0], hour: $nextHour, asn: null),
+            $this->createClientGroup(connection: $connections[0], hour: $lastHour, asn: null),
+            $this->createClientGroup(connection: $connections[1], hour: $lastHour, asn: null),
+        ];
+        $builder = $this->getBuilder();
+        $batchGroups = new ArrayCollection([$groups[0]]);
+
+        $context = $builder->build(
+            channel: ApiLogChannel::Mcp,
+            windowFrom: $hour,
+            windowUntil: $lastHour->modify('+1 hour'),
+            groups: $batchGroups,
+            connections: $this->getConnectionResolver()->resolveConnections($batchGroups),
+            clientConnectionCounts: $builder->buildClientConnectionCounts(new ArrayCollection($groups)),
+            historyOperations: [],
+        );
+
+        self::assertSame(3, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $hour, asn: (int) self::ASN_A));
+        self::assertSame(1, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $hour, asn: (int) self::ASN_B));
+        self::assertSame(0, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $nextHour, asn: (int) self::ASN_A));
+        self::assertSame(1, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $nextHour, asn: null));
+        self::assertSame(2, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $lastHour, asn: null));
+    }
+
+    #[DataProvider('learningDataProvider')]
+    public function testLearning(?string $firstHourOffset, bool $expectedLearning): void
+    {
+        $connection = $this->createPersonalAccessTokenConnection();
+        $windowFrom = $this->createWindowHour();
+        if (is_string($firstHourOffset)) {
+            $this->insertHourly($this->createGroup(connection: $connection, hour: $windowFrom->modify($firstHourOffset)));
+        }
+
+        $activity = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
+
+        self::assertSame($expectedLearning, $activity->learning);
+    }
+
+    /**
+     * @return iterable<string, array{firstHourOffset: string|null, expectedLearning: bool}>
+     */
+    public static function learningDataProvider(): iterable
+    {
+        yield 'first hour 6 days and 23 hours before the window' => ['firstHourOffset' => '-167 hours', 'expectedLearning' => true];
+        yield 'first hour 7 days before the window' => ['firstHourOffset' => '-7 days', 'expectedLearning' => false];
+        yield 'no summary row' => ['firstHourOffset' => null, 'expectedLearning' => true];
+    }
+
+    #[DataProvider('connectionStateDataProvider')]
+    public function testConnectionState(
+        McpAuthMethod $authMethod,
+        int $userId,
+        ?bool $redirectUriLoopback,
+        bool $isRevoked,
+        ?ApiAlertConnectionType $expectedType,
+        bool $expectedProtected,
+    ): void {
+        $connection = $this->createConnection(authMethod: $authMethod, userId: $userId, redirectUriLoopback: $redirectUriLoopback, isRevoked: $isRevoked);
+
+        $activity = $this->buildActivity(connection: $connection, windowFrom: $this->createWindowHour());
+
+        self::assertSame($expectedType, $activity->connectionType);
+        self::assertSame($expectedProtected, $activity->ownerProtected);
+        self::assertSame($isRevoked, $activity->revoked);
+        self::assertSame($userId, $activity->ownerId);
+    }
+
+    /**
+     * @return iterable<string, array{
+     *     authMethod: McpAuthMethod,
+     *     userId: int,
+     *     redirectUriLoopback: bool|null,
+     *     isRevoked: bool,
+     *     expectedType: ApiAlertConnectionType|null,
+     *     expectedProtected: bool,
+     * }>
+     */
+    public static function connectionStateDataProvider(): iterable
+    {
+        $row = [
+            'authMethod' => McpAuthMethod::PersonalAccessToken,
+            'userId' => UserFixtures::TOKEN_MANAGER_ID,
+            'redirectUriLoopback' => null,
+            'isRevoked' => false,
+            'expectedType' => ApiAlertConnectionType::Local,
+            'expectedProtected' => false,
+        ];
+
+        yield 'personal access token' => $row;
+        yield 'grant with a loopback redirect URI' => [
+            ...$row,
+            'authMethod' => McpAuthMethod::OAuth,
+            'redirectUriLoopback' => true,
+        ];
+        yield 'grant with a web redirect URI' => [
+            ...$row,
+            'authMethod' => McpAuthMethod::OAuth,
+            'redirectUriLoopback' => false,
+            'expectedType' => ApiAlertConnectionType::Hosted,
+        ];
+        yield 'grant created before the redirect URI kind was stored' => [
+            ...$row,
+            'authMethod' => McpAuthMethod::OAuth,
+            'expectedType' => null,
+        ];
+        yield 'protected owner' => [...$row, 'userId' => UserFixtures::SUPER_ADMIN_ID, 'expectedProtected' => true];
+        yield 'revoked personal access token' => [...$row, 'isRevoked' => true];
+    }
+
+    public function testGroupsWithoutAKnownConnectionAreSkipped(): void
+    {
+        $connection = $this->createPersonalAccessTokenConnection();
+        $hour = $this->createWindowHour();
+        $missingConnection = new McpConnection(authMethod: McpAuthMethod::PersonalAccessToken, id: PHP_INT_MAX, clientId: null, clientName: self::CLIENT_NAME);
+
+        $context = $this->buildContext(
+            $hour,
+            $hour->modify('+1 hour'),
+            $this->createGroup(connection: $connection, hour: $hour),
+            $this->createGroup(connection: null, hour: $hour),
+            $this->createGroup(connection: $missingConnection, hour: $hour),
+        );
+
+        self::assertSame([ApiAlertDetectionContext::createConnectionKey($connection)], array_keys($context->connections));
+    }
+
+    private function buildContext(DateTimeImmutable $windowFrom, DateTimeImmutable $windowUntil, ApiLogHourlyGroup ...$groups): ApiAlertDetectionContext
+    {
+        $builder = $this->getBuilder();
+        $groupCollection = new ArrayCollection(array_values($groups));
+
+        return $builder->build(
+            channel: ApiLogChannel::Mcp,
+            windowFrom: $windowFrom,
+            windowUntil: $windowUntil,
+            groups: $groupCollection,
+            connections: $this->getConnectionResolver()->resolveConnections($groupCollection),
+            clientConnectionCounts: $builder->buildClientConnectionCounts($groupCollection),
+            historyOperations: [self::READ_OPERATION],
+        );
+    }
+
+    private function buildActivity(McpConnection $connection, DateTimeImmutable $windowFrom): ApiAlertConnectionActivity
+    {
+        return $this->getActivity(
+            context: $this->buildContext($windowFrom, $windowFrom->modify('+1 hour'), $this->createGroup(connection: $connection, hour: $windowFrom)),
+            connection: $connection,
+        );
+    }
+
+    private function getActivity(ApiAlertDetectionContext $context, McpConnection $connection): ApiAlertConnectionActivity
+    {
+        $activity = $context->connections[ApiAlertDetectionContext::createConnectionKey($connection)] ?? null;
+        self::assertInstanceOf(ApiAlertConnectionActivity::class, $activity);
+
+        return $activity;
+    }
+
+    private function createClientGroup(McpConnection $connection, DateTimeImmutable $hour, ?string $asn): ApiLogHourlyGroup
+    {
+        return $this->createGroup(
+            connection: $connection,
+            hour: $hour,
+            credentialName: self::CLIENT_NAME,
+            asns: [new ApiLogValueCount(value: $asn, count: 1)],
+        );
+    }
+
+    /**
+     * @param array<int, int> $countsByLastOctet
+     *
+     * @return list<ApiLogValueCount>
+     */
+    private function createIps(array $countsByLastOctet): array
+    {
+        $ips = [];
+        foreach ($countsByLastOctet as $lastOctet => $count) {
+            $ips[] = new ApiLogValueCount(value: sprintf(self::IP_FORMAT, $lastOctet), count: $count);
+        }
+
+        return $ips;
+    }
+
+    private function createPersonalAccessTokenConnection(int $userId = UserFixtures::TOKEN_MANAGER_ID): McpConnection
+    {
+        return $this->createToken($userId)->personalAccessToken->getMcpConnection();
+    }
+
+    private function createConnection(McpAuthMethod $authMethod, int $userId, ?bool $redirectUriLoopback, bool $isRevoked): McpConnection
+    {
+        if ($authMethod->is(McpAuthMethod::PersonalAccessToken)) {
+            $personalAccessToken = $this->createToken($userId)->personalAccessToken;
+            if ($isRevoked) {
+                self::getContainer()->get(PersonalAccessTokenFacade::class)->revoke($personalAccessToken);
+            }
+
+            return $personalAccessToken->getMcpConnection();
+        }
+        $redirectUri = false === $redirectUriLoopback
+            ? McpOAuthClientMetadataMockClientCallback::WEB_REDIRECT_URI
+            : McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI;
+        $connection = $this->createGrant(userId: $userId, redirectUri: $redirectUri)->getMcpConnection();
+        if (null === $redirectUriLoopback) {
+            $this->getDbalConnection()->update(
+                table: McpOAuthTestConfiguration::GRANT_TABLE,
+                data: [McpOAuthTestConfiguration::GRANT_COLUMN_REDIRECT_URI_LOOPBACK => null],
+                criteria: ['id' => $connection->id],
+            );
+        }
+
+        return $connection;
+    }
+
+    private function getBuilder(): ApiAlertDetectionContextBuilder
+    {
+        return self::getContainer()->get(ApiAlertDetectionContextBuilder::class);
+    }
+
+    private function getConnectionResolver(): ApiAlertConnectionResolver
+    {
+        return self::getContainer()->get(ApiAlertConnectionResolver::class);
+    }
+
+    private function getDbalConnection(): Connection
+    {
+        return self::getContainer()->get('doctrine.dbal.default_connection');
+    }
+}

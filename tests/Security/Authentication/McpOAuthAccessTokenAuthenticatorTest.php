@@ -19,6 +19,7 @@ use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
+use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
@@ -46,7 +47,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     private const string TOKEN_OTHER_SECRET = 'otherSecret';
 
     #[DataProvider('missingTokenDataProvider')]
-    public function testMissingTokenStartsTheOAuthFlow(?string $authorization): void
+    public function testMissingTokenIsRecorded(?string $authorization, McpTokenFailureReason $expectedReason, ?McpTokenKind $expectedKind): void
     {
         if (is_string($authorization)) {
             self::$client->setServerParameter(self::AUTHORIZATION_SERVER_PARAMETER, $authorization);
@@ -56,16 +57,39 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
 
         self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
         self::assertSame(self::WWW_AUTHENTICATE, self::$client->getResponse()->headers->get(self::WWW_AUTHENTICATE_HEADER));
+        self::assertSame([[
+            ApiLog::FIELD_FAILURE_REASON => $expectedReason->value,
+            ApiLog::FIELD_TOKEN_KIND => $expectedKind?->value,
+            ApiLog::FIELD_CREDENTIAL => null,
+            ApiLog::FIELD_USER_ID => null,
+        ]], $this->getSentAuthFailureRecords());
     }
 
     /**
-     * @return iterable<string, array{string|null}>
+     * @return iterable<string, array{string|null, McpTokenFailureReason, McpTokenKind|null}>
      */
     public static function missingTokenDataProvider(): iterable
     {
-        yield 'without the header' => [null];
-        yield 'basic credentials' => ['Basic ZXhhbXBsZTpleGFtcGxl'];
-        yield 'another bearer token' => ['Bearer example'];
+        yield 'without the header' => [null, McpTokenFailureReason::MissingToken, null];
+        yield 'basic credentials' => ['Basic ZXhhbXBsZTpleGFtcGxl', McpTokenFailureReason::MissingToken, null];
+        yield 'another bearer token' => ['Bearer example', McpTokenFailureReason::MalformedToken, null];
+        yield 'refresh token' => [
+            'Bearer ' . AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . 'example',
+            McpTokenFailureReason::MalformedToken,
+            McpTokenKind::RefreshToken,
+        ];
+    }
+
+    public function testMissingTokenIsRecordedWithinTheLimit(): void
+    {
+        $recorded = 0;
+        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT; ++$request) {
+            self::$client->request(Request::METHOD_GET, self::MCP_URI);
+            self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
+            $recorded += count($this->getSentAuthFailureRecords());
+        }
+
+        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT, $recorded);
     }
 
     /**
@@ -103,6 +127,13 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             'clientId' => $isGrantLogged ? McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID : null,
         ]);
         $this->assertNotLogged(secret: $accessToken, expectedLevel: Level::Info);
+        $connection = $isGrantLogged ? $this->getStoredGrant($grantId)->getMcpConnection() : null;
+        self::assertSame([[
+            ApiLog::FIELD_FAILURE_REASON => $expectedReason->value,
+            ApiLog::FIELD_TOKEN_KIND => McpTokenKind::AccessToken->value,
+            ApiLog::FIELD_CREDENTIAL => null === $connection ? null : $this->createCredentialRecord($connection),
+            ApiLog::FIELD_USER_ID => $isGrantLogged ? $this->getStoredGrant($grantId)->getUser()->getId() : null,
+        ]], $this->getSentAuthFailureRecords());
     }
 
     /**
@@ -150,15 +181,48 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
 
         $loggedMalformedTokens = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::RATE_LIMIT; ++$request) {
+        $recordedMalformedTokens = 0;
+        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT; ++$request) {
             self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint(self::MALFORMED_TOKEN)->getStatusCode());
             $loggedMalformedTokens += $this->countRefusalLogs(McpTokenFailureReason::MalformedToken);
+            $recordedMalformedTokens += count($this->getSentAuthFailureRecords());
         }
         $otherSecretToken = $this->createAccessTokenVariant(token: self::TOKEN_OTHER_SECRET, accessToken: $tokens->accessToken, selector: (string) $grant->getSelector());
         self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherSecretToken)->getStatusCode());
 
-        self::assertSame(McpOAuthTestConfiguration::RATE_LIMIT, $loggedMalformedTokens);
+        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT, $loggedMalformedTokens);
+        self::assertSame($loggedMalformedTokens, $recordedMalformedTokens);
         self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret));
+        self::assertCount(1, $this->getSentAuthFailureRecords());
+    }
+
+    public function testRefusedTokensOfAConnectionAreLoggedWithinTheConnectionLimit(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
+        $otherTokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $otherGrant = $this->findGrantByRefreshToken($otherTokens->refreshToken);
+        $otherSecretToken = $this->createAccessTokenVariant(token: self::TOKEN_OTHER_SECRET, accessToken: $tokens->accessToken, selector: (string) $grant->getSelector());
+
+        $logged = 0;
+        $recorded = 0;
+        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT; ++$request) {
+            self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherSecretToken)->getStatusCode());
+            $logged += $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret);
+            $recorded += count($this->getSentAuthFailureRecords());
+        }
+
+        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT, $logged);
+        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT, $recorded);
+
+        $otherGrantToken = $this->createAccessTokenVariant(token: self::TOKEN_OTHER_SECRET, accessToken: $otherTokens->accessToken, selector: (string) $otherGrant->getSelector());
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherGrantToken)->getStatusCode());
+        self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret));
+        self::assertCount(1, $this->getSentAuthFailureRecords());
+
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint(self::MALFORMED_TOKEN)->getStatusCode());
+        self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::MalformedToken));
+        self::assertCount(1, $this->getSentAuthFailureRecords());
     }
 
     public function testRevocationAppliesAtOnce(): void

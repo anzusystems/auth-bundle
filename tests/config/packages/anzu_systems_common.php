@@ -7,6 +7,7 @@ namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 use AnzuSystems\AuthBundle\Command\CreatePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\ListPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\UpdatePersonalAccessTokenToolsCommand;
+use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiUsageHourly;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\User;
 use AnzuSystems\CommonBundle\Command\GenerateFixturesCommand;
 use Doctrine\ORM\Tools\Console\Command\SchemaTool\CreateCommand;
@@ -17,7 +18,6 @@ return [
             'app_redis' => 'TestRedis',
             'user_entity_class' => User::class,
             'app_entity_namespace' => 'AnzuSystems\AuthBundle\Tests\Data\Entity',
-            // A locked command takes its lock in the app Redis, and TestRedis is never connected.
             'unlocked_commands' => [
                 CreateCommand::class,
                 GenerateFixturesCommand::class,
@@ -28,6 +28,10 @@ return [
         ],
         'health_check' => [
             'enabled' => false,
+        ],
+        'api_log' => [
+            'enabled' => true,
+            'usage_hourly_entity_class' => ApiUsageHourly::class,
         ],
         // No MongoDB runs next to the tests: the clients connect lazily and the log messages stay in the in-memory transport.
         'logs' => [

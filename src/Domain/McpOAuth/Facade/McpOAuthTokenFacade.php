@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Facade;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
@@ -17,6 +18,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthTokenResponseDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthCodeStore;
@@ -30,6 +32,7 @@ use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
+use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
@@ -40,6 +43,7 @@ use Lcobucci\JWT\Encoding\JoseEncoder;
 use Psr\Log\LoggerInterface;
 use Random\RandomException;
 use RedisException;
+use Symfony\Component\HttpFoundation\RequestStack;
 
 final readonly class McpOAuthTokenFacade
 {
@@ -73,6 +77,10 @@ final readonly class McpOAuthTokenFacade
         private LoggerInterface $logger,
         private McpTokenUtil $tokenUtil,
         private McpTokenConfiguration $tokenConfiguration,
+        private ApiLogCollector $apiLogCollector,
+        private McpConnectionEventFacade $connectionEventFacade,
+        private McpOAuthRateLimiter $rateLimiter,
+        private RequestStack $requestStack,
         private string $userEntityClass,
     ) {
     }
@@ -167,6 +175,7 @@ final readonly class McpOAuthTokenFacade
             'writeTools' => $grant->getWriteTools(),
         ]);
         $this->grantNotifier->notifyCreated($grant);
+        $this->connectionEventFacade->recordCreated($grant->getMcpConnection(), $userId);
 
         return $this->createTokenResponse(accessToken: $accessToken, refreshToken: $refreshToken);
     }
@@ -292,7 +301,7 @@ final readonly class McpOAuthTokenFacade
             return;
         }
         $this->currentUserProvider->setCurrentUser($grant->getUser());
-        $this->grantFacade->revoke($grant);
+        $this->grantFacade->revokeReused($grant);
         $this->logger->warning(self::LOG_MESSAGE_GRANT_REVOKED_ON_REUSE, [
             ...$this->grantFacade->createLogContext($grant),
             'rotatedAt' => $rotatedAt->format(DATE_ATOM),
@@ -325,6 +334,9 @@ final readonly class McpOAuthTokenFacade
     {
         $failure = McpTokenFailure::createForGrant(reason: $reason, kind: McpTokenKind::RefreshToken, grant: $grant);
         $this->logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());
+        if ($this->rateLimiter->isAcceptedForTokenFailureLog(request: $this->requestStack->getMainRequest(), failure: $failure)) {
+            $this->apiLogCollector->recordAuthFailure($failure->toApiLogAuthFailure());
+        }
 
         return new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
     }

@@ -14,10 +14,30 @@ services:
       - "./tests/coverage:/opt/phpstorm-coverage:cached"
     hostname: auth-bundle
     depends_on:
+      - mysql
       - redis
+
+  mysql:
+    image: mysql:8.0
+    command:
+      - --default-authentication-plugin=mysql_native_password
+      - --disable-log-bin
+    env_file:
+      - .env.docker.dist
+      - .env.docker.local
+    volumes:
+      - mysql_data:/var/lib/mysql:cached
+    hostname: mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1"]
+      interval: 2s
+      retries: 60
 
   redis:
     image: redis:7.2
 
 networks:
   default:
+
+volumes:
+  mysql_data:

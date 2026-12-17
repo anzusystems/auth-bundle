@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Facade;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
@@ -26,6 +28,7 @@ final readonly class McpOAuthGrantFacade
         private PersonalAccessTokenGrantableToolsValidator $grantableToolsValidator,
         private Validator $validator,
         private LoggerInterface $logger,
+        private McpConnectionEventFacade $connectionEventFacade,
     ) {
     }
 
@@ -64,13 +67,53 @@ final readonly class McpOAuthGrantFacade
         return $grant;
     }
 
-    public function revoke(AbstractMcpOAuthGrant $grant): AbstractMcpOAuthGrant
+    public function revoke(AbstractMcpOAuthGrant $grant, ?AnzuUser $byUser = null): AbstractMcpOAuthGrant
     {
-        if ($grant->isRevoked()) {
-            return $grant;
+        if ($this->revokeUnlessRevoked($grant)) {
+            $this->connectionEventFacade->recordRevoked(
+                connection: $grant->getMcpConnection(),
+                userId: (int) $grant->getUser()->getId(),
+                byUserId: $byUser?->getId(),
+            );
         }
 
-        return $this->manager->revoke($grant);
+        return $grant;
+    }
+
+    public function revokeReused(AbstractMcpOAuthGrant $grant): AbstractMcpOAuthGrant
+    {
+        if ($this->revokeUnlessRevoked($grant)) {
+            $this->connectionEventFacade->recordReuseRevoked($grant->getMcpConnection(), (int) $grant->getUser()->getId());
+        }
+
+        return $grant;
+    }
+
+    public function revokeLeaked(AbstractMcpOAuthGrant $grant, McpTokenLeak $leak): AbstractMcpOAuthGrant
+    {
+        if ($this->revokeUnlessRevoked($grant)) {
+            $this->connectionEventFacade->recordLeakRevoked(
+                connection: $grant->getMcpConnection(),
+                userId: (int) $grant->getUser()->getId(),
+                leak: $leak,
+            );
+        }
+
+        return $grant;
+    }
+
+    public function revokeAutomatically(AbstractMcpOAuthGrant $grant, string $rule, int $alertId): AbstractMcpOAuthGrant
+    {
+        if ($this->revokeUnlessRevoked($grant)) {
+            $this->connectionEventFacade->recordAutoRevoked(
+                connection: $grant->getMcpConnection(),
+                userId: (int) $grant->getUser()->getId(),
+                rule: $rule,
+                alertId: $alertId,
+            );
+        }
+
+        return $grant;
     }
 
     /**
@@ -91,5 +134,15 @@ final readonly class McpOAuthGrantFacade
             $this->manager->delete($grant, false);
         }
         $this->manager->flush();
+    }
+
+    private function revokeUnlessRevoked(AbstractMcpOAuthGrant $grant): bool
+    {
+        if ($grant->isRevoked()) {
+            return false;
+        }
+        $this->manager->revoke($grant);
+
+        return true;
     }
 }

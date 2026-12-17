@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests;
 
 use AnzuSystems\AuthBundle\AnzuSystemsAuthBundle;
+use AnzuSystems\AuthBundle\Tests\Data\DependencyInjection\PublicHostServicesPass;
 use AnzuSystems\CommonBundle\AnzuSystemsCommonBundle;
 use AnzuSystems\CommonBundle\Kernel\AnzuKernel;
 use AnzuSystems\SerializerBundle\AnzuSystemsSerializerBundle;
@@ -13,6 +14,7 @@ use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\MonologBundle\MonologBundle;
 use Symfony\Bundle\SecurityBundle\SecurityBundle;
 use Symfony\Bundle\TwigBundle\TwigBundle;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 
@@ -35,6 +37,12 @@ final class AnzuTestKernel extends AnzuKernel
         yield new TwigBundle();
         yield new AnzuSystemsCommonBundle();
         yield new AnzuSystemsAuthBundle();
+    }
+
+    protected function build(ContainerBuilder $container): void
+    {
+        parent::build($container);
+        $container->addCompilerPass(new PublicHostServicesPass());
     }
 
     protected function configureContainer(ContainerConfigurator $container): void

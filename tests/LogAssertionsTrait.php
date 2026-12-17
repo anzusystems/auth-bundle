@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests;
 
+use AnzuSystems\CommonBundle\Log\Model\ApiLog;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Messenger\Message\ApiLogMessage;
 use AnzuSystems\CommonBundle\Messenger\Message\AuditLogMessage;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use LogicException;
 use Monolog\Formatter\NormalizerFormatter;
 use Monolog\Handler\TestHandler;
 use Monolog\Level;
+use Monolog\LogRecord;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 
@@ -33,6 +38,16 @@ trait LogAssertionsTrait
         $this->assertLoggedOnce(level: Level::Warning, message: $message, expectedContext: $expectedContext);
     }
 
+    protected function assertLoggedMessageCount(int $expectedCount, Level $level, string $message): void
+    {
+        $records = array_filter(
+            $this->getLogHandler()->getRecords(),
+            static fn (LogRecord $record): bool => $level === $record->level && $message === $record->message,
+        );
+
+        self::assertCount($expectedCount, $records);
+    }
+
     protected function assertNotLogged(string $secret, Level $expectedLevel = Level::Error): void
     {
         $handler = $this->getLogHandler();
@@ -54,6 +69,71 @@ trait LogAssertionsTrait
     }
 
     /**
+     * @param array<string, mixed> $expected fields of the record; the other fields are not compared
+     */
+    protected function assertApiLogRecordSent(array $expected): void
+    {
+        $keys = array_keys($expected);
+        $records = array_map(
+            static fn (array $record): array => array_combine(
+                $keys,
+                array_map(static fn (string $key): mixed => $record[$key], $keys),
+            ),
+            $this->getSentApiLogRecords(),
+        );
+
+        self::assertContains($expected, $records);
+    }
+
+    /**
+     * @return array{type: string, id: int, name: string, clientId: string|null}
+     */
+    protected function createCredentialRecord(McpConnection $connection): array
+    {
+        return [
+            ApiLog::KEY_TYPE => $connection->authMethod->value,
+            ApiLog::KEY_ID => $connection->id,
+            ApiLog::KEY_NAME => $connection->clientName,
+            ApiLog::KEY_CLIENT_ID => $connection->clientId,
+        ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    protected function getSentApiLogRecords(?ApiLogEvent $event = null): array
+    {
+        $records = [];
+        foreach ($this->getLogTransport()->getSent() as $envelope) {
+            $message = $envelope->getMessage();
+            if (false === $message instanceof ApiLogMessage) {
+                continue;
+            }
+            if (null === $event || $event->value === $message->record[ApiLog::FIELD_EVENT]) {
+                $records[] = $message->record;
+            }
+        }
+
+        return $records;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    protected function getSentAuthFailureRecords(): array
+    {
+        return array_map(
+            static fn (array $record): array => [
+                ApiLog::FIELD_FAILURE_REASON => $record[ApiLog::FIELD_FAILURE_REASON],
+                ApiLog::FIELD_TOKEN_KIND => $record[ApiLog::FIELD_TOKEN_KIND],
+                ApiLog::FIELD_CREDENTIAL => $record[ApiLog::FIELD_CREDENTIAL],
+                ApiLog::FIELD_USER_ID => $record[ApiLog::FIELD_USER_ID],
+            ],
+            $this->getSentApiLogRecords(ApiLogEvent::AuthFailure),
+        );
+    }
+
+    /**
      * @param array<string, mixed> $expectedContext
      */
     private function assertLoggedOnce(Level $level, string $message, array $expectedContext): void
@@ -70,15 +150,20 @@ trait LogAssertionsTrait
 
     private function countSentAuditLogs(): int
     {
+        return array_filter(
+            $this->getLogTransport()->getSent(),
+            static fn (Envelope $envelope): bool => $envelope->getMessage() instanceof AuditLogMessage,
+        ) |> count(...);
+    }
+
+    private function getLogTransport(): InMemoryTransport
+    {
         $transport = self::getContainer()->get(self::LOG_TRANSPORT_ID);
         if (false === $transport instanceof InMemoryTransport) {
             throw new LogicException(sprintf('Service "%s" is not an in-memory transport.', self::LOG_TRANSPORT_ID));
         }
 
-        return array_filter(
-            $transport->getSent(),
-            static fn (Envelope $envelope): bool => $envelope->getMessage() instanceof AuditLogMessage,
-        ) |> count(...);
+        return $transport;
     }
 
     private function getLogHandler(): TestHandler

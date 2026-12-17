@@ -1,0 +1,281 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\Tests\Data\ApiAlert;
+
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlert;
+use AnzuSystems\AuthBundle\Tests\Data\Event\RecordingEventListener;
+use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\Factory\ApiUsageHourlyFactory;
+use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
+use AnzuSystems\CommonBundle\Event\ApiUsageHoursProcessedEvent;
+use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
+use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
+use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
+use AnzuSystems\CommonBundle\Util\ResourceLocker;
+use AnzuSystems\Contracts\AnzuApp;
+use DateTimeImmutable;
+use Doctrine\Common\Collections\ArrayCollection;
+
+trait ApiAlertTestTrait
+{
+    protected const string ALERT_OPERATION = TestCallVolumeRule::HISTORY_OPERATION;
+    protected const string OTHER_OPERATION = 'example_write';
+    protected const string BATCH_ASN = '13335';
+    protected const int FINDING_CALLS = 12;
+    protected const string EVENT_DISPATCHER_SERVICE_ID = 'event_dispatcher';
+
+    /**
+     * @param list<ApiLogValueCount> $countries
+     * @param list<ApiLogValueCount> $asns
+     * @param list<ApiLogValueCount> $ips
+     * @param list<ApiLogValueCount> $userAgents
+     * @param list<ApiLogValueCount> $failureReasons
+     * @param list<string> $contextIds
+     */
+    protected function createGroup(
+        ?McpConnection $connection,
+        DateTimeImmutable $hour,
+        int $toolCalls = self::FINDING_CALLS,
+        ?string $operation = self::ALERT_OPERATION,
+        ?DateTimeImmutable $lastAt = null,
+        ?string $credentialName = null,
+        array $countries = [],
+        array $asns = [],
+        array $ips = [],
+        array $userAgents = [],
+        array $failureReasons = [],
+        array $contextIds = [],
+        int $responseBytesSum = 0,
+        int $denied = 0,
+        int $limited = 0,
+        ApiLogChannel $channel = ApiLogChannel::Mcp,
+    ): ApiLogHourlyGroup {
+        return new ApiLogHourlyGroup(
+            hour: $hour,
+            channel: $channel,
+            subject: null,
+            credential: null === $connection ? null : new ApiLogCredential(
+                type: $connection->authMethod,
+                id: $connection->id,
+                name: $credentialName ?? $connection->clientName,
+                clientId: $connection->clientId,
+            ),
+            operation: $operation,
+            userId: null,
+            client: null,
+            lastAt: $lastAt ?? $hour->modify('+30 minutes'),
+            toolCalls: $toolCalls,
+            writes: 0,
+            confirmations: 0,
+            errors: 0,
+            denied: $denied,
+            limited: $limited,
+            authFailures: 0,
+            connectionEvents: 0,
+            durationMsSum: 0,
+            durationMsMax: 0,
+            responseBytesSum: $responseBytesSum,
+            failureReasons: $failureReasons,
+            contextIds: $contextIds,
+            distinctIps: count($ips),
+            ips: $ips,
+            countries: $countries,
+            asns: $asns,
+            userAgents: $userAgents,
+        );
+    }
+
+    protected function insertHourly(ApiLogHourlyGroup ...$groups): void
+    {
+        $entityManager = $this->getEntityManager();
+        foreach (self::getContainer()->get(ApiUsageHourlyFactory::class)->createFromGroups(new ArrayCollection($groups)) as $row) {
+            $entityManager->persist($row);
+        }
+        $entityManager->flush();
+    }
+
+    protected function dispatchProcessedHours(DateTimeImmutable $from, DateTimeImmutable $until, ApiLogHourlyGroup ...$groups): void
+    {
+        self::getContainer()->get(self::EVENT_DISPATCHER_SERVICE_ID)->dispatch(new ApiUsageHoursProcessedEvent(
+            from: $from,
+            until: $until,
+            groups: new ArrayCollection(array_values($groups)),
+        ));
+    }
+
+    protected function detectHour(DateTimeImmutable $hour, ApiLogHourlyGroup ...$groups): void
+    {
+        $this->dispatchProcessedHours($hour, $hour->modify('+1 hour'), ...$groups);
+    }
+
+    protected function createAlert(
+        McpConnection $connection,
+        int $userId = UserFixtures::TOKEN_MANAGER_ID,
+        string $rule = TestCallVolumeRule::CODE,
+        ApiAlertStatus $status = ApiAlertStatus::Open,
+        ?ApiAlertResolution $resolution = null,
+        ApiAlertSeverity $severity = ApiAlertSeverity::Medium,
+        ?DateTimeImmutable $lastSeenAt = null,
+        ?DateTimeImmutable $resolvedAt = null,
+        ?DateTimeImmutable $ownerNotifiedAt = null,
+        ?DateTimeImmutable $ownerConfirmedAt = null,
+        ApiLogChannel $channel = ApiLogChannel::Mcp,
+        ?string $credentialName = null,
+    ): AbstractApiAlert {
+        $seenAt = $lastSeenAt ?? AnzuApp::date();
+        $alert = new ApiAlert()
+            ->setRule($rule)
+            ->setSeverity($severity)
+            ->setStatus($status)
+            ->setResolution($resolution)
+            ->setChannel($channel)
+            ->setUser($this->getUser($userId))
+            ->setCredentialType($connection->authMethod)
+            ->setCredentialId($connection->id)
+            ->setCredentialName($credentialName ?? $connection->clientName)
+            ->setCredentialClientId($connection->clientId)
+            ->setFirstSeenAt($seenAt)
+            ->setLastSeenAt($seenAt)
+            ->setResolvedAt($resolvedAt)
+            ->setOwnerNotifiedAt($ownerNotifiedAt)
+            ->setOwnerConfirmedAt($ownerConfirmedAt)
+        ;
+
+        return self::getContainer()->get(ApiAlertManager::class)->create($alert);
+    }
+
+    /**
+     * @param array<string, int> $params
+     */
+    protected function createRuleSetting(
+        string $rule = TestCallVolumeRule::CODE,
+        array $params = [],
+        bool $ownerNotify = false,
+        bool $autoDisconnect = false,
+    ): AbstractApiAlertRuleSetting {
+        return self::getContainer()->get(ApiAlertRuleSettingManager::class)->create(
+            channel: ApiLogChannel::Mcp,
+            rule: $rule,
+            params: $params,
+            ownerNotify: $ownerNotify,
+            autoDisconnect: $autoDisconnect,
+        );
+    }
+
+    /**
+     * @return list<ApiLogHourlyGroup>
+     */
+    protected function createBatchGroups(int $count, DateTimeImmutable $hour): array
+    {
+        $groups = [];
+        for ($index = 0; $index < $count; ++$index) {
+            $groups[] = $this->createGroup(
+                connection: $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection(),
+                hour: $hour,
+                asns: [new ApiLogValueCount(value: self::BATCH_ASN, count: self::FINDING_CALLS)],
+            );
+        }
+
+        return $groups;
+    }
+
+    protected function createGrant(
+        int $userId = UserFixtures::TOKEN_MANAGER_ID,
+        string $redirectUri = McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI,
+    ): AbstractMcpOAuthGrant {
+        $grant = self::getContainer()->get(McpOAuthGrantFactory::class)->createFromCode(
+            code: new McpOAuthCodeDto(
+                clientId: McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
+                clientName: McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_NAME,
+                redirectUri: $redirectUri,
+                codeChallenge: '',
+                resource: McpOAuthTestConfiguration::RESOURCE,
+                userId: $userId,
+                tools: new McpOAuthConsentDto(),
+            ),
+            user: $this->getUser($userId),
+            selector: random_bytes(McpTokenUtil::SELECTOR_BYTES) |> bin2hex(...),
+            refreshTokenHash: random_bytes(32) |> bin2hex(...),
+            accessTokenHash: null,
+        );
+
+        return self::getContainer()->get(McpOAuthGrantManager::class)->create($grant);
+    }
+
+    /**
+     * @return list<AbstractApiAlert>
+     */
+    protected function findAlerts(McpConnection $connection): array
+    {
+        $this->getEntityManager()->clear();
+
+        return array_values(self::getContainer()->get(ApiAlertRepository::class)->findBy(
+            criteria: ['credentialType' => $connection->authMethod, 'credentialId' => $connection->id],
+            orderBy: ['id' => 'ASC'],
+        ));
+    }
+
+    protected function findAlert(McpConnection $connection): AbstractApiAlert
+    {
+        $alerts = $this->findAlerts($connection);
+        self::assertCount(1, $alerts);
+
+        return $alerts[0];
+    }
+
+    /**
+     * @template T of object
+     *
+     * @param class-string<T> $class
+     *
+     * @return list<T>
+     */
+    protected function getRecordedEvents(string $class): array
+    {
+        return self::getContainer()->get(RecordingEventListener::class)->getEvents($class);
+    }
+
+    protected function setConsoleCurrentUser(): void
+    {
+        self::getContainer()->get(CurrentAnzuUserProvider::class)->setConsoleCurrentUser();
+    }
+
+    /**
+     * The kernel resets the services when a request follows another one, which would disarm a test double armed before
+     * it; booting the booted kernel runs that reset now.
+     */
+    protected function resetServicesBeforeArming(): void
+    {
+        self::$kernel?->boot();
+    }
+
+    protected function releaseUsageLock(): void
+    {
+        self::getContainer()->get(ResourceLocker::class)->unlockAll();
+    }
+
+    protected function createWindowHour(): DateTimeImmutable
+    {
+        return AnzuApp::date()->setTime(hour: (int) AnzuApp::date()->format('G'), minute: 0)->modify('-1 hour');
+    }
+}

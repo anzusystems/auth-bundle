@@ -60,6 +60,11 @@ return [
                 'entry_point' => McpOAuthAccessTokenAuthenticator::class,
                 'custom_authenticators' => [McpOAuthAccessTokenAuthenticator::class, PersonalAccessTokenAuthenticator::class],
             ],
+            'mcp_leaked_tokens' => [
+                'pattern' => '^/api/mcp/leaked-tokens',
+                'security' => false,
+                'stateless' => true,
+            ],
             'main' => [
                 'stateless' => true,
                 'provider' => 'user_by_id',
@@ -70,6 +75,7 @@ return [
         'access_control' => [
             ['path' => '^/mcp$', 'roles' => 'IS_AUTHENTICATED_FULLY'],
             ['path' => '^/(token-api/)?mcp-oauth-', 'roles' => 'IS_AUTHENTICATED_FULLY'],
+            ['path' => '^/(token-api/)?personal-access-token', 'roles' => 'IS_AUTHENTICATED_FULLY'],
         ],
     ],
 ];

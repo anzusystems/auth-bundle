@@ -1,0 +1,66 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AnzuSystems\AuthBundle\DependencyInjection\Compiler;
+
+use AnzuSystems\AuthBundle\Contracts\ApiAlertRevocationRuleInterface;
+use AnzuSystems\AuthBundle\Contracts\ApiAlertRuleInterface;
+use AnzuSystems\AuthBundle\Contracts\ApiAlertWindowRuleInterface;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\Finder\ApiUsageHourlyFinder;
+use LogicException;
+use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
+use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Reference;
+
+final class ApiAlertCompilerPass implements CompilerPassInterface
+{
+    public function process(ContainerBuilder $container): void
+    {
+        if (false === $container->has(ApiAlertRuleProvider::class)) {
+            return;
+        }
+        if (false === $container->has(ApiUsageHourlyFinder::class)) {
+            throw new LogicException('The "api_alert" config section requires the hourly API usage summary: set "anzu_systems_common.api_log.usage_hourly_entity_class".');
+        }
+        $serviceIdsByCode = [];
+        foreach (array_keys($container->findTaggedServiceIds(ApiAlertRuleProvider::RULE_TAG)) as $serviceId) {
+            $serviceId = (string) $serviceId;
+            $code = $this->resolveCode(container: $container, serviceId: $serviceId);
+            if (isset($serviceIdsByCode[$code])) {
+                throw new LogicException(sprintf('API alert rules "%s" and "%s" have the same code "%s".', $serviceIdsByCode[$code], $serviceId, $code));
+            }
+            $serviceIdsByCode[$code] = $serviceId;
+        }
+        $container->getDefinition(ApiAlertRuleProvider::class)->setArgument('$rules', new ServiceLocatorArgument(
+            array_map(static fn (string $serviceId): Reference => new Reference($serviceId), $serviceIdsByCode),
+        ));
+    }
+
+    private function resolveCode(ContainerBuilder $container, string $serviceId): string
+    {
+        $class = $container->getParameterBag()->resolveValue($container->findDefinition($serviceId)->getClass() ?? $serviceId);
+        if (false === is_string($class) || false === is_a($class, ApiAlertRuleInterface::class, true)) {
+            throw new LogicException(sprintf('API alert rule "%s" must implement "%s".', $serviceId, ApiAlertRuleInterface::class));
+        }
+        $isWindowRule = is_a($class, ApiAlertWindowRuleInterface::class, true);
+        $isRevocationRule = is_a($class, ApiAlertRevocationRuleInterface::class, true);
+        if ($isWindowRule === $isRevocationRule) {
+            throw new LogicException(sprintf(
+                'API alert rule "%s" must implement exactly one of "%s" and "%s".',
+                $serviceId,
+                ApiAlertWindowRuleInterface::class,
+                ApiAlertRevocationRuleInterface::class,
+            ));
+        }
+        $code = $class::getCode();
+        if (mb_strlen($code) > AbstractApiAlert::RULE_MAX_LENGTH) {
+            throw new LogicException(sprintf('The code "%s" of API alert rule "%s" is longer than %d characters.', $code, $serviceId, AbstractApiAlert::RULE_MAX_LENGTH));
+        }
+
+        return $code;
+    }
+}

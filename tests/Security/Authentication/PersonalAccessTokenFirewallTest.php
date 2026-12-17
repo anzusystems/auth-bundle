@@ -16,10 +16,13 @@ use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
+use AnzuSystems\CommonBundle\Log\Model\ApiLog;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use DateTimeImmutable;
 use LogicException;
 use Monolog\Level;
+use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -125,6 +128,14 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
             'clientId' => null,
         ]);
         $this->assertNotLogged(secret: $plainToken, expectedLevel: Level::Info);
+        self::assertSame(
+            [$this->createAuthFailureRecord(
+                reason: $expectedReason,
+                connection: is_int($expectedUserId) ? $personalAccessToken->getMcpConnection() : null,
+                userId: $expectedUserId,
+            )],
+            $this->getSentAuthFailureRecords(),
+        );
     }
 
     /**
@@ -182,6 +193,10 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
             'userId' => UserFixtures::TOKEN_MANAGER_ID,
             'clientId' => null,
         ]);
+        self::assertSame(
+            [$this->createAuthFailureRecord(reason: $expectedReason, connection: $personalAccessToken->getMcpConnection(), userId: UserFixtures::TOKEN_MANAGER_ID)],
+            $this->getSentAuthFailureRecords(),
+        );
     }
 
     /**
@@ -191,6 +206,47 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
     {
         yield 'revoked token' => [self::REFUSAL_REVOKED, McpTokenFailureReason::Revoked];
         yield 'expired token' => [self::REFUSAL_EXPIRED, McpTokenFailureReason::Expired];
+    }
+
+    public function testRevokedTokenIsLoggedWithinTheIpLimit(): void
+    {
+        $token = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
+        $token->personalAccessToken->setRevokedAt(new DateTimeImmutable('-1 hour'));
+        $this->getEntityManager()->flush();
+
+        $logged = 0;
+        $recorded = 0;
+        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT; ++$request) {
+            self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($token->token)->getStatusCode());
+            $logged += $this->countRevokedLogs();
+            $recorded += count($this->getSentAuthFailureRecords());
+        }
+
+        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT, $logged);
+        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT, $recorded);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function createAuthFailureRecord(McpTokenFailureReason $reason, ?McpConnection $connection, ?int $userId): array
+    {
+        return [
+            ApiLog::FIELD_FAILURE_REASON => $reason->value,
+            ApiLog::FIELD_TOKEN_KIND => McpTokenKind::PersonalAccessToken->value,
+            ApiLog::FIELD_CREDENTIAL => null === $connection ? null : $this->createCredentialRecord($connection),
+            ApiLog::FIELD_USER_ID => $userId,
+        ];
+    }
+
+    private function countRevokedLogs(): int
+    {
+        return array_filter(
+            $this->getLogHandler()->getRecords(),
+            static fn (LogRecord $record): bool => Level::Info === $record->level
+                && McpTokenFailure::LOG_MESSAGE === $record->message
+                && McpTokenFailureReason::Revoked->value === ($record->context['reason'] ?? null),
+        ) |> count(...);
     }
 
     private function createLegacyToken(string $legacyToken): AbstractPersonalAccessToken

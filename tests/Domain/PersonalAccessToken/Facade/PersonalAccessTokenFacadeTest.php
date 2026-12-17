@@ -5,21 +5,27 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Domain\PersonalAccessToken\Facade;
 
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
+use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
+use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Mcp\McpToolDefinitions;
 use AnzuSystems\CommonBundle\Mcp\Model\McpToolDefinition;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolAccessChecker;
+use AnzuSystems\CommonBundle\Messenger\Message\ApiLogMessage;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Validator\Validator;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -28,7 +34,12 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Validator\ConstraintViolationList;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
@@ -40,10 +51,22 @@ final class PersonalAccessTokenFacadeTest extends TestCase
     private const string GRANTED_PERMISSION = 'example_granted';
     private const string TOKEN_HASH_KEY = 'example-token-hash-key-of-at-least-sixty-four-characters-0123456789';
     private const string NEW_TOKEN_PATTERN = '~^anzu_pat_([0-9a-f]{16})_[0-9a-f]{64}\z~';
+    private const string RULE = 'TEST_CALLS';
+    private const int ALERT_ID = 7;
 
     private PersonalAccessTokenFacade $facade;
     private McpTokenUtil $tokenUtil;
     private ?object $persistedEntity = null;
+
+    /**
+     * @var list<array<string, mixed>>
+     */
+    private array $sentRecords = [];
+
+    /**
+     * @var list<McpConnectionRevokedEvent>
+     */
+    private array $revokedEvents = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -97,6 +120,21 @@ final class PersonalAccessTokenFacadeTest extends TestCase
             configuredTokenFormat: McpTokenFormat::New->value,
         );
         $this->tokenUtil = new McpTokenUtil($tokenConfiguration);
+        $this->sentRecords = [];
+        $this->revokedEvents = [];
+        $messageBus = $this->createStub(MessageBusInterface::class);
+        $messageBus->method('dispatch')
+            ->willReturnCallback(function (object $message): Envelope {
+                if ($message instanceof ApiLogMessage) {
+                    $this->sentRecords[] = $message->record;
+                }
+
+                return new Envelope($message);
+            });
+        $eventDispatcher = new EventDispatcher();
+        $eventDispatcher->addListener(McpConnectionRevokedEvent::class, function (McpConnectionRevokedEvent $event): void {
+            $this->revokedEvents[] = $event;
+        });
         $this->facade = new PersonalAccessTokenFacade(
             validator: new Validator($innerValidator),
             manager: $manager,
@@ -108,6 +146,11 @@ final class PersonalAccessTokenFacadeTest extends TestCase
             grantableToolsValidator: new PersonalAccessTokenGrantableToolsValidator(),
             tokenUtil: $this->tokenUtil,
             tokenConfiguration: $tokenConfiguration,
+            connectionEventFacade: new McpConnectionEventFacade(
+                apiLogCollector: new ApiLogCollector(messageBus: $messageBus, requestStack: new RequestStack(), enabled: true),
+                eventDispatcher: $eventDispatcher,
+                logger: new NullLogger(),
+            ),
             entityClass: PersonalAccessToken::class,
         );
         $this->persistedEntity = null;
@@ -193,6 +236,13 @@ final class PersonalAccessTokenFacadeTest extends TestCase
         );
     }
 
+    public function testCreateRecordsTheConnection(): void
+    {
+        $this->facade->create($this->createConfiguredStub(AnzuUser::class, ['getId' => self::USER_ID]), 'test-token');
+
+        self::assertSame([[ApiLogConnectionOperation::Created->value, null]], $this->collectConnectionRecords());
+    }
+
     public function testRevokeIsIdempotent(): void
     {
         $result = $this->facade->create($this->createConfiguredStub(AnzuUser::class, []), 'test-token');
@@ -201,5 +251,38 @@ final class PersonalAccessTokenFacadeTest extends TestCase
 
         self::assertTrue($revoked->isRevoked());
         self::assertSame($revokedAt, $this->facade->revoke($revoked)->getRevokedAt());
+        self::assertSame(
+            [[ApiLogConnectionOperation::Created->value, null], [ApiLogConnectionOperation::Revoked->value, ['byUserId' => null]]],
+            $this->collectConnectionRecords(),
+        );
+        self::assertCount(1, $this->revokedEvents);
+        self::assertSame(ApiLogConnectionOperation::Revoked, $this->revokedEvents[0]->revocation->operation);
+    }
+
+    public function testRevokeAutomatically(): void
+    {
+        $result = $this->facade->create($this->createConfiguredStub(AnzuUser::class, []), 'test-token');
+
+        $this->facade->revokeAutomatically(personalAccessToken: $result->personalAccessToken, rule: self::RULE, alertId: self::ALERT_ID);
+        $this->facade->revokeAutomatically(personalAccessToken: $result->personalAccessToken, rule: self::RULE, alertId: self::ALERT_ID);
+
+        self::assertTrue($result->personalAccessToken->isRevoked());
+        self::assertSame(
+            [[ApiLogConnectionOperation::Created->value, null], [ApiLogConnectionOperation::AutoRevoked->value, ['rule' => self::RULE, 'alertId' => self::ALERT_ID]]],
+            $this->collectConnectionRecords(),
+        );
+        self::assertCount(1, $this->revokedEvents);
+        self::assertSame(ApiLogConnectionOperation::AutoRevoked, $this->revokedEvents[0]->revocation->operation);
+    }
+
+    /**
+     * @return list<array{mixed, mixed}>
+     */
+    private function collectConnectionRecords(): array
+    {
+        return array_map(
+            static fn (array $record): array => [$record[ApiLog::FIELD_OPERATION], $record[ApiLog::FIELD_PARAMS]],
+            $this->sentRecords,
+        );
     }
 }

@@ -11,6 +11,7 @@ use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\Common\Collections\Order;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
@@ -26,6 +27,67 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
         private readonly string $entityClass,
     ) {
         parent::__construct($registry);
+    }
+
+    /**
+     * @return Collection<int, AbstractPersonalAccessToken>
+     */
+    public function findAllActiveByUserId(int $userId, DateTimeImmutable $now): Collection
+    {
+        return new ArrayCollection(
+            $this->createQueryBuilder('personalAccessToken')
+                ->where('IDENTITY(personalAccessToken.user) = :userId')
+                ->andWhere('personalAccessToken.revokedAt IS NULL')
+                ->andWhere('personalAccessToken.expiresAt IS NULL OR personalAccessToken.expiresAt > :now')
+                ->setParameter('userId', $userId)
+                ->setParameter('now', $now)
+                ->orderBy('personalAccessToken.lastUsedAt', Order::Descending->value)
+                ->addOrderBy('personalAccessToken.id', Order::Descending->value)
+                ->getQuery()
+                ->setHint(Query::HINT_READ_ONLY, true)
+                ->getResult()
+        );
+    }
+
+    public function findOneByIdAndUser(int $id, AnzuUser $user): ?AbstractPersonalAccessToken
+    {
+        return $this->findOneBy([
+            'id' => $id,
+            'user' => $user,
+        ]);
+    }
+
+    /**
+     * @param list<int> $ids
+     *
+     * @return list<array{id: int, name: string, userId: int, roles: list<string>, revokedAt: DateTimeImmutable|null}>
+     */
+    public function findConnectionRowsByIds(array $ids): array
+    {
+        if (empty($ids)) {
+            return [];
+        }
+
+        return array_map(
+            static fn (array $row): array => [
+                'id' => (int) $row['id'],
+                'name' => (string) $row['name'],
+                'userId' => (int) $row['userId'],
+                'roles' => array_values($row['roles'] ?? []),
+                'revokedAt' => $row['revokedAt'],
+            ],
+            $this->createQueryBuilder('personalAccessToken')
+                ->select('personalAccessToken.id AS id')
+                ->addSelect('personalAccessToken.name AS name')
+                ->addSelect('personalAccessToken.revokedAt AS revokedAt')
+                ->addSelect('IDENTITY(personalAccessToken.user) AS userId')
+                ->addSelect('user.roles AS roles')
+                ->join('personalAccessToken.user', 'user')
+                ->where('personalAccessToken.id IN (:ids)')
+                ->setParameter('ids', $ids)
+                ->getQuery()
+                ->getArrayResult(),
+        );
     }
 
     public function findOneBySelector(string $selector): ?AbstractPersonalAccessToken

@@ -256,6 +256,8 @@ class McpOAuthGrant extends AbstractMcpOAuthGrant
 
 The table name is explicit: the `underscore_number_aware` naming strategy would make it `mcp_o_auth_grant`. Generate
 the migration with `doctrine:migrations:diff`. The `user` foreign key has no `ON DELETE` rule (see *Deleting a user*).
+The nullable `redirectUriLoopback` column tells whether the redirect URI of the connection is a loopback address, so
+the client runs on the computer of the user; connections created before it was added have null.
 
 ### Configuration
 
@@ -356,6 +358,10 @@ security:
       pattern: ['^/oauth/', '^/\.well-known/oauth-']
       security: false
       stateless: true
+    mcp_leaked_tokens:
+      pattern: ^/api/mcp/leaked-tokens
+      security: false
+      stateless: true
     mcp:
       pattern: ^/api/mcp
       stateless: true
@@ -367,7 +373,19 @@ security:
   access_control:
     - { path: ^/oauth/, roles: PUBLIC_ACCESS }
     - { path: ^/\.well-known/oauth-, roles: PUBLIC_ACCESS }
+    - { path: ^/api/mcp/leaked-tokens, roles: PUBLIC_ACCESS }
     - { path: ^/api/mcp, roles: IS_AUTHENTICATED_FULLY }
+```
+
+In `config/packages/security.php` the leaked token firewall goes before the MCP firewall, and its `access_control` rule
+before the rule of `^/api/mcp`:
+
+```php
+$security->firewall('mcp_leaked_tokens')
+    ->pattern('^/api/mcp/leaked-tokens')
+    ->security(false)
+    ->stateless(true);
+$security->accessControl()->path('^/api/mcp/leaked-tokens')->roles(['PUBLIC_ACCESS']);
 ```
 
 The entry point answers 401 with `WWW-Authenticate: Bearer resource_metadata="…", scope="mcp"`, which starts the OAuth
@@ -383,11 +401,58 @@ tokens.
 $routes->import(resource: McpOAuthServerController::class, type: 'attribute');
 $routes->import(resource: McpOAuthAuthorizationRequestController::class, type: 'attribute')->prefix('/api/adm/v1');
 $routes->import(resource: McpOAuthGrantController::class, type: 'attribute')->prefix('/api/adm/v1');
+$routes->import(resource: PersonalAccessTokenController::class, type: 'attribute')->prefix('/api/adm/v1');
+$routes->import(resource: McpLeakedTokenController::class, type: 'attribute');
 ```
 
 `McpOAuthServerController` is imported without a prefix: the well-known paths must be at the root of the host. Its
 routes carry `McpHostRouteListener::ALLOWED_ON_MCP_HOST` and answer 404 on any other host than the MCP one.
-`/oauth/register` answers 404 when the registration is disabled.
+`/oauth/register` answers 404 when the registration is disabled. `McpLeakedTokenController` is imported without a
+prefix and its routes also answer only on the MCP host. `PersonalAccessTokenController` serves the admin:
+`GET personal-access-token/user/{userId}` lists the active personal access tokens of a user (latest use first) and
+`PATCH personal-access-token/{id}/revoke` revokes one.
+
+### Leaked tokens
+
+Anyone who finds a token can report it, and the bundle revokes its connection. A report revokes only a current token:
+a personal access token, or the refresh token or latest access token of a connection, in either format, that is not
+revoked, not expired and verifies with its secret. The latest access token still counts after it expired, while its
+connection is active. A previous refresh token, an unknown or foreign token and a token of a revoked connection change
+nothing, and the answer is the same, so a report tells nothing about a token. A revoked connection is recorded as
+`leakRevoked` (see *Logs and monitoring*) and dispatches `McpConnectionRevokedEvent` with the leak.
+
+`POST /api/mcp/leaked-tokens` takes a JSON object of at most `McpLeakedTokenReport::PUBLIC_CONTENT_MAX_BYTES`
+(8 192) bytes:
+
+```json
+{"token": "anzu_pat_<selector>_<secret>", "source": "example-paste", "url": "https://paste.example.com/1"}
+```
+
+`token` is a non-empty string of at most 512 characters. `source` (cut to 64 characters) and `url` (cut to 2 048
+characters, kept only with the `http` or `https` scheme) are optional. The answer is 202 `{}` for every well-formed
+body, 400 `{"error":"invalid_request"}` for another body, and 429 with `Retry-After` over the limit of
+`mcp_oauth.rate_limiter`.
+
+`POST /api/mcp/leaked-tokens/github` takes the reports of the GitHub Secret Scanning Partner Program: a JSON list of
+`{"token", "type", "url", "source"}` items of at most `McpLeakedTokenReport::GITHUB_CONTENT_MAX_BYTES` (1 MiB),
+signed in the `Github-Public-Key-Identifier` and `Github-Public-Key-Signature` headers. The bundle verifies the ECDSA
+signature with the public keys of GitHub and answers 200 `[]`, 401 `{}` for a missing or wrong signature, 400
+`{"error":"invalid_request"}` for a body that is not a list, and 503 `{}` when the keys cannot be downloaded. The keys
+are cached for 24 hours. A key identifier that is not in the cache downloads them again at most once in 5 minutes, and
+the attempt is stored before the download, so concurrent requests do not download them as well.
+
+```yaml
+anzu_systems_auth:
+  mcp_oauth:
+    leaked_token:
+      github:
+        http_client: http_client  # default
+        cache_pool: cache.app     # default
+```
+
+The cache pool must be shared by all instances of the application, for example Redis: with a pool per instance every
+instance downloads the keys and together they use up the limit of GitHub. Joining the partner program, with the token
+pattern and the URL of the route, is up to the host application.
 
 ### Consent page
 
@@ -421,10 +486,12 @@ transaction as the delete of the user: the `user` foreign key has no `ON DELETE`
 
 ### Logs and monitoring
 
-`/oauth/token`, `/oauth/register`, approve and deny are excluded from the audit log, which stores response bodies. An
-unexpected error of `/oauth/token` or `/oauth/register` is logged without the request body and answers
-`500 server_error`. A host that sends request bodies to
-an external error monitor removes them for `/oauth/`. A new connection is logged at info level with the user, the
+`/oauth/token`, `/oauth/register`, `/api/mcp/leaked-tokens`, approve and deny are excluded from the audit log, which
+stores response bodies. `/oauth/token` and both leaked token routes also keep their request body out of the
+application log (`excludeContentFromLogs`). An unexpected error of `/oauth/token` or `/oauth/register` is logged without
+the request body and answers `500 server_error`. A host that sends request bodies to an external error monitor removes
+them for `/oauth/` and `/api/mcp/leaked-tokens`; with Sentry, add both prefixes to the request filter of `before_send`
+and `before_send_transaction`. A new connection is logged at info level with the user, the
 client, the connection id and the tools, and so is a change of its tools, with the previous and the new tools. A
 connection revoked after a reused refresh token is logged at warning level.
 A refresh refused because another refresh of the same connection rotated the token at the same moment, and a rotated
@@ -434,9 +501,7 @@ and `token_format` is `new`.
 
 A refused personal access token, access token or refresh token is logged at info level as `MCP token refused.` with
 `reason` (`malformedToken`, `unknownToken`, `invalidSecret`, `legacyTokenRejected`, `revoked`, `expired`,
-`userDisabled`, `clientMismatch`, `resourceMismatch`), `tokenType`, `tokenId`, `userId` and `clientId`. A refused token
-without a stored row is logged within the rate limit of the client IP when `mcp_oauth` is enabled; without it every
-refused token is logged. A registration is logged at info level with
+`userDisabled`, `clientMismatch`, `resourceMismatch`), `tokenType`, `tokenId`, `userId` and `clientId`. A registration is logged at info level with
 `redirect_uris`, `grant_types`, `response_types`, `token_endpoint_auth_method` and `client_name` of the document, a
 refused one also with `error`; strings are cut to 512 characters, lists to 10 items, and another type is logged by its
 type name. Every refresh of a connection that does not rotate its refresh token is logged at info level with the client
@@ -445,12 +510,40 @@ token. The classes that write these logs are `PersonalAccessTokenAuthenticator`,
 `McpOAuthAccessTokenAuthenticator`, `McpOAuthTokenFacade`, `McpOAuthGrantFacade` and
 `McpOAuthClientRegistrationFacade`; a host can send their logs to its own channel.
 
+The bundle also writes records to the API log of common-bundle (`ApiLogCollector`):
+
+* `authFailure` for a refused token, with `failureReason`, `tokenKind`, and the connection and user when the token
+  belongs to a known connection. The entry point of `McpOAuthAccessTokenAuthenticator` records a request without a
+  bearer token (`missingToken`) and with a bearer token of no accepted kind (`malformedToken`).
+* `connection` when a connection is created (`created`) or revoked (`revoked` with `byUserId`, `reuseRevoked`,
+  `leakRevoked` with `origin`, `source`, `url` and `tokenKind`, `autoRevoked` with `rule` and `alertId`). An already
+  revoked connection records nothing. The API log cuts the texts in `params` to `ApiLog::PARAMS_TEXT_MAX_LENGTH`
+  characters.
+
+The info log and the record of a refused token share two optional limits:
+
+```yaml
+anzu_systems_auth:
+  mcp_oauth:
+    auth_failure_log_rate_limiter: limiter.mcp_auth_failure_log
+    auth_failure_log_connection_rate_limiter: limiter.mcp_auth_failure_log_connection
+```
+
+A refusal of a known connection takes a token from the connection limiter, keyed by the connection, unless the
+connection is revoked or expired. The other refusals take a token from the IP limiter, keyed by the client IP (an IPv6
+client by its /64 network). Without the IP limiter those refusals write neither the info log nor the record; without the
+connection limiter every refusal of a known connection is written. A host with personal access tokens and without
+`mcp_oauth` writes only the refusals of known, active connections. When the lock of a limiter cannot be acquired, the
+refusal is written. A refused refresh token on `/oauth/token` is always logged at info level; only its record is
+limited.
+
 ### Proxy and firewall rules
 
 The paths `/.well-known/oauth-*`, `/oauth/token`, `/oauth/register` and the MCP endpoint without an `Authorization`
 header or with `Bearer anzu_mat_…`, in both formats (`anzu_mat_{selector}_{secret}` and `anzu_mat_` with 64 hex
-characters), must reach the application. `/oauth/authorize*` is opened in the browser of the user. The cookie
-prefix `__Host-` needs a secure context, so a local host must be `https` or `*.localhost`.
+characters), must reach the application, and so must `/api/mcp/leaked-tokens` and
+`/api/mcp/leaked-tokens/github`. A leaked token travels only in the request body, never in an `Authorization` header.
+`/oauth/authorize*` is opened in the browser of the user. The cookie prefix `__Host-` needs a secure context, so a local host must be `https` or `*.localhost`.
 
 ### Permissions
 
@@ -460,13 +553,13 @@ prefix `__Host-` needs a secure context, so a local host must be `https` or `*.l
   active connection (`PATCH mcp-oauth-grant/{id}/tools`, a revoked or expired one answers 404);
 * `auth_mcp_connectWithWriteTools`: write tools in the list, in the consent and in a change of the tools, and in every
   request of a connection;
-* `auth_mcp_manageConnections`: list the connections of another user (`GET mcp-oauth-grant/user/{userId}`) and revoke
-  them.
+* `auth_mcp_manageConnections`: list the connections and the personal access tokens of another user
+  (`GET mcp-oauth-grant/user/{userId}`, `GET personal-access-token/user/{userId}`) and revoke them.
 
 "Owner only" counts as allowed: the permissions have no subject. A request authenticated by a personal access token or
 an OAuth access token gets none of them, a super admin included. Deny needs no permission beyond the host firewall.
-Listing and revoking own connections need none either; without `auth_mcp_manageConnections` a connection of another
-user answers 404. Only the owner changes the tools of a connection: a connection of another user answers 404 also with
+Listing and revoking own connections and revoking an own personal access token need none either; without
+`auth_mcp_manageConnections` a connection or personal access token of another user answers 404. Only the owner changes the tools of a connection: a connection of another user answers 404 also with
 `auth_mcp_manageConnections`. A host may use `auth_mcp_connect` as its rule for who may use MCP at all, but on an MCP
 request it must check it for the user (`UserAuthorizationCheckerInterface::isGrantedForUser()` or the user's resolved
 permissions), not with `isGranted()` or `access_control`, which deny it to every token. Declare the permissions in the
@@ -509,3 +602,217 @@ right after it is stored, so `notifyCreated()` must not throw. The daily `anzu:m
 `notifyExpiring()` for connections that end in 7 days or in 1 day; a connection whose refresh token ends sooner is
 skipped, it ends unused before that. The final-notice windows of consecutive runs overlap, so the implementation must
 be idempotent per (connection, daysRemaining) pair.
+
+`McpConnectionRevokedEvent` is dispatched after every stored revocation of a personal access token or a connection.
+Its `McpConnectionRevocation` holds the connection, the owner id, the operation (`revoked`, `reuseRevoked`,
+`leakRevoked`, `autoRevoked`), the id of the user who revoked it and the leak. An already revoked connection dispatches
+nothing. An exception of a listener is logged (`McpConnectionEventFacade::LOG_MESSAGE_LISTENER_FAILED`) and the
+revocation stays stored. The listener of the alert engine runs with priority 10, before the listeners of the host
+application. The facades revoke through `revoke($entity, $byUser)`, `revokeReused()` (connections only),
+`revokeLeaked()` and `revokeAutomatically()`; each records its own operation.
+
+## API alerts
+
+Opt-in alert engine over the hourly API usage summary of common-bundle (`api_alert`). Rules of the host application
+read the recent activity of every MCP connection, and the engine turns their findings into alerts, notifies the owner
+and can revoke the connection.
+
+Requirements:
+
+* the `personal_access_token` section;
+* the hourly API usage summary of common-bundle (`anzu_systems_common.api_log.usage_hourly_entity_class`) and its
+  command `anzu:api-usage:process` in the cron of the host. The engine runs after every recompute of the last hours.
+
+### Configuration
+
+```yaml
+anzu_systems_auth:
+  api_alert:
+    enabled: true
+    entity_class: App\Entity\ApiAlert
+    rule_setting_entity_class: App\Entity\ApiAlertRuleSetting
+    # Owners with one of these roles are never disconnected automatically.
+    protected_roles: [ROLE_SUPER_ADMIN]
+    history_days: 30          # at least 7
+    learning_days: 7          # lower than history_days
+    # Keeps the history before the detection window for one hour, shared by the runs of the command.
+    history_cache_pool: cache.api_alert_history
+```
+
+When common-bundle sets `api_log.usage_hourly_retention_days`, it must be longer than `history_days`.
+
+### Entities
+
+```php
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\Entity(repositoryClass: ApiAlertRepository::class)]
+#[ORM\Table(name: 'api_alert')]
+#[ORM\Index(name: 'IDX_credentialType_credentialId_rule_status', fields: ['credentialType', 'credentialId', 'rule', 'status'])]
+#[ORM\Index(name: 'IDX_status_lastSeenAt', fields: ['status', 'lastSeenAt'])]
+#[ORM\Index(name: 'IDX_channel_lastSeenAt', fields: ['channel', 'lastSeenAt'])]
+class ApiAlert extends AbstractApiAlert
+{
+}
+```
+
+```php
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\Entity(repositoryClass: ApiAlertRuleSettingRepository::class)]
+#[ORM\Table(name: 'api_alert_rule_setting')]
+#[ORM\UniqueConstraint(name: 'UNIQ_channel_rule', fields: ['channel', 'rule'])]
+class ApiAlertRuleSetting extends AbstractApiAlertRuleSetting
+{
+}
+```
+
+Generate the migration with the Doctrine diff command.
+
+### Rules
+
+A rule is a service of the host application. It implements one of two interfaces and is tagged by autoconfiguration:
+
+* `ApiAlertWindowRuleInterface`: `evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config)` yields
+  `ApiAlertFinding`s for the recomputed hours; `getHistoryOperations()` names the tools whose calls the rule reads in
+  the history hours.
+* `ApiAlertRevocationRuleInterface`: `evaluate(McpConnectionRevocation $revocation, ApiAlertRuleConfig $config)`
+  returns a finding or null when a connection is revoked.
+
+Both define a code (`getCode()`, at most 32 characters, unique), the channel, the base severity, the parameters
+(`ApiAlertParamDefinition`: name, default, min, max, unit and an optional parameter the value must be greater than)
+and two switches, `getOwnerNotify()` and `getAutoDisconnect()` (`ApiAlertRuleSwitch`: default and whether an admin may
+change it). `ApiAlertRuleConfig` holds the values in force: the stored setting of the rule, or the defaults.
+
+```php
+final class CallVolumeRule implements ApiAlertWindowRuleInterface
+{
+    public static function getCode(): string
+    {
+        return 'CALL_VOLUME';
+    }
+
+    public function getChannel(): ApiLogChannel
+    {
+        return ApiLogChannel::Mcp;
+    }
+
+    public function getBaseSeverity(): ApiAlertSeverity
+    {
+        return ApiAlertSeverity::Medium;
+    }
+
+    public function getParamDefinitions(): array
+    {
+        return [new ApiAlertParamDefinition(name: 'minCalls', default: 500, min: 1, max: 10_000, unit: ApiAlertParamUnit::Count)];
+    }
+
+    public function getOwnerNotify(): ApiAlertRuleSwitch
+    {
+        return new ApiAlertRuleSwitch(default: true, editable: true);
+    }
+
+    public function getAutoDisconnect(): ApiAlertRuleSwitch
+    {
+        return new ApiAlertRuleSwitch(default: false, editable: true);
+    }
+
+    public function getHistoryOperations(): array
+    {
+        return [];
+    }
+
+    public function evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): iterable
+    {
+        $minCalls = $config->getParam('minCalls');
+        foreach ($context->connections as $activity) {
+            foreach ($activity->windowHours as $hour) {
+                if ($hour->calls >= $minCalls) {
+                    yield new ApiAlertFinding(
+                        connection: $activity->connection,
+                        severity: ApiAlertSeverity::Medium,
+                        hour: $hour->hour,
+                        comparisons: [new ApiAlertComparison(metric: 'callsPerHour', observed: $hour->calls, baseline: null, threshold: $minCalls)],
+                    );
+                }
+            }
+        }
+    }
+}
+```
+
+The container build fails when `api_alert` is enabled without the hourly usage summary, or when a tagged rule
+implements none or both rule types, repeats a code or has a code longer than 32 characters.
+
+The rule input and output (context, finding, comparison, configuration) are in `Domain\ApiAlert\Model\Rule`, the
+bodies and results of the admin API in `Domain\ApiAlert\Model\DataObject`, and the enums in `Domain\ApiAlert\Model\Enum`.
+
+### Context and evidence
+
+`ApiAlertDetectionContext` covers one batch of `ApiAlertDetectionFacade::BATCH_SIZE` (200) connections of a channel:
+the window (`windowFrom`, `windowUntil`), the start of the history and, in `connections`, an
+`ApiAlertConnectionActivity` per connection: owner, whether the owner is protected, connection type (`local` for a
+personal access token or a loopback redirect URI, `hosted` for another one, null when unknown), the first hour of the connection, whether
+it is still learning (younger than `learning_days`), its window hours, its history hours and the countries, networks
+and user agent families it used before the window. Other connections of the same client count only through
+`countClientConnectionsByAsn()`. The history is cached per connection in `history_cache_pool`; after each batch the
+engine renews the lock of the usage processing of common-bundle and stops the channel when another process took it over.
+
+An alert stores the evidence of its last finding: the hour, the connection type, the comparisons, the rule parameters,
+up to 10 IPs, countries and networks, 5 user agent families and 5 context ids of the hour, the codes of the other rules
+with a finding in the same hour (`relatedRules`) and, for a leak, the leak.
+
+### Lifecycle
+
+* A connection has at most one open alert per rule. A finding of a newer hour raises its occurrences; a finding of the
+  same hour rewrites it only with a higher severity, and the severity never goes down.
+* A revoked connection is skipped. A rule resolved as `ok` for a connection is muted for it for
+  `AbstractApiAlert::MUTE_DAYS` (30) days.
+* With `autoDisconnect` the engine revokes the connection (`autoRevoked`) and resolves the alert as
+  `autoDisconnected`, unless the owner has one of `protected_roles`. A failed disconnect leaves the alert open,
+  escalates it and logs a warning.
+* A revocation of a connection resolves its open alerts: as `disconnected` by the user who revoked it, as
+  `autoDisconnected` after another kind of revocation. A revocation rule creates its alert once per connection,
+  already resolved as `autoDisconnected`.
+* An admin resolves an alert as `ok` or `disconnected`; `disconnected` revokes the connection first. The owner confirms
+  an alert they were notified about.
+
+### Events
+
+| Event | When | Carries |
+|---|---|---|
+| `ApiAlertEscalatedEvent` | an alert becomes `high`, or its automatic disconnect failed | the alert |
+| `ApiAlertAutoDisconnectedEvent` | the engine revoked the connection of an alert | the alert |
+| `ApiAlertOwnerNotifiedEvent` | the owner is to be told about an alert, once per alert | the alert, `connectionRevoked` |
+| `ApiAlertRuleSettingChangedEvent` | an admin changed the setting of a rule | the setting, the changes, the user |
+
+Each event is dispatched at most once, and the engine does not repeat a lost one. An exception of a listener is logged
+(`ApiAlertEventDispatcher::LOG_MESSAGE_LISTENER_FAILED`) and the engine continues, so a listener that sends mail must
+not depend on a later retry.
+
+### Admin API of the host
+
+The bundle ships no controllers for alerts. The host application calls these services from its own admin controllers;
+they check no permissions, and the acting user is an argument.
+
+| Service | Method | Errors |
+|---|---|---|
+| `ApiAlertRepository` | `findByApiParams()`, `findByApiParamsWithInfiniteListing()` | 400 for a filter or order outside the allowed ones |
+| `ApiAlertRepository` | `findAllVisibleToOwner($owner)`: up to 20 alerts the owner was notified about in 30 days | |
+| `ApiAlertRepository` | `countOpenBySeverity($channel)` | |
+| `ApiAlertFacade` | `resolve($alert, $dto, $by)` | 422 `api_alert_not_open` (`status`), `entity_changed_meantime` (`lockingVersion`); 503 when the connection cannot be revoked |
+| `ApiAlertFacade` | `confirmByOwner($alert, $dto, $user)` | 404 when the user is not the notified owner; 422 as above |
+| `ApiAlertRuleFacade` | `listRules($channel)`: rules with their settings and counts of 30 days | |
+| `ApiAlertRuleFacade` | `update($channel, $code, $dto, $by)` | 404 for an unknown rule; 422 `api_alert_rule_not_editable` (`rule`), `error_field_invalid`, `error_field_range_min`, `error_field_range_max` (`params.<name>`, `ownerNotify`, `autoDisconnect`), `entity_changed_meantime` (`lockingVersion`) |
+
+The list filters `status`, `ownerConfirmed` (equal only), `severity`, `rule`, `channel`, `credentialType`,
+`credentialName`, `user` and `lastSeenAt`, and orders by `lastSeenAt`, `severity` or `id`. Another field or an
+invalid value answers 400.
+
+### Deleting a user
+
+The alerts of a user block the delete of the user: their foreign keys have no `ON DELETE` rule.

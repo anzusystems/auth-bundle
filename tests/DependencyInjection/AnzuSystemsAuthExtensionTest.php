@@ -14,6 +14,7 @@ use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
+use AnzuSystems\AuthBundle\Contracts\ApiAlertNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRuleInterface;
 use AnzuSystems\AuthBundle\Contracts\PersonalAccessTokenExpiryNotifierInterface;
 use AnzuSystems\AuthBundle\Controller\Api\McpOAuthAuthorizationRequestController;
@@ -21,7 +22,6 @@ use AnzuSystems\AuthBundle\Controller\Api\McpOAuthGrantController;
 use AnzuSystems\AuthBundle\Controller\Api\McpOAuthServerController;
 use AnzuSystems\AuthBundle\DependencyInjection\AnzuSystemsAuthExtension;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Builder\ApiAlertDetectionContextBuilder;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Dispatcher\ApiAlertEventDispatcher;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertConnectionFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertDetectionFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
@@ -30,6 +30,8 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRuleFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\NoopApiAlertNotifier;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
@@ -37,6 +39,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingReposit
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\HttpClient\GithubSecretScanningClient;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Resolver\GithubSecretScanningKeyResolver;
@@ -65,9 +68,7 @@ use AnzuSystems\AuthBundle\Domain\Process\GrantAccessOnResponseProcess;
 use AnzuSystems\AuthBundle\Domain\Process\OAuth2\GrantAccessByOAuth2TokenProcess;
 use AnzuSystems\AuthBundle\Domain\Process\RefreshTokenProcess;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
-use AnzuSystems\AuthBundle\Event\Listener\ApiUsageHoursProcessedListener;
 use AnzuSystems\AuthBundle\Event\Listener\LogoutListener;
-use AnzuSystems\AuthBundle\Event\Listener\McpConnectionRevokedListener;
 use AnzuSystems\AuthBundle\Security\Authentication\McpOAuthAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Security\AuthenticationFailureHandler;
@@ -79,6 +80,7 @@ use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlertRuleSetting;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\McpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageAnomalyDetectorInterface;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScopeProviderInterface;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use InvalidArgumentException;
@@ -151,9 +153,10 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         ApiAlertRevocationFacade::class,
         ApiAlertFacade::class,
         ApiAlertRuleFacade::class,
-        ApiAlertEventDispatcher::class,
-        ApiUsageHoursProcessedListener::class,
-        McpConnectionRevokedListener::class,
+        ApiAlertNotificationFacade::class,
+        NoopApiAlertNotifier::class,
+        ApiAlertNotifierInterface::class,
+        ApiUsageAnomalyDetectorInterface::class,
     ];
 
     private ?ContainerBuilder $configuration;
@@ -364,6 +367,12 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         foreach (self::API_ALERT_SERVICES as $serviceId) {
             $this->assertHasDefinition($serviceId);
         }
+        self::assertSame(NoopApiAlertNotifier::class, (string) $this->configuration->getAlias(ApiAlertNotifierInterface::class));
+        self::assertSame(ApiAlertDetectionFacade::class, (string) $this->configuration->getAlias(ApiUsageAnomalyDetectorInterface::class));
+        self::assertSame(
+            ApiAlertRevocationFacade::class,
+            $this->createServiceId($this->configuration->getDefinition(McpConnectionEventFacade::class)->getArgument('$alertRevocationFacade')),
+        );
         $connectionResolver = $this->configuration->getDefinition(ApiAlertConnectionResolver::class);
         self::assertSame($apiAlertConfig['protected_roles'] ?? [], $connectionResolver->getArgument('$protectedRoles'));
         $contextBuilder = $this->configuration->getDefinition(ApiAlertDetectionContextBuilder::class);
@@ -424,6 +433,7 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         foreach (self::API_ALERT_SERVICES as $serviceId) {
             $this->assertNotHasDefinition($serviceId);
         }
+        self::assertNull($this->configuration->getDefinition(McpConnectionEventFacade::class)->getArgument('$alertRevocationFacade'));
         self::assertArrayNotHasKey(ApiAlertRuleInterface::class, $this->configuration->getAutoconfiguredInstanceof());
         self::assertArrayNotHasKey(AsApiAlertRule::class, $this->configuration->getAttributeAutoconfigurators());
     }

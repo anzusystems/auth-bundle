@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
-use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
@@ -108,11 +107,9 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
 
         self::assertResponseStatusCodeSame($expectedStatus);
         $records = $this->getRevokedRecords();
-        $events = $this->getRecordedEvents(McpConnectionRevokedEvent::class);
         if (Response::HTTP_NOT_FOUND === $expectedStatus) {
             self::assertNull($this->getStoredToken($tokenId)->getRevokedAt());
             self::assertSame([], $records);
-            self::assertSame([], $events);
 
             return;
         }
@@ -131,9 +128,6 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
                 $records,
             ),
         );
-        self::assertCount(1, $events);
-        self::assertSame(UserFixtures::TOKEN_MANAGER_ID, $events[0]->revocation->byUserId);
-        self::assertSame(ApiLogConnectionOperation::Revoked, $events[0]->revocation->operation);
     }
 
     /**

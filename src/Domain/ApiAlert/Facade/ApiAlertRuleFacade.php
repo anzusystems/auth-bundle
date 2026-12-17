@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Facade;
 
+use AnzuSystems\AuthBundle\Contracts\ApiAlertNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRuleInterface;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Dispatcher\ApiAlertEventDispatcher;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleConfigFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleDtoFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
@@ -20,7 +20,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
-use AnzuSystems\AuthBundle\Event\ApiAlertRuleSettingChangedEvent;
 use AnzuSystems\CommonBundle\ApiFilter\ApiResponseList;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
@@ -46,7 +45,7 @@ final readonly class ApiAlertRuleFacade
         private ApiAlertRuleSettingRepository $settingRepository,
         private ApiAlertRuleSettingManager $settingManager,
         private ApiAlertRepository $alertRepository,
-        private ApiAlertEventDispatcher $eventDispatcher,
+        private ApiAlertNotifierInterface $notifier,
         private Validator $validator,
     ) {
     }
@@ -95,7 +94,7 @@ final readonly class ApiAlertRuleFacade
             return $this->createRuleDto(channel: $channel, rule: $rule, config: $oldConfig, setting: $setting, counts: $this->findRuleCounts($channel));
         }
         $setting = $this->store(channel: $channel, rule: $rule, setting: $setting, config: $newConfig, lockingVersion: $dto->lockingVersion);
-        $this->eventDispatcher->dispatch(new ApiAlertRuleSettingChangedEvent(setting: $setting, changes: $changes, changedBy: $by));
+        $this->notifier->notifyRuleChanged(setting: $setting, changes: $changes, changedBy: $by);
 
         return $this->createRuleDto(channel: $channel, rule: $rule, config: $newConfig, setting: $setting, counts: $this->findRuleCounts($channel));
     }

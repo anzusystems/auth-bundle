@@ -6,32 +6,29 @@ namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Repository;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOpenCounts;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleCountsDto;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertOrder;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\CustomFilter\ApiAlertStateFilter;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertApiParamsResolver;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertFilterDto;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertMyFilterDto;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\CommonBundle\ApiFilter\ApiInfiniteResponseList;
-use AnzuSystems\CommonBundle\ApiFilter\ApiParams;
 use AnzuSystems\CommonBundle\ApiFilter\ApiResponseList;
-use AnzuSystems\CommonBundle\ApiFilter\CustomFilterInterface;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\CommonBundle\Repository\AbstractAnzuRepository;
+use AnzuSystems\CommonBundle\Validator\Validator;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
-use Closure;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\Common\Collections\Order;
-use Doctrine\ORM\Exception\ORMException;
 use Doctrine\ORM\Query;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
-use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 /**
  * @extends AbstractAnzuRepository<AbstractApiAlert>
@@ -40,71 +37,50 @@ final class ApiAlertRepository extends AbstractAnzuRepository
 {
     private const string ALIAS = 'apiAlert';
 
+    private const string PARAMETER_STATE_RESOLUTIONS = 'stateResolutions';
+
     /**
      * @param class-string<AbstractApiAlert> $entityClass
      */
     public function __construct(
         ManagerRegistry $registry,
-        private readonly ApiAlertApiParamsResolver $apiParamsResolver,
         private readonly string $entityClass,
+        private readonly Validator $validator,
     ) {
         parent::__construct($registry);
     }
 
-    /**
-     * @throws ORMException
-     */
-    public function findByApiParams(
-        ApiParams $apiParams,
-        ?CustomFilterInterface $customFilter = null,
-        array $customFilters = [],
-        array $customOrders = [],
-        array $customInnerFilters = [],
-        array $fieldCallbacks = [],
-        ?string $objectClass = null,
-        ?Closure $mapDataFn = null,
-    ): ApiResponseList {
-        return parent::findByApiParams(
-            apiParams: $this->apiParamsResolver->resolve($apiParams),
-            customFilters: [...$customFilters, new ApiAlertStateFilter($this->apiParamsResolver)],
-            customOrders: $customOrders,
-            customInnerFilters: $customInnerFilters,
-            fieldCallbacks: $fieldCallbacks,
-            objectClass: $objectClass,
-            mapDataFn: $mapDataFn,
-        );
-    }
-
-    /**
-     * @throws ORMException
-     */
-    public function findByApiParamsWithInfiniteListing(
-        ApiParams $apiParams,
-        ?CustomFilterInterface $customFilter = null,
-        array $customFilters = [],
-        array $customOrders = [],
-        array $customInnerFilters = [],
-        array $fieldCallbacks = [],
-        ?string $objectClass = null,
-        ?Closure $mapDataFn = null,
-    ): ApiInfiniteResponseList {
-        return parent::findByApiParamsWithInfiniteListing(
-            apiParams: $this->apiParamsResolver->resolve($apiParams),
-            customFilters: [...$customFilters, new ApiAlertStateFilter($this->apiParamsResolver)],
-            customOrders: $customOrders,
-            customInnerFilters: $customInnerFilters,
-            fieldCallbacks: $fieldCallbacks,
-            objectClass: $objectClass,
-            mapDataFn: $mapDataFn,
-        );
-    }
-
-    /**
-     * @throws BadRequestHttpException
-     */
-    public function findAllVisibleToOwner(AnzuUser $owner, ApiParams $apiParams): ApiResponseList
+    public function findByFilter(ApiAlertFilterDto $filter): ApiResponseList
     {
-        $states = $this->apiParamsResolver->resolveOwnerStates($apiParams);
+        $this->validator->validate($filter);
+        $queryBuilder = $this->createFilterQueryBuilder($filter);
+        $totalCount = (int) (clone $queryBuilder)
+            ->select('COUNT(apiAlert.id)')
+            ->getQuery()
+            ->getSingleScalarResult()
+        ;
+        foreach ($filter->order as $field => $direction) {
+            $queryBuilder->addOrderBy(
+                $this->getOrderField(ApiAlertOrder::from((string) $field)),
+                Order::from(strtoupper($direction))->value,
+            );
+        }
+        $data = $queryBuilder
+            ->setFirstResult($filter->offset)
+            ->setMaxResults($filter->limit)
+            ->getQuery()
+            ->setHint(Query::HINT_READ_ONLY, true)
+            ->getResult()
+        ;
+
+        return new ApiResponseList()
+            ->setTotalCount($totalCount)
+            ->setData($data)
+        ;
+    }
+
+    public function findAllVisibleToOwner(AnzuUser $owner, ApiAlertMyFilterDto $filter): ApiResponseList
+    {
         $queryBuilder = $this->createQueryBuilder(self::ALIAS)
             ->where('apiAlert.user = :owner')
             ->andWhere('apiAlert.ownerNotifiedAt IS NOT NULL')
@@ -115,10 +91,11 @@ final class ApiAlertRepository extends AbstractAnzuRepository
             ->addOrderBy('apiAlert.id', Order::Descending->value)
             ->setMaxResults(AbstractApiAlert::OWNER_LIST_LIMIT)
         ;
-        if (false === empty($states)) {
-            new ApiAlertStateFilter($this->apiParamsResolver)->applyStates(dqb: $queryBuilder, states: $states);
-        }
-        $data = $queryBuilder->getQuery()->getResult();
+        $data = $this->addStatesCondition(queryBuilder: $queryBuilder, states: $filter->states)
+            ->getQuery()
+            ->setHint(Query::HINT_READ_ONLY, true)
+            ->getResult()
+        ;
 
         return new ApiResponseList()
             ->setTotalCount(count($data))
@@ -262,6 +239,96 @@ final class ApiAlertRepository extends AbstractAnzuRepository
     protected function getEntityClass(): string
     {
         return $this->entityClass;
+    }
+
+    private function createFilterQueryBuilder(ApiAlertFilterDto $filter): QueryBuilder
+    {
+        $queryBuilder = $this->addStatesCondition(queryBuilder: $this->createQueryBuilder(self::ALIAS), states: $filter->states);
+        if (false === empty($filter->severities)) {
+            $queryBuilder
+                ->andWhere('apiAlert.severity IN (:severities)')
+                ->setParameter('severities', $filter->severities)
+            ;
+        }
+        if (is_string($filter->rule)) {
+            $queryBuilder
+                ->andWhere('apiAlert.rule = :rule')
+                ->setParameter('rule', $filter->rule)
+            ;
+        }
+        if (is_string($filter->credentialName)) {
+            $queryBuilder
+                ->andWhere('apiAlert.credentialName = :credentialName')
+                ->setParameter('credentialName', $filter->credentialName)
+            ;
+        }
+        if ($filter->channel instanceof ApiLogChannel) {
+            $queryBuilder
+                ->andWhere('apiAlert.channel = :channel')
+                ->setParameter('channel', $filter->channel)
+            ;
+        }
+        if ($filter->credentialType instanceof McpAuthMethod) {
+            $queryBuilder
+                ->andWhere('apiAlert.credentialType = :credentialType')
+                ->setParameter('credentialType', $filter->credentialType)
+            ;
+        }
+        if (is_int($filter->userId)) {
+            $queryBuilder
+                ->andWhere('IDENTITY(apiAlert.user) = :userId')
+                ->setParameter('userId', $filter->userId)
+            ;
+        }
+        if ($filter->lastSeenAtFrom instanceof DateTimeImmutable) {
+            $queryBuilder
+                ->andWhere('apiAlert.lastSeenAt >= :lastSeenAtFrom')
+                ->setParameter('lastSeenAtFrom', $filter->lastSeenAtFrom)
+            ;
+        }
+        if ($filter->lastSeenAtTo instanceof DateTimeImmutable) {
+            $queryBuilder
+                ->andWhere('apiAlert.lastSeenAt <= :lastSeenAtTo')
+                ->setParameter('lastSeenAtTo', $filter->lastSeenAtTo)
+            ;
+        }
+
+        return $queryBuilder;
+    }
+
+    private function getOrderField(ApiAlertOrder $order): string
+    {
+        return match ($order) {
+            ApiAlertOrder::LastSeenAt => 'apiAlert.lastSeenAt',
+            ApiAlertOrder::Severity => 'apiAlert.severityOrder',
+            ApiAlertOrder::Id => 'apiAlert.id',
+        };
+    }
+
+    /**
+     * @param list<ApiAlertState> $states none for every state
+     */
+    private function addStatesCondition(QueryBuilder $queryBuilder, array $states): QueryBuilder
+    {
+        if (empty($states)) {
+            return $queryBuilder;
+        }
+        $conditions = [];
+        $resolutions = array_map(static fn (ApiAlertState $state): ?ApiAlertResolution => $state->getResolution(), $states)
+            |> array_filter(...)
+            |> array_values(...);
+        if (false === empty($resolutions)) {
+            $conditions[] = sprintf('apiAlert.resolution IN (:%s)', self::PARAMETER_STATE_RESOLUTIONS);
+            $queryBuilder->setParameter(self::PARAMETER_STATE_RESOLUTIONS, $resolutions);
+        }
+        if (in_array(needle: ApiAlertState::Open, haystack: $states, strict: true)) {
+            $conditions[] = 'apiAlert.resolution IS NULL AND apiAlert.ownerConfirmedAt IS NULL';
+        }
+        if (in_array(needle: ApiAlertState::OwnerConfirmed, haystack: $states, strict: true)) {
+            $conditions[] = 'apiAlert.resolution IS NULL AND apiAlert.ownerConfirmedAt IS NOT NULL';
+        }
+
+        return $queryBuilder->andWhere($queryBuilder->expr()->orX(...$conditions));
     }
 
     /**

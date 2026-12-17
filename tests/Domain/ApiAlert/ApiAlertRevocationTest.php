@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Dispatcher\ApiAlertEventDispatcher;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
@@ -12,7 +11,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
-use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
@@ -20,7 +19,6 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\AuthBundle\Event\ApiAlertEscalatedEvent;
 use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
@@ -29,7 +27,6 @@ use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
-use AnzuSystems\AuthBundle\Tests\Data\Event\FailingMcpConnectionRevokedListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
@@ -57,8 +54,8 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
     private const string REVOCATION_COMMAND = 'command';
     private const string REVOCATION_LEAK = 'leak';
     private const string REVOCATION_REUSE = 'reuse';
-    private const string HOST_FAILURE_RESOLVE = 'resolve';
-    private const string HOST_FAILURE_AUTO_DISCONNECT = 'autoDisconnect';
+    private const string RULE_FAILURE_RESOLVE = 'resolve';
+    private const string RULE_FAILURE_AUTO_DISCONNECT = 'autoDisconnect';
     private const string LEAK_SOURCE = 'example-paste';
 
     protected function tearDown(): void
@@ -98,7 +95,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         ));
 
         self::assertSame([], $this->findAlerts($connection));
-        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertEventDispatcher::LOG_MESSAGE_ESCALATED);
+        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED);
     }
 
     /**
@@ -139,8 +136,8 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
             [['metric' => $expectedRule, 'observed' => 1, 'baseline' => null, 'threshold' => 1]],
             $evidence['comparisons'],
         );
-        self::assertCount(1, $this->getRecordedEvents(ApiAlertEscalatedEvent::class));
-        $this->assertWarningLoggedOnce(ApiAlertEventDispatcher::LOG_MESSAGE_ESCALATED, [
+        self::assertSame([$alerts[0]->getId()], $this->getAlertNotifier()->createdAlertIds);
+        $this->assertWarningLoggedOnce(ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED, [
             ...$this->createAlertLogContext(
                 alertId: $alerts[0]->getId(),
                 connection: $connection,
@@ -262,22 +259,22 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         $this->assertLoggedMessageCount(1, Level::Error, ApiAlertRevocationFacade::LOG_MESSAGE_REVOCATION_RULE_FAILED);
     }
 
-    #[DataProvider('failingHostListenerDataProvider')]
-    public function testHostListenerErrorDoesNotFailTheRevocation(string $revocation, ApiAlertResolution $expectedResolution): void
+    #[DataProvider('failingRevocationRuleDataProvider')]
+    public function testFailingRevocationRuleDoesNotFailTheRevocation(string $revocation, ApiAlertResolution $expectedResolution): void
     {
         $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;
         $connection = $personalAccessToken->getMcpConnection();
         $otherAlertId = $this->createAlert(connection: $connection, rule: TestNewCountryRule::CODE)->getId();
-        self::getContainer()->get(FailingMcpConnectionRevokedListener::class)->arm();
+        self::getContainer()->get(TestRevocationRule::class)->failOnce();
 
-        if (StringHelper::isSame($revocation, self::HOST_FAILURE_RESOLVE)) {
+        if (StringHelper::isSame($revocation, self::RULE_FAILURE_RESOLVE)) {
             $alert = $this->createAlert(connection: $connection);
             $dto = new ApiAlertResolveDto();
             $dto->resolution = ApiAlertResolution::Disconnected;
             $dto->lockingVersion = $alert->getLockingVersion();
             self::getContainer()->get(ApiAlertFacade::class)->resolve(alert: $alert, dto: $dto, by: $this->getUser(UserFixtures::SUPER_ADMIN_ID));
         }
-        if (StringHelper::isSame($revocation, self::HOST_FAILURE_AUTO_DISCONNECT)) {
+        if (StringHelper::isSame($revocation, self::RULE_FAILURE_AUTO_DISCONNECT)) {
             $this->createRuleSetting(autoDisconnect: true);
             $hour = $this->createWindowHour();
             $this->getEntityManager()->clear();
@@ -295,18 +292,18 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         ));
         $otherAlert = array_find($this->findAlerts($connection), static fn (AbstractApiAlert $alert): bool => $otherAlertId === $alert->getId());
         self::assertSame(ApiAlertStatus::Resolved, $otherAlert?->getStatus());
-        $this->assertLoggedMessageCount(1, Level::Error, McpConnectionEventFacade::LOG_MESSAGE_LISTENER_FAILED);
-        self::assertSame([], $this->getRecordedEvents(ApiAlertEscalatedEvent::class));
+        $this->assertLoggedMessageCount(1, Level::Error, ApiAlertRevocationFacade::LOG_MESSAGE_REVOCATION_RULE_FAILED);
+        self::assertSame([], $this->getAlertNotifier()->createdAlertIds);
     }
 
     /**
      * @return iterable<string, array{revocation: string, expectedResolution: ApiAlertResolution}>
      */
-    public static function failingHostListenerDataProvider(): iterable
+    public static function failingRevocationRuleDataProvider(): iterable
     {
-        yield 'resolved as disconnected' => ['revocation' => self::HOST_FAILURE_RESOLVE, 'expectedResolution' => ApiAlertResolution::Disconnected];
+        yield 'resolved as disconnected' => ['revocation' => self::RULE_FAILURE_RESOLVE, 'expectedResolution' => ApiAlertResolution::Disconnected];
         yield 'disconnected automatically' => [
-            'revocation' => self::HOST_FAILURE_AUTO_DISCONNECT,
+            'revocation' => self::RULE_FAILURE_AUTO_DISCONNECT,
             'expectedResolution' => ApiAlertResolution::AutoDisconnected,
         ];
     }

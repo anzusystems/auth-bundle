@@ -15,6 +15,7 @@ use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthentica
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
+use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\CommonBundle\Log\RateLimiter\ApiLogRecordLimiter;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
@@ -29,7 +30,9 @@ use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPassport;
@@ -100,6 +103,11 @@ final class PersonalAccessTokenAuthenticatorTest extends TestCase
             tokenUtil: $tokenUtil,
             failureLogChecker: new McpTokenFailureLogChecker(new ApiLogRecordLimiter()),
             logger: new NullLogger(),
+            apiLogCollector: new ApiLogCollector(
+                messageBus: $this->createStub(MessageBusInterface::class),
+                requestStack: new RequestStack(),
+                enabled: false,
+            ),
         );
         $this->storedToken = null;
     }

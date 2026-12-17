@@ -13,11 +13,9 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
-use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
-use AnzuSystems\AuthBundle\Tests\Data\Event\RecordingEventListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -147,10 +145,6 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
                 $records,
             ),
         );
-        $events = self::getContainer()->get(RecordingEventListener::class)->getEvents(McpConnectionRevokedEvent::class);
-        self::assertCount(1, $events);
-        self::assertSame($operation, $events[0]->revocation->operation);
-        self::assertNull($events[0]->revocation->byUserId);
     }
 
     private function createGrant(int $userId): AbstractMcpOAuthGrant

@@ -17,9 +17,6 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthUsedRefreshTokenDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthUsedRefreshTokenStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
-use AnzuSystems\AuthBundle\Event\ApiAlertEscalatedEvent;
-use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
-use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
@@ -391,23 +388,16 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             [[ApiLogConnectionOperation::ReuseRevoked->value, null, $this->createCredentialRecord($connection), UserFixtures::TOKEN_MANAGER_ID]],
             $this->getConnectionRecords(),
         );
-        $revokedEvents = $this->getRecordedEvents(McpConnectionRevokedEvent::class);
-        self::assertCount(1, $revokedEvents);
-        self::assertSame(ApiLogConnectionOperation::ReuseRevoked, $revokedEvents[0]->revocation->operation);
         $alert = $this->findAlert($connection);
         self::assertSame(TestRevocationRule::CODE, $alert->getRule());
         self::assertSame(ApiAlertStatus::Resolved, $alert->getStatus());
         self::assertSame(ApiAlertResolution::AutoDisconnected, $alert->getResolution());
         self::assertNotNull($alert->getOwnerNotifiedAt());
         self::assertSame(UserFixtures::TOKEN_MANAGER_ID, $alert->getCreatedBy()->getId());
-        self::assertSame([$alert->getId()], array_map(
-            static fn (ApiAlertEscalatedEvent $event): ?int => $event->alert->getId(),
-            $this->getRecordedEvents(ApiAlertEscalatedEvent::class),
-        ));
-        self::assertSame([[$alert->getId(), true]], array_map(
-            static fn (ApiAlertOwnerNotifiedEvent $event): array => [$event->alert->getId(), $event->connectionRevoked],
-            $this->getRecordedEvents(ApiAlertOwnerNotifiedEvent::class),
-        ));
+        $notifier = $this->getAlertNotifier();
+        self::assertSame([$alert->getId()], $notifier->createdAlertIds);
+        self::assertSame([$alert->getId()], $notifier->connectionRevokedAlertIds);
+        self::assertSame([], $notifier->ownerWarningAlertIds);
 
         $stampedRevokedAt = new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO);
         $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => $stampedRevokedAt]);

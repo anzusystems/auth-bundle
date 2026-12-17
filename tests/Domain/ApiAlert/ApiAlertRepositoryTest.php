@@ -9,6 +9,9 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\AbstractApiAlertFilterDto;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertFilterDto;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertMyFilterDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
@@ -17,17 +20,15 @@ use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
-use AnzuSystems\CommonBundle\ApiFilter\ApiParams;
+use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Helper\CollectionHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\Contracts\AnzuApp;
+use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
-use Throwable;
 
 final class ApiAlertRepositoryTest extends AbstractKernelTestCase
 {
@@ -39,6 +40,7 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     private const string ALERT_SECOND = 'second';
     private const string ALERT_THIRD = 'third';
     private const string ALERT_FOURTH = 'fourth';
+    private const string QUERY_DATE_FORMAT = 'Y-m-d\TH:i:s.u\Z';
     private const array ORDER_BY_ID = [
         'order' => [
             'id' => 'asc',
@@ -46,15 +48,15 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     ];
 
     /**
-     * @param array<string, array<string, string>> $query
+     * @param array<string, mixed> $query
      * @param list<string> $expectedAlerts
      */
-    #[DataProvider('apiParamsDataProvider')]
-    public function testFindByApiParams(array $query, array $expectedAlerts): void
+    #[DataProvider('filterDataProvider')]
+    public function testFindByFilter(array $query, array $expectedAlerts): void
     {
         $alertIds = $this->createListedAlerts();
 
-        $list = $this->getRepository()->findByApiParams($this->createApiParams($query));
+        $list = $this->getRepository()->findByFilter($this->deserialize(query: $query, filterClass: ApiAlertFilterDto::class));
 
         self::assertSame(
             array_map(static fn (string $alert): int => $alertIds[$alert], $expectedAlerts),
@@ -64,54 +66,69 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     }
 
     /**
-     * @return iterable<string, array{query: array<string, array<string, string>>, expectedAlerts: list<string>}>
+     * @return iterable<string, array{query: array<string, mixed>, expectedAlerts: list<string>}>
      */
-    public static function apiParamsDataProvider(): iterable
+    public static function filterDataProvider(): iterable
     {
-        yield 'status' => [
-            'query' => [
-                'filter_eq' => [
-                    'status' => ApiAlertStatus::Open->value,
-                ],
-                ...self::ORDER_BY_ID,
-            ],
+        yield 'without parameters, last seen first' => [
+            'query' => [],
+            'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
+        ];
+        yield 'open alerts' => [
+            'query' => ['states' => 'open,ownerConfirmed', ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'severities' => [
-            'query' => ['filter_in' => ['severity' => 'high,low'], ...self::ORDER_BY_ID],
+            'query' => ['severities' => 'high,low', ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'rule' => [
-            'query' => ['filter_eq' => ['rule' => TestCallVolumeRule::CODE], ...self::ORDER_BY_ID],
+            'query' => ['rule' => TestCallVolumeRule::CODE, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_FOURTH],
         ];
         yield 'channel' => [
-            'query' => ['filter_eq' => ['channel' => ApiLogChannel::Mcp->value], ...self::ORDER_BY_ID],
+            'query' => ['channel' => ApiLogChannel::Mcp->value, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'credential type' => [
-            'query' => ['filter_eq' => ['credentialType' => 'oauth'], ...self::ORDER_BY_ID],
+            'query' => ['credentialType' => 'oauth', ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_THIRD],
         ];
         yield 'credential name' => [
-            'query' => ['filter_eq' => ['credentialName' => self::BETA_NAME], ...self::ORDER_BY_ID],
+            'query' => ['credentialName' => self::BETA_NAME, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_THIRD],
         ];
         yield 'user' => [
-            'query' => ['filter_eq' => ['user' => (string) UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID], ...self::ORDER_BY_ID],
+            'query' => ['userId' => (string) UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'last seen range' => [
             'query' => [
-                'filter_gte' => ['lastSeenAt' => new DateTimeImmutable('-3 days')->format(DATE_ATOM)],
-                'filter_lte' => ['lastSeenAt' => new DateTimeImmutable('+1 minute')->format(DATE_ATOM)],
+                'lastSeenAtFrom' => new DateTimeImmutable('-3 days')->format(self::QUERY_DATE_FORMAT),
+                'lastSeenAtTo' => new DateTimeImmutable('+1 minute')->format(self::QUERY_DATE_FORMAT),
                 ...self::ORDER_BY_ID,
             ],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND],
         ];
+        yield 'last seen from' => [
+            'query' => ['lastSeenAtFrom' => new DateTimeImmutable('-15 days')->format(self::QUERY_DATE_FORMAT), ...self::ORDER_BY_ID],
+            'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND, self::ALERT_THIRD],
+        ];
+        yield 'last seen to' => [
+            'query' => ['lastSeenAtTo' => new DateTimeImmutable('-1 day')->format(self::QUERY_DATE_FORMAT), ...self::ORDER_BY_ID],
+            'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
+        ];
         yield 'severity, high first' => [
             'query' => ['order' => ['severity' => 'desc', 'id' => 'asc']],
             'expectedAlerts' => [self::ALERT_THIRD, self::ALERT_FOURTH, self::ALERT_FIRST, self::ALERT_SECOND],
+        ];
+        yield 'severity, low first in upper case' => [
+            'query' => ['order' => ['severity' => 'ASC', 'id' => 'ASC']],
+            'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_FIRST, self::ALERT_THIRD, self::ALERT_FOURTH],
+        ];
+        yield 'last seen, oldest first' => [
+            'query' => ['order' => ['lastSeenAt' => 'asc']],
+            'expectedAlerts' => [self::ALERT_FOURTH, self::ALERT_THIRD, self::ALERT_SECOND, self::ALERT_FIRST],
         ];
         yield 'id descending' => [
             'query' => ['order' => ['id' => 'desc']],
@@ -119,40 +136,43 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
         ];
     }
 
-    /**
-     * @param array<string, array<string, string>> $query
-     */
-    #[DataProvider('refusedApiParamsDataProvider')]
-    public function testFindByApiParamsIsRefused(array $query): void
+    public function testFindByFilterCountsEveryPage(): void
     {
-        $repository = $this->getRepository();
-        $apiParams = $this->createApiParams($query);
+        $alertIds = $this->createListedAlerts();
 
-        foreach ([$repository->findByApiParams(...), $repository->findByApiParamsWithInfiniteListing(...)] as $find) {
-            try {
-                $find($apiParams);
-                self::fail('The API params must be refused.');
-            } catch (Throwable $exception) {
-                self::assertInstanceOf(BadRequestHttpException::class, $exception);
-            }
-        }
+        $list = $this->getRepository()->findByFilter($this->deserialize(
+            query: ['limit' => '2', 'offset' => '1', ...self::ORDER_BY_ID],
+            filterClass: ApiAlertFilterDto::class,
+        ));
+
+        self::assertSame(
+            [$alertIds[self::ALERT_SECOND], $alertIds[self::ALERT_THIRD]],
+            CollectionHelper::traversableToIds(new ArrayCollection($list->getData())),
+        );
+        self::assertSame(4, $list->getTotalCount());
     }
 
     /**
-     * @return iterable<string, array{query: array<string, array<string, string>>}>
+     * @param array<string, string> $order
      */
-    public static function refusedApiParamsDataProvider(): iterable
+    #[DataProvider('invalidOrderDataProvider')]
+    public function testFindByFilterRejectsAnInvalidOrder(array $order): void
     {
-        yield 'unknown filter' => ['query' => ['filter_eq' => ['note' => 'example']]];
-        yield 'unknown order' => ['query' => ['order' => ['note' => 'asc']]];
-        yield 'removed owner confirmation filter' => ['query' => ['filter_eq' => ['ownerConfirmed' => 'true']]];
-        yield 'unknown state' => ['query' => ['filter_eq' => ['state' => 'closed']]];
-        yield 'unknown state in a list' => ['query' => ['filter_in' => ['state' => 'open,closed']]];
-        yield 'state with another variant' => ['query' => ['filter_neq' => ['state' => 'open']]];
-        yield 'state filtered twice' => ['query' => ['filter_eq' => ['state' => 'open'], 'filter_in' => ['state' => 'open,ok']]];
-        yield 'unknown order direction' => ['query' => ['order' => ['severity' => 'sideways']]];
-        yield 'unknown status' => ['query' => ['filter_eq' => ['status' => 'closed']]];
-        yield 'last seen that is no date' => ['query' => ['filter_gte' => ['lastSeenAt' => 'yesterday-ish']]];
+        $filter = new ApiAlertFilterDto();
+        $filter->order = $order;
+
+        $this->expectException(ValidationException::class);
+
+        $this->getRepository()->findByFilter($filter);
+    }
+
+    /**
+     * @return iterable<string, array{order: array<string, string>}>
+     */
+    public static function invalidOrderDataProvider(): iterable
+    {
+        yield 'unknown field' => ['order' => ['note' => 'asc']];
+        yield 'unknown direction' => ['order' => ['id' => 'sideways']];
     }
 
     public function testFindAllVisibleToOwner(): void
@@ -167,14 +187,14 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
         $this->createNotifiedAlert($connection, sprintf('-%d days', AbstractApiAlert::OWNER_VISIBLE_DAYS + 1));
         $this->createNotifiedAlert(connection: $otherConnection, lastSeenAtOffset: '-1 minute', userId: UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
 
-        $list = $this->getRepository()->findAllVisibleToOwner(owner: $this->getUser(UserFixtures::TOKEN_MANAGER_ID), apiParams: $this->createApiParams([]));
+        $list = $this->getRepository()->findAllVisibleToOwner(owner: $this->getUser(UserFixtures::TOKEN_MANAGER_ID), filter: new ApiAlertMyFilterDto());
 
         self::assertSame(array_slice($visibleIds, 0, AbstractApiAlert::OWNER_LIST_LIMIT), CollectionHelper::traversableToIds(new ArrayCollection($list->getData())));
         self::assertSame(AbstractApiAlert::OWNER_LIST_LIMIT, $list->getTotalCount());
     }
 
     /**
-     * @param array<string, array<string, string>> $query
+     * @param array<string, mixed> $query
      * @param list<ApiAlertState> $expectedStates
      */
     #[DataProvider('stateDataProvider')]
@@ -182,11 +202,13 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     {
         $this->createAlertOfEveryState();
         $repository = $this->getRepository();
-        $apiParams = $this->createApiParams($query);
 
         foreach ([
-            $repository->findByApiParams($apiParams),
-            $repository->findAllVisibleToOwner(owner: $this->getUser(UserFixtures::TOKEN_MANAGER_ID), apiParams: $apiParams),
+            $repository->findByFilter($this->deserialize(query: $query, filterClass: ApiAlertFilterDto::class)),
+            $repository->findAllVisibleToOwner(
+                owner: $this->getUser(UserFixtures::TOKEN_MANAGER_ID),
+                filter: $this->deserialize(query: $query, filterClass: ApiAlertMyFilterDto::class),
+            ),
         ] as $list) {
             self::assertSame(
                 $expectedStates,
@@ -196,7 +218,7 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     }
 
     /**
-     * @return iterable<string, array{query: array<string, array<string, string>>, expectedStates: list<ApiAlertState>}>
+     * @return iterable<string, array{query: array<string, mixed>, expectedStates: list<ApiAlertState>}>
      */
     public static function stateDataProvider(): iterable
     {
@@ -206,44 +228,22 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
         ];
         foreach (ApiAlertState::cases() as $state) {
             yield 'state ' . $state->value => [
-                'query' => ['filter_eq' => ['state' => $state->value], ...self::ORDER_BY_ID],
+                'query' => ['states' => $state->value, ...self::ORDER_BY_ID],
                 'expectedStates' => [$state],
             ];
         }
         yield 'open and confirmed by the owner' => [
-            'query' => ['filter_in' => ['state' => 'open,ownerConfirmed'], ...self::ORDER_BY_ID],
+            'query' => ['states' => 'open,ownerConfirmed', ...self::ORDER_BY_ID],
             'expectedStates' => [ApiAlertState::Open, ApiAlertState::OwnerConfirmed],
         ];
         yield 'disconnected by anyone' => [
-            'query' => ['filter_in' => ['state' => 'autoDisconnected,disconnected'], ...self::ORDER_BY_ID],
+            'query' => ['states' => 'autoDisconnected,disconnected', ...self::ORDER_BY_ID],
             'expectedStates' => [ApiAlertState::Disconnected, ApiAlertState::AutoDisconnected],
         ];
         yield 'open and resolved' => [
-            'query' => ['filter_in' => ['state' => 'ok,open'], ...self::ORDER_BY_ID],
+            'query' => ['states' => 'ok,open', ...self::ORDER_BY_ID],
             'expectedStates' => [ApiAlertState::Open, ApiAlertState::Ok],
         ];
-    }
-
-    /**
-     * @param array<string, array<string, string>> $query
-     */
-    #[DataProvider('refusedOwnerApiParamsDataProvider')]
-    public function testFindAllVisibleToOwnerIsRefused(array $query): void
-    {
-        $this->expectException(BadRequestHttpException::class);
-
-        $this->getRepository()->findAllVisibleToOwner(owner: $this->getUser(UserFixtures::TOKEN_MANAGER_ID), apiParams: $this->createApiParams($query));
-    }
-
-    /**
-     * @return iterable<string, array{query: array<string, array<string, string>>}>
-     */
-    public static function refusedOwnerApiParamsDataProvider(): iterable
-    {
-        yield 'another filter' => ['query' => ['filter_eq' => ['status' => ApiAlertStatus::Open->value]]];
-        yield 'unknown state' => ['query' => ['filter_eq' => ['state' => 'closed']]];
-        yield 'state with another variant' => ['query' => ['filter_notIn' => ['state' => 'open']]];
-        yield 'state filtered twice' => ['query' => ['filter_eq' => ['state' => 'open'], 'filter_in' => ['state' => 'open,ok']]];
     }
 
     public function testCountOpenBySeverity(): void
@@ -341,14 +341,19 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     }
 
     /**
-     * @param array<string, array<string, string>> $query
+     * @template T of AbstractApiAlertFilterDto
+     *
+     * @param array<string, mixed> $query
+     * @param class-string<T> $filterClass
+     *
+     * @return T
      */
-    private function createApiParams(array $query): ApiParams
+    private function deserialize(array $query, string $filterClass): AbstractApiAlertFilterDto
     {
-        return new ApiParams()
-            ->setFromRequest(Request::create(uri: '/', parameters: $query))
-            ->setBigTable(false)
-        ;
+        $filter = self::getContainer()->get(Serializer::class)->fromArray($query, $filterClass);
+        self::assertInstanceOf($filterClass, $filter);
+
+        return $filter;
     }
 
     private function getRepository(): ApiAlertRepository

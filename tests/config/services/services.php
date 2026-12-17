@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
+use AnzuSystems\AuthBundle\Contracts\ApiAlertNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
 use AnzuSystems\AuthBundle\Tests\AnzuTestKernel;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\RecordingApiAlertNotifier;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Controller\McpEndpointController;
 use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
-use AnzuSystems\AuthBundle\Tests\Data\Event\FailingMcpConnectionRevokedListener;
-use AnzuSystems\AuthBundle\Tests\Data\Event\RecordingEventListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\GithubSecretScanningMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
@@ -117,8 +117,6 @@ return static function (ContainerConfigurator $configurator): void {
         TestNewCountryRule::class,
         TestRevocationRule::class,
         TestLeakRevocationRule::class,
-        RecordingEventListener::class,
-        FailingMcpConnectionRevokedListener::class,
         FailingFlushListener::class,
     ] as $serviceClass) {
         $services->set($serviceClass)
@@ -140,6 +138,12 @@ return static function (ContainerConfigurator $configurator): void {
         ->public()
     ;
     $services->alias(McpOAuthGrantNotifierInterface::class, RecordingMcpOAuthGrantNotifier::class);
+
+    $services->set(RecordingApiAlertNotifier::class)
+        ->autoconfigure()
+        ->public()
+    ;
+    $services->alias(ApiAlertNotifierInterface::class, RecordingApiAlertNotifier::class);
 
     $services->set(McpEndpointController::class)
         ->autowire()

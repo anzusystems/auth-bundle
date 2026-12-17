@@ -4,19 +4,19 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Facade;
 
+use AnzuSystems\AuthBundle\Contracts\ApiAlertNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRevocationRuleInterface;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Dispatcher\ApiAlertEventDispatcher;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
-use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -41,7 +41,8 @@ final readonly class ApiAlertRevocationFacade
         private ApiAlertRepository $alertRepository,
         private ApiAlertManager $alertManager,
         private ApiAlertFactory $alertFactory,
-        private ApiAlertEventDispatcher $eventDispatcher,
+        private ApiAlertNotificationFacade $notificationFacade,
+        private ApiAlertNotifierInterface $notifier,
         private EntityManagerInterface $entityManager,
         private LoggerInterface $logger,
         private string $userEntityClass,
@@ -93,10 +94,10 @@ final readonly class ApiAlertRevocationFacade
             revocation: $revocation,
         ));
         if ($alert->getSeverity()->is(ApiAlertSeverity::High)) {
-            $this->eventDispatcher->dispatchEscalated(alert: $alert, leak: $revocation->leak);
+            $this->notificationFacade->notifyEscalated(alert: $alert, leak: $revocation->leak);
         }
         if ($config->ownerNotify) {
-            $this->eventDispatcher->dispatch(new ApiAlertOwnerNotifiedEvent(alert: $alert, connectionRevoked: true));
+            $this->notifier->notifyConnectionRevoked($alert);
         }
     }
 

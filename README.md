@@ -1,7 +1,7 @@
 AnzuSystems Auth Bundle by Petit Press a.s. (www.sme.sk)
 =====
 
-Provides authorization functionality among Anzusystems' projects.
+Provides authentication, MCP credentials (OAuth, personal access tokens) and API alerts among Anzusystems' projects.
 
 ---
 
@@ -419,7 +419,7 @@ a personal access token, or the refresh token or latest access token of a connec
 revoked, not expired and verifies with its secret. The latest access token still counts after it expired, while its
 connection is active. A previous refresh token, an unknown or foreign token and a token of a revoked connection change
 nothing, and the answer is the same, so a report tells nothing about a token. A revoked connection is recorded as
-`leakRevoked` (see *Logs and monitoring*) and dispatches `McpConnectionRevokedEvent` with the leak.
+`leakRevoked` (see *Logs and monitoring*) and, with `api_alert` enabled, goes with the leak to the alert engine.
 
 `POST /api/mcp/leaked-tokens` takes a JSON object of at most `McpLeakedTokenReport::PUBLIC_CONTENT_MAX_BYTES`
 (8 192) bytes:
@@ -513,9 +513,10 @@ token. The classes that write these logs are `PersonalAccessTokenAuthenticator`,
 
 The bundle also writes records to the API log of common-bundle (`ApiLogCollector`):
 
-* `authFailure` for a refused token, with `failureReason`, `tokenKind`, and the connection and user when the token
-  belongs to a known connection. The entry point of `McpOAuthAccessTokenAuthenticator` records a request without a
-  bearer token (`missingToken`) and with a bearer token of no accepted kind (`malformedToken`).
+* `authFailure` for a refused token, written by `onAuthenticationFailure()` of the authenticator, with
+  `failureReason`, `tokenKind`, and the connection and user when the token belongs to a known connection. The entry
+  point of `McpOAuthAccessTokenAuthenticator` records a request without a bearer token (`missingToken`) and with a
+  bearer token of no accepted kind (`malformedToken`).
 * `connection` when a connection is created (`created`) or revoked (`revoked` with `byUserId`, `reuseRevoked`,
   `leakRevoked` with `origin`, `source`, `url` and `tokenKind`, `autoRevoked` with `rule` and `alertId`). An already
   revoked connection records nothing. The API log cuts the texts in `params` to `ApiLog::PARAMS_TEXT_MAX_LENGTH`
@@ -602,12 +603,11 @@ right after it is stored, so `notifyCreated()` must not throw. The daily `anzu:m
 skipped, it ends unused before that. The final-notice windows of consecutive runs overlap, so the implementation must
 be idempotent per (connection, daysRemaining) pair.
 
-`McpConnectionRevokedEvent` is dispatched after every stored revocation of a personal access token or a connection.
-Its `McpConnectionRevocation` holds the connection, the owner id, the operation (`revoked`, `reuseRevoked`,
-`leakRevoked`, `autoRevoked`), the id of the user who revoked it and the leak. An already revoked connection dispatches
-nothing. An exception of a listener is logged (`McpConnectionEventFacade::LOG_MESSAGE_LISTENER_FAILED`) and the
-revocation stays stored. The listener of the alert engine runs with priority 10, before the listeners of the host
-application.
+With `api_alert` enabled, every stored revocation of a personal access token or a connection goes to the alert engine
+(`ApiAlertRevocationFacade::process()`). Its `McpConnectionRevocation` holds the connection, the owner id, the
+operation (`revoked`, `reuseRevoked`, `leakRevoked`, `autoRevoked`), the id of the user who revoked it and the leak. A
+connection that was already revoked is not passed on. The engine logs its own errors, so the revocation stays stored
+and its caller gets no exception.
 
 `PersonalAccessTokenFacade::revoke($token, $cause)` and `McpOAuthGrantFacade::revoke($grant, $cause)` revoke with a
 `McpConnectionRevocationCause`, which sets the operation and the parameters of the API log record:
@@ -625,7 +625,8 @@ Requirements:
 
 * the `personal_access_token` section;
 * the hourly API usage summary of common-bundle (`anzu_systems_common.api_log.usage_hourly_entity_class`) and its
-  command `anzu:api-usage:process` in the cron of the host. The engine runs after every recompute of the last hours.
+  command `anzu:api-usage:process` in the cron of the host. `ApiAlertDetectionFacade` is the
+  `ApiUsageAnomalyDetectorInterface` of common-bundle, so the engine runs after every recompute of the last hours.
 
 ### Configuration
 
@@ -820,7 +821,8 @@ personal access token or a loopback redirect URI, `hosted` for another one, null
 it is still learning (younger than `learning_days`), its window hours, its history hours (`ApiUsageConnectionHour` of
 common-bundle) and the countries, networks and user agent families it used before the window. Other connections of the same client count only through
 `countClientConnectionsByAsn()`. The history is cached per connection in `history_cache_pool`; after each batch the
-engine renews the lock of the usage processing of common-bundle and stops the channel when another process took it over.
+engine renews the lock of the usage processing of common-bundle (`ApiUsageProcessLock::renew()`) and stops the channel
+when another process took it over.
 
 `ApiAlertConnectionActivity` also does the computations rules share:
 
@@ -857,29 +859,32 @@ The read-only field `state` (`ApiAlertState`) sums this up for the admin: `ok`, 
 for a resolved alert (its resolution), `ownerConfirmed` for an open alert the owner confirmed, and `open` for another
 open alert. It is derived from `resolution` and `ownerConfirmedAt`, not stored.
 
-### Events
+### Notifier
 
-| Event | When | Carries |
-|---|---|---|
-| `ApiAlertEscalatedEvent` | an alert becomes `high`, or its automatic disconnect failed | the alert |
-| `ApiAlertAutoDisconnectedEvent` | the engine revoked the connection of an alert | the alert |
-| `ApiAlertOwnerNotifiedEvent` | the owner is to be told about an alert, once per alert | the alert, `connectionRevoked` |
-| `ApiAlertRuleSettingChangedEvent` | an admin changed the setting of a rule | the setting, the changes, the user |
+`ApiAlertNotifierInterface` (`NoopApiAlertNotifier` by default, alias your own implementation) is called after the
+alert or the rule setting is stored:
 
-`ApiAlertRuleSettingChangedEvent` carries `setting`, `changedBy` and `changes`, a list of `ApiAlertRuleChange` with
-`name` (a parameter, `ownerNotify` or `autoDisconnect`), `old` and `new` (`int` for a parameter, `bool` for a switch),
-only for the values that changed.
+| Method | When |
+|---|---|
+| `notifyCreated($alert)` | an alert becomes `high`, or its automatic disconnect failed |
+| `notifyAutoDisconnected($alert)` | the engine revoked the connection of an alert |
+| `notifyConnectionRevoked($alert)` | the owner is to be told that the connection was revoked: an automatic disconnect, or an alert of a revocation rule with `ownerNotify` |
+| `notifyOwnerWarning($alert)` | the owner is to be told about an open alert of a window rule with `ownerNotify`, once per alert |
+| `notifyRuleChanged($setting, $changes, $changedBy)` | an admin changed the setting of a rule |
 
-Each event is dispatched at most once, and the engine does not repeat a lost one. An exception of a listener is logged
-(`ApiAlertEventDispatcher::LOG_MESSAGE_LISTENER_FAILED`) and the engine continues, so a listener that sends mail must
-not depend on a later retry.
+`$changes` is a list of `ApiAlertRuleChange` with `name` (a parameter, `ownerNotify` or `autoDisconnect`), `old` and
+`new` (`int` for a parameter, `bool` for a switch), only for the values that changed.
 
-`ApiAlertEventDispatcher` logs a warning with every `ApiAlertEscalatedEvent`, `API alert escalated.`
-(`ApiAlertEventDispatcher::LOG_MESSAGE_ESCALATED`), and with every `ApiAlertAutoDisconnectedEvent`,
-`API alert disconnected its connection automatically.` (`ApiAlertEventDispatcher::LOG_MESSAGE_AUTO_DISCONNECTED`).
+Each method is called at most once per change, and the engine does not repeat a lost call. The implementation must not
+throw: the engine logs an exception as a failed finding or revocation rule, and `ApiAlertRuleFacade::update()` passes
+it to its caller after the setting is stored.
+
+`ApiAlertNotificationFacade` logs a warning before every `notifyCreated()`, `API alert escalated.`
+(`ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED`), and before every `notifyAutoDisconnected()`,
+`API alert disconnected its connection automatically.` (`ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECTED`).
 Both carry `alertId`, `rule`, `severity`, `credentialType` and `credentialId`; the alert of a revocation rule after a
-leak also `origin`, `tokenKind`, `source` and `url` of the leak. A host can send the logs of `ApiAlertEventDispatcher`
-to its own channel.
+leak also `origin`, `tokenKind`, `source` and `url` of the leak. A host can send the logs of
+`ApiAlertNotificationFacade` to its own channel.
 
 ### Admin API of the host
 
@@ -888,18 +893,32 @@ they check no permissions, and the acting user is an argument.
 
 | Service | Method | Errors |
 |---|---|---|
-| `ApiAlertRepository` | `findByApiParams()`, `findByApiParamsWithInfiniteListing()` | 400 for a filter or order outside the allowed ones |
-| `ApiAlertRepository` | `findAllVisibleToOwner($owner, $apiParams)`: up to 20 alerts the owner was notified about in 30 days | 400 for another filter than `state` |
+| `ApiAlertRepository` | `findByFilter($filter)` with an `ApiAlertFilterDto`: a page of alerts with `totalCount` | |
+| `ApiAlertRepository` | `findAllVisibleToOwner($owner, $filter)` with an `ApiAlertMyFilterDto`: up to 20 alerts the owner was notified about in 30 days, the latest seen first | |
 | `ApiAlertRepository` | `countOpenBySeverity($channel)` | |
 | `ApiAlertFacade` | `resolve($alert, $dto, $by)` | 422 `api_alert_not_open` (`status`), `entity_changed_meantime` (`lockingVersion`); 503 when the connection cannot be revoked |
 | `ApiAlertFacade` | `confirmByOwner($alert, $dto, $user)` | 404 when the user is not the notified owner; 422 as above |
 | `ApiAlertRuleFacade` | `listRules($channel)`: rules with their settings and `counts` of the last `counts.days` (30) days | |
 | `ApiAlertRuleFacade` | `update($channel, $code, $dto, $by)` | 404 for an unknown rule; 422 `api_alert_rule_not_editable` (`rule`), `error_field_invalid`, `error_field_range_min`, `error_field_range_max` (`params.<name>`, `ownerNotify`, `autoDisconnect`), `entity_changed_meantime` (`lockingVersion`) |
 
-The list filters `status`, `state`, `severity`, `rule`, `channel`, `credentialType`, `credentialName`, `user` and
-`lastSeenAt`, and orders by `lastSeenAt`, `severity` or `id`. `state` takes `filter_eq[state]=open` or
-`filter_in[state]=open,ownerConfirmed`, once per request; the list of the owner takes only this filter and keeps its
-own order and limit. Another field or an invalid value answers 400.
+The filters of both lists are request DTOs in `Domain\ApiAlert\Model\Filter`, and each property is a query parameter.
+The host fills them with `#[SerializeParam]`; `findByFilter()` validates the filter. A list parameter takes
+comma-separated values, an unknown parameter is ignored, and an invalid value answers 422.
+
+| Parameter | `ApiAlertFilterDto` | `ApiAlertMyFilterDto` |
+|---|---|---|
+| `states` | `ApiAlertState` values, none for every state; the open alerts are `states=open,ownerConfirmed` | the same |
+| `severities` | `ApiAlertSeverity` values | |
+| `rule`, `credentialName` | text | |
+| `channel` | `ApiLogChannel` | |
+| `credentialType` | `McpAuthMethod` | |
+| `userId` | id of the owner | |
+| `lastSeenAtFrom`, `lastSeenAtTo` | date and time, both included | |
+| `limit` | 1 to 100, default 20 | |
+| `offset` | 0 or more, default 0 | |
+| `order` | `order[<field>]=asc` or `desc` in any case, a field of `ApiAlertOrder`: `lastSeenAt`, `severity` (`desc` puts `high` first) or `id`; default `order[lastSeenAt]=desc` | |
+
+The list of the owner keeps its own order and limit.
 
 ### Deleting a user
 

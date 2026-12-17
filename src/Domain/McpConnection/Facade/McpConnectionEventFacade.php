@@ -4,24 +4,18 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\McpConnection\Facade;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
-use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
-use Psr\Log\LoggerInterface;
-use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
-use Throwable;
 
 final readonly class McpConnectionEventFacade
 {
-    public const string LOG_MESSAGE_LISTENER_FAILED = 'MCP connection revoked event listener failed.';
-
     public function __construct(
         private ApiLogCollector $apiLogCollector,
-        private EventDispatcherInterface $eventDispatcher,
-        private LoggerInterface $logger,
+        private ?ApiAlertRevocationFacade $alertRevocationFacade = null,
     ) {
     }
 
@@ -36,30 +30,18 @@ final readonly class McpConnectionEventFacade
 
     public function recordRevoked(McpConnection $connection, int $userId, McpConnectionRevocationCause $cause): void
     {
-        $revocation = new McpConnectionRevocation(
-            connection: $connection,
-            userId: $userId,
-            operation: $cause->operation,
-            byUserId: $cause->byUserId,
-            leak: $cause->leak,
-        );
         $this->apiLogCollector->recordConnectionEvent(
             connection: $connection,
             userId: $userId,
             operation: $cause->operation,
             params: $cause->toApiLogParams(),
         );
-        try {
-            $this->eventDispatcher->dispatch(new McpConnectionRevokedEvent($revocation));
-        } catch (Throwable $exception) {
-            // The revocation is stored, so a failing listener must not make the caller report it as failed.
-            $this->logger->error(self::LOG_MESSAGE_LISTENER_FAILED, [
-                'operation' => $revocation->operation->value,
-                'credentialType' => $revocation->connection->authMethod->value,
-                'credentialId' => $revocation->connection->id,
-                'userId' => $revocation->userId,
-                'exception' => $exception,
-            ]);
-        }
+        $this->alertRevocationFacade?->process(new McpConnectionRevocation(
+            connection: $connection,
+            userId: $userId,
+            operation: $cause->operation,
+            byUserId: $cause->byUserId,
+            leak: $cause->leak,
+        ));
     }
 }

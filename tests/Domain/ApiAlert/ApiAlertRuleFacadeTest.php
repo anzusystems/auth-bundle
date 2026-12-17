@@ -19,7 +19,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingReposit
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints\ApiAlertRuleUpdateValidValidator;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
-use AnzuSystems\AuthBundle\Event\ApiAlertRuleSettingChangedEvent;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeParam;
@@ -133,15 +132,16 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
         $this->getEntityManager()->clear();
         $stored = $this->getSettingRepository()->findOneByChannelAndRule(ApiLogChannel::Mcp, TestCallVolumeRule::CODE);
         self::assertEquals($expectedParams, $stored?->getParams());
-        $events = $this->getRecordedEvents(ApiAlertRuleSettingChangedEvent::class);
+        $ruleChanges = $this->getAlertNotifier()->ruleChanges;
         if (null === $expectedChanges) {
-            self::assertSame([], $events);
+            self::assertSame([], $ruleChanges);
 
             return;
         }
-        self::assertCount(1, $events);
-        self::assertEquals($expectedChanges, $events[0]->changes);
-        self::assertSame(UserFixtures::SUPER_ADMIN_ID, $events[0]->changedBy->getId());
+        self::assertEquals(
+            [['rule' => TestCallVolumeRule::CODE, 'changes' => $expectedChanges, 'changedById' => UserFixtures::SUPER_ADMIN_ID]],
+            $ruleChanges,
+        );
     }
 
     /**

@@ -12,7 +12,6 @@ use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Model\McpLeakedTokenReport;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Resolver\GithubSecretScanningKeyResolver;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
-use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
@@ -93,12 +92,6 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
             static fn (array $record): mixed => $record[ApiLog::FIELD_PARAMS],
             $this->getLeakRecords(),
         ));
-        $events = $this->getRecordedEvents(McpConnectionRevokedEvent::class);
-        self::assertCount(1, $events);
-        self::assertSame(ApiLogConnectionOperation::LeakRevoked, $events[0]->revocation->operation);
-        self::assertNull($events[0]->revocation->byUserId);
-        self::assertSame(McpLeakedTokenOrigin::Public, $events[0]->revocation->leak?->origin);
-        self::assertSame($expectedKind, $events[0]->revocation->leak->tokenKind);
         $alert = $this->findRevocationAlert($connection);
         self::assertSame(ApiAlertResolution::AutoDisconnected, $alert->getResolution());
         self::assertEquals($expectedLeak, $alert->getEvidence()['leak']);
@@ -133,7 +126,6 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         $this->assertJsonBody(Response::HTTP_ACCEPTED, '{}', $response);
         self::assertSame([], $this->getLeakRecords());
-        self::assertSame([], $this->getRecordedEvents(McpConnectionRevokedEvent::class));
         self::assertSame([], $this->findAlertsOfRevocation($connection));
         self::assertEquals($revokedAt, $this->findRevokedAt($connection));
     }
@@ -243,11 +235,9 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         $this->report(['token' => $result->token]);
         $firstRecords = count($this->getLeakRecords());
-        $firstEvents = count($this->getRecordedEvents(McpConnectionRevokedEvent::class));
         $this->report(['token' => $result->token]);
 
         self::assertSame(1, $firstRecords + count($this->getLeakRecords()));
-        self::assertSame(1, $firstEvents + count($this->getRecordedEvents(McpConnectionRevokedEvent::class)));
         self::assertCount(1, $this->findAlertsOfRevocation($result->personalAccessToken->getMcpConnection()));
     }
 

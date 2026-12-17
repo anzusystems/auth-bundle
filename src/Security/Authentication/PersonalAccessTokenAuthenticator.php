@@ -14,6 +14,7 @@ use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
 use Psr\Log\LoggerInterface;
@@ -38,6 +39,7 @@ final class PersonalAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         private readonly McpTokenUtil $tokenUtil,
         private readonly McpTokenFailureLogChecker $failureLogChecker,
         private readonly LoggerInterface $logger,
+        private readonly ApiLogCollector $apiLogCollector,
     ) {
     }
 
@@ -71,6 +73,8 @@ final class PersonalAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
+        $this->recordAuthFailure(exception: $exception, apiLogCollector: $this->apiLogCollector);
+
         return $this->createUnauthorizedResponse(self::MESSAGE_INVALID_TOKEN);
     }
 

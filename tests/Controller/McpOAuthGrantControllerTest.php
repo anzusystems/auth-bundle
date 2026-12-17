@@ -8,7 +8,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
-use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
@@ -111,7 +110,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         self::assertResponseIsSuccessful();
         self::assertSame($revokedAt->getTimestamp(), $this->getStoredGrant($grantId)->getRevokedAt()?->getTimestamp());
         self::assertSame([], $this->getSentApiLogRecords(ApiLogEvent::Connection));
-        self::assertSame([], $this->getRecordedEvents(McpConnectionRevokedEvent::class));
     }
 
     #[DataProvider('revokeNotFoundDataProvider')]
@@ -518,10 +516,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
                 $this->getSentApiLogRecords(ApiLogEvent::Connection),
             ),
         );
-        $events = $this->getRecordedEvents(McpConnectionRevokedEvent::class);
-        self::assertCount(1, $events);
-        self::assertSame(ApiLogConnectionOperation::Revoked, $events[0]->revocation->operation);
-        self::assertSame($userId, $events[0]->revocation->byUserId);
     }
 
     private function grantManagePermission(int $userId): void

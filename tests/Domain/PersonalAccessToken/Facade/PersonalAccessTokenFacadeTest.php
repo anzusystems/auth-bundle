@@ -13,7 +13,6 @@ use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessT
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Resolver\PersonalAccessTokenToolResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
-use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
@@ -35,9 +34,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\NullLogger;
 use Symfony\Bundle\SecurityBundle\Security;
-use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -63,11 +60,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
      * @var list<array<string, mixed>>
      */
     private array $sentRecords = [];
-
-    /**
-     * @var list<McpConnectionRevokedEvent>
-     */
-    private array $revokedEvents = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -122,7 +114,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
         );
         $this->tokenUtil = new McpTokenUtil($tokenConfiguration);
         $this->sentRecords = [];
-        $this->revokedEvents = [];
         $messageBus = $this->createStub(MessageBusInterface::class);
         $messageBus->method('dispatch')
             ->willReturnCallback(function (object $message): Envelope {
@@ -132,10 +123,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
 
                 return new Envelope($message);
             });
-        $eventDispatcher = new EventDispatcher();
-        $eventDispatcher->addListener(McpConnectionRevokedEvent::class, function (McpConnectionRevokedEvent $event): void {
-            $this->revokedEvents[] = $event;
-        });
         $this->facade = new PersonalAccessTokenFacade(
             validator: new Validator($innerValidator),
             manager: $manager,
@@ -149,8 +136,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
             tokenConfiguration: $tokenConfiguration,
             connectionEventFacade: new McpConnectionEventFacade(
                 apiLogCollector: new ApiLogCollector(messageBus: $messageBus, requestStack: new RequestStack(), enabled: true),
-                eventDispatcher: $eventDispatcher,
-                logger: new NullLogger(),
             ),
             entityClass: PersonalAccessToken::class,
         );
@@ -256,8 +241,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
             [[ApiLogConnectionOperation::Created->value, null], [ApiLogConnectionOperation::Revoked->value, ['byUserId' => null]]],
             $this->collectConnectionRecords(),
         );
-        self::assertCount(1, $this->revokedEvents);
-        self::assertSame(ApiLogConnectionOperation::Revoked, $this->revokedEvents[0]->revocation->operation);
     }
 
     public function testRevokeAutomatically(): void
@@ -272,8 +255,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
             [[ApiLogConnectionOperation::Created->value, null], [ApiLogConnectionOperation::AutoRevoked->value, ['rule' => self::RULE, 'alertId' => self::ALERT_ID]]],
             $this->collectConnectionRecords(),
         );
-        self::assertCount(1, $this->revokedEvents);
-        self::assertSame(ApiLogConnectionOperation::AutoRevoked, $this->revokedEvents[0]->revocation->operation);
     }
 
     /**

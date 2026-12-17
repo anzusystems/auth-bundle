@@ -16,6 +16,7 @@ use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
+use AnzuSystems\AuthBundle\Contracts\ApiAlertNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRuleInterface;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\OAuth2AuthUserRepositoryInterface;
@@ -29,7 +30,6 @@ use AnzuSystems\AuthBundle\Controller\Api\McpOAuthServerController;
 use AnzuSystems\AuthBundle\Controller\Api\OAuth2AuthController;
 use AnzuSystems\AuthBundle\Controller\Api\PersonalAccessTokenController;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Builder\ApiAlertDetectionContextBuilder;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Dispatcher\ApiAlertEventDispatcher;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertConnectionFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertDetectionFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
@@ -40,11 +40,12 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleConfigFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleDtoFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\NoopApiAlertNotifier;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertApiParamsResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints\ApiAlertRuleUpdateValidValidator;
@@ -90,8 +91,6 @@ use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\Constraints\Pers
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\PersonalAccessTokenGrantableToolsValidator;
 use AnzuSystems\AuthBundle\Domain\Process\OAuth2\GrantAccessByOAuth2TokenProcess;
 use AnzuSystems\AuthBundle\Domain\Process\OAuth2\ValidateOAuth2AccessTokenProcess;
-use AnzuSystems\AuthBundle\Event\Listener\ApiUsageHoursProcessedListener;
-use AnzuSystems\AuthBundle\Event\Listener\McpConnectionRevokedListener;
 use AnzuSystems\AuthBundle\HttpClient\OAuth2HttpClient;
 use AnzuSystems\AuthBundle\Model\Enum\AuthType;
 use AnzuSystems\AuthBundle\RefreshTokenStorage\RedisRefreshTokenStorage;
@@ -108,6 +107,7 @@ use AnzuSystems\AuthBundle\Util\HttpUtil;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\AuthBundle\Util\StatelessTokenUtil;
 use AnzuSystems\CommonBundle\DependencyInjection\AnzuSystemsCommonExtension;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageAnomalyDetectorInterface;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnectionProviderInterface;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScopeProviderInterface;
@@ -271,7 +271,11 @@ final class AnzuSystemsAuthExtension extends Extension
             ;
         }
 
-        $this->loadPersonalAccessToken($container, $processedConfig['personal_access_token']);
+        $this->loadPersonalAccessToken(
+            container: $container,
+            config: $processedConfig['personal_access_token'],
+            apiAlertEnabled: $processedConfig['api_alert']['enabled'],
+        );
         $this->loadMcpOAuth(
             container: $container,
             config: $processedConfig['mcp_oauth'],
@@ -285,7 +289,7 @@ final class AnzuSystemsAuthExtension extends Extension
         );
     }
 
-    private function loadPersonalAccessToken(ContainerBuilder $container, array $config): void
+    private function loadPersonalAccessToken(ContainerBuilder $container, array $config, bool $apiAlertEnabled): void
     {
         if (false === $config['enabled']) {
             return;
@@ -325,6 +329,7 @@ final class AnzuSystemsAuthExtension extends Extension
         $container
             ->register(McpConnectionEventFacade::class)
             ->setAutowired(true)
+            ->setArgument('$alertRevocationFacade', $apiAlertEnabled ? new Reference(ApiAlertRevocationFacade::class) : null)
         ;
 
         $container
@@ -689,16 +694,20 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setArgument('$userEntityClass', $userEntityClass)
         ;
 
+        $container
+            ->register(NoopApiAlertNotifier::class)
+        ;
+        $container->setAlias(ApiAlertNotifierInterface::class, NoopApiAlertNotifier::class);
+
         foreach ([
             ApiAlertManager::class,
             ApiAlertRuleConfigFactory::class,
             ApiAlertRuleConfigProvider::class,
             ApiAlertRuleDtoFactory::class,
-            ApiAlertEventDispatcher::class,
+            ApiAlertNotificationFacade::class,
             ApiAlertDetectionFacade::class,
             ApiAlertFacade::class,
             ApiAlertRuleFacade::class,
-            ApiAlertApiParamsResolver::class,
         ] as $serviceClass) {
             $container
                 ->register($serviceClass)
@@ -706,10 +715,9 @@ final class AnzuSystemsAuthExtension extends Extension
                 ->setAutoconfigured(true)
             ;
         }
+        $container->setAlias(ApiUsageAnomalyDetectorInterface::class, ApiAlertDetectionFacade::class);
 
         foreach ([
-            ApiUsageHoursProcessedListener::class,
-            McpConnectionRevokedListener::class,
             ApiAlertRuleUpdateValidValidator::class,
             ApiAlertComparisonValueHandler::class,
             ApiAlertComparisonThresholdHandler::class,

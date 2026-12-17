@@ -84,6 +84,8 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
+        $this->recordAuthFailure(exception: $exception, apiLogCollector: $this->apiLogCollector);
+
         return $this->createUnauthorizedResponse(
             message: self::MESSAGE_INVALID_TOKEN,
             wwwAuthenticate: $this->createWwwAuthenticate() . self::WWW_AUTHENTICATE_INVALID_TOKEN,

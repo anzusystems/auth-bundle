@@ -7,6 +7,8 @@ namespace AnzuSystems\AuthBundle\Security\Authentication;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
 use AnzuSystems\AuthBundle\Exception\McpTokenAuthenticationException;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
+use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
+use AnzuSystems\CommonBundle\Log\Model\ApiLogAuthFailure;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
@@ -16,6 +18,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
+use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Http\Authenticator\AbstractAuthenticator;
 use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
@@ -84,6 +87,17 @@ abstract class AbstractMcpTokenAuthenticator extends AbstractAuthenticator imple
         $logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());
 
         return new McpTokenAuthenticationException(message: $message, apiLogAuthFailure: $failure->toApiLogAuthFailure());
+    }
+
+    protected function recordAuthFailure(AuthenticationException $exception, ApiLogCollector $apiLogCollector): void
+    {
+        if (false === $exception instanceof McpTokenAuthenticationException) {
+            return;
+        }
+        $authFailure = $exception->getApiLogAuthFailure();
+        if ($authFailure instanceof ApiLogAuthFailure) {
+            $apiLogCollector->recordAuthFailure($authFailure);
+        }
     }
 
     protected function isLastUsedAtOutdated(?DateTimeImmutable $lastUsedAt, DateTimeImmutable $now): bool

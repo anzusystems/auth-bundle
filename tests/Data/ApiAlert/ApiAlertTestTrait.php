@@ -18,14 +18,14 @@ use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlert;
-use AnzuSystems\AuthBundle\Tests\Data\Event\RecordingEventListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageAnomalyDetectorInterface;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Factory\ApiUsageHourlyFactory;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageProcessedHours;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
-use AnzuSystems\CommonBundle\Event\ApiUsageHoursProcessedEvent;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
@@ -43,7 +43,6 @@ trait ApiAlertTestTrait
     protected const string BATCH_ASN = '13335';
     protected const int FINDING_CALLS = 12;
     protected const int HISTORY_DAYS = 30;
-    protected const string EVENT_DISPATCHER_SERVICE_ID = 'event_dispatcher';
 
     /**
      * @param list<ApiLogValueCount> $countries
@@ -115,9 +114,9 @@ trait ApiAlertTestTrait
         $entityManager->flush();
     }
 
-    protected function dispatchProcessedHours(DateTimeImmutable $from, DateTimeImmutable $until, ApiLogHourlyGroup ...$groups): void
+    protected function detectProcessedHours(DateTimeImmutable $from, DateTimeImmutable $until, ApiLogHourlyGroup ...$groups): void
     {
-        self::getContainer()->get(self::EVENT_DISPATCHER_SERVICE_ID)->dispatch(new ApiUsageHoursProcessedEvent(
+        self::getContainer()->get(ApiUsageAnomalyDetectorInterface::class)->detect(new ApiUsageProcessedHours(
             from: $from,
             until: $until,
             groups: new ArrayCollection(array_values($groups)),
@@ -126,7 +125,7 @@ trait ApiAlertTestTrait
 
     protected function detectHour(DateTimeImmutable $hour, ApiLogHourlyGroup ...$groups): void
     {
-        $this->dispatchProcessedHours($hour, $hour->modify('+1 hour'), ...$groups);
+        $this->detectProcessedHours($hour, $hour->modify('+1 hour'), ...$groups);
     }
 
     protected function createAlert(
@@ -244,16 +243,9 @@ trait ApiAlertTestTrait
         return $alerts[0];
     }
 
-    /**
-     * @template T of object
-     *
-     * @param class-string<T> $class
-     *
-     * @return list<T>
-     */
-    protected function getRecordedEvents(string $class): array
+    protected function getAlertNotifier(): RecordingApiAlertNotifier
     {
-        return self::getContainer()->get(RecordingEventListener::class)->getEvents($class);
+        return self::getContainer()->get(RecordingApiAlertNotifier::class);
     }
 
     protected function setConsoleCurrentUser(): void

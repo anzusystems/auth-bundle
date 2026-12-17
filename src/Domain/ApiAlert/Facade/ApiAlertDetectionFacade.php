@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Facade;
 
+use AnzuSystems\AuthBundle\Contracts\ApiAlertNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertWindowRuleInterface;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Builder\ApiAlertDetectionContextBuilder;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Dispatcher\ApiAlertEventDispatcher;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertClientConnectionCounts;
@@ -17,16 +17,17 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
-use AnzuSystems\CommonBundle\Domain\ApiUsage\Facade\ApiUsageProcessFacade;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageAnomalyDetectorInterface;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageProcessLock;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageProcessedHours;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
-use AnzuSystems\CommonBundle\Event\ApiUsageHoursProcessedEvent;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
@@ -40,7 +41,7 @@ use LogicException;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
-final readonly class ApiAlertDetectionFacade
+final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorInterface
 {
     public const int BATCH_SIZE = 200;
     private const int SECONDS_PER_HOUR = 3_600;
@@ -58,14 +59,15 @@ final readonly class ApiAlertDetectionFacade
         private ApiAlertManager $alertManager,
         private ApiAlertFactory $alertFactory,
         private ApiAlertConnectionFacade $connectionFacade,
-        private ApiAlertEventDispatcher $eventDispatcher,
-        private ApiUsageProcessFacade $processFacade,
+        private ApiAlertNotificationFacade $notificationFacade,
+        private ApiAlertNotifierInterface $notifier,
+        private ApiUsageProcessLock $processLock,
         private CurrentAnzuUserProvider $currentUserProvider,
         private LoggerInterface $logger,
     ) {
     }
 
-    public function detect(ApiUsageHoursProcessedEvent $event): void
+    public function detect(ApiUsageProcessedHours $hours): void
     {
         $this->currentUserProvider->setConsoleCurrentUser();
         foreach (ApiLogChannel::cases() as $channel) {
@@ -73,16 +75,16 @@ final readonly class ApiAlertDetectionFacade
             if (empty($rules)) {
                 continue;
             }
-            $this->detectChannel(channel: $channel, rules: $rules, event: $event);
+            $this->detectChannel(channel: $channel, rules: $rules, hours: $hours);
         }
     }
 
     /**
      * @param list<ApiAlertWindowRuleInterface> $rules
      */
-    private function detectChannel(ApiLogChannel $channel, array $rules, ApiUsageHoursProcessedEvent $event): void
+    private function detectChannel(ApiLogChannel $channel, array $rules, ApiUsageProcessedHours $hours): void
     {
-        $groups = $event->groups->filter(
+        $groups = $hours->groups->filter(
             static fn (ApiLogHourlyGroup $group): bool => $group->channel->is($channel) && $group->credential instanceof ApiLogCredential,
         );
         $configs = $this->ruleConfigProvider->provideConfigs($channel);
@@ -93,7 +95,7 @@ final readonly class ApiAlertDetectionFacade
                 channel: $channel,
                 rules: $rules,
                 configs: $configs,
-                event: $event,
+                hours: $hours,
                 groups: $batchGroups,
                 clientConnectionCounts: $clientConnectionCounts,
                 historyOperations: $historyOperations,
@@ -102,7 +104,7 @@ final readonly class ApiAlertDetectionFacade
                 return;
             }
             $this->alertManager->clear();
-            if (false === $this->processFacade->renewLock()) {
+            if (false === $this->processLock->renew()) {
                 $this->logger->warning(self::LOG_MESSAGE_LOCK_LOST, ['channel' => $channel->value]);
 
                 return;
@@ -122,7 +124,7 @@ final readonly class ApiAlertDetectionFacade
         ApiLogChannel $channel,
         array $rules,
         array $configs,
-        ApiUsageHoursProcessedEvent $event,
+        ApiUsageProcessedHours $hours,
         Collection $groups,
         ApiAlertClientConnectionCounts $clientConnectionCounts,
         array $historyOperations,
@@ -130,8 +132,8 @@ final readonly class ApiAlertDetectionFacade
         $connections = $this->connectionResolver->resolveConnections($groups);
         $context = $this->contextBuilder->build(
             channel: $channel,
-            windowFrom: $event->from,
-            windowUntil: $event->until,
+            windowFrom: $hours->from,
+            windowUntil: $hours->until,
             groups: $groups,
             connections: $connections,
             clientConnectionCounts: $clientConnectionCounts,
@@ -319,11 +321,11 @@ final readonly class ApiAlertDetectionFacade
             $isAutoDisconnectFailed = true;
         }
         if ($isEscalated || $isAutoDisconnectFailed) {
-            $this->eventDispatcher->dispatchEscalated($alert);
+            $this->notificationFacade->notifyEscalated($alert);
         }
         if ($detected->config->ownerNotify && null === $alert->getOwnerNotifiedAt()) {
             $this->alertManager->markOwnerNotified($alert);
-            $this->eventDispatcher->dispatch(new ApiAlertOwnerNotifiedEvent(alert: $alert, connectionRevoked: false));
+            $this->notifier->notifyOwnerWarning($alert);
         }
     }
 
@@ -375,8 +377,8 @@ final readonly class ApiAlertDetectionFacade
         }
         $batch->markDisconnected($connection->connection);
         $this->alertManager->markOwnerNotified($alert);
-        $this->eventDispatcher->dispatchAutoDisconnected($alert);
-        $this->eventDispatcher->dispatch(new ApiAlertOwnerNotifiedEvent(alert: $alert, connectionRevoked: true));
+        $this->notificationFacade->notifyAutoDisconnected($alert);
+        $this->notifier->notifyConnectionRevoked($alert);
 
         return true;
     }

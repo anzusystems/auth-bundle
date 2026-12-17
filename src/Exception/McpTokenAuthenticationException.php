@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Exception;
 
-use AnzuSystems\CommonBundle\Exception\ApiLogAuthFailureExceptionInterface;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogAuthFailure;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
 
-final class McpTokenAuthenticationException extends AuthenticationException implements ApiLogAuthFailureExceptionInterface
+final class McpTokenAuthenticationException extends AuthenticationException
 {
     public function __construct(
         string $message,

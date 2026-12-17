@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Builder;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertWindowHourFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertClientConnectionCounts;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
@@ -14,22 +15,17 @@ use AnzuSystems\CommonBundle\Domain\ApiUsage\Finder\ApiUsageHourlyFinder;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHistory;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
-use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
-use AnzuSystems\CommonBundle\Log\Resolver\UserAgentFamilyResolver;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
-use LogicException;
 
 final readonly class ApiAlertDetectionContextBuilder
 {
-    private const string CONTEXT_ID_SEPARATOR = ',';
-
     public function __construct(
         private ApiUsageHourlyFinder $finder,
         private ApiAlertHistoryResolver $historyResolver,
-        private UserAgentFamilyResolver $userAgentFamilyResolver,
+        private ApiAlertWindowHourFactory $windowHourFactory,
         private int $historyDays,
         private int $learningDays,
     ) {
@@ -51,7 +47,7 @@ final readonly class ApiAlertDetectionContextBuilder
             $clientKey = ApiLogCredential::createClientKey(type: $credential->type, name: $credential->name);
             $clientKeys[$connectionKey] = $clientKey;
             foreach ($group->asns as $asn) {
-                $connectionKeys[$clientKey][$group->hour->getTimestamp()][(string) $this->normalizeAsn($asn->value)][$connectionKey] = true;
+                $connectionKeys[$clientKey][$group->hour->getTimestamp()][(string) $asn->value][$connectionKey] = true;
             }
         }
 
@@ -103,7 +99,7 @@ final readonly class ApiAlertDetectionContextBuilder
                 connection: $connections[$connectionKey],
                 firstHour: $firstHour,
                 learning: $firstHour > $learningFrom,
-                windowHours: array_map($this->buildWindowHour(...), array_values($hourGroups)),
+                windowHours: array_map($this->windowHourFactory->createFromGroups(...), array_values($hourGroups)),
                 history: $histories->get($connectionKey),
             );
         }
@@ -140,116 +136,5 @@ final readonly class ApiAlertDetectionContextBuilder
             knownAsns: $history->asns ?? [],
             knownUserAgentFamilies: $history->userAgentFamilies ?? [],
         );
-    }
-
-    /**
-     * @param non-empty-list<ApiLogHourlyGroup> $groups the groups of one connection and hour
-     */
-    private function buildWindowHour(array $groups): ApiAlertWindowHour
-    {
-        usort($groups, static fn (ApiLogHourlyGroup $first, ApiLogHourlyGroup $second): int => $second->lastAt <=> $first->lastAt);
-        $newest = $groups[0];
-        $credential = $newest->credential ?? throw new LogicException('An API alert window hour needs a group with a credential.');
-        $calls = 0;
-        $responseBytes = 0;
-        $denied = 0;
-        $limited = 0;
-        $operationCalls = [];
-        $failureReasons = [];
-        $countries = [];
-        $asns = [];
-        $userAgents = [];
-        $ips = [];
-        $contextIds = [];
-        foreach ($groups as $group) {
-            $calls += $group->toolCalls;
-            $responseBytes += $group->responseBytesSum;
-            $denied += $group->denied;
-            $limited += $group->limited;
-            if (is_string($group->operation) && $group->toolCalls > 0) {
-                $operationCalls[$group->operation] = ($operationCalls[$group->operation] ?? 0) + $group->toolCalls;
-            }
-            foreach ($group->failureReasons as $failureReason) {
-                $reason = (string) $failureReason->value;
-                $failureReasons[$reason] = ($failureReasons[$reason] ?? 0) + $failureReason->count;
-            }
-            foreach ($group->countries as $country) {
-                $countries[] = new ApiLogValueCount(value: null === $country->value ? null : (string) $country->value, count: $country->count);
-            }
-            foreach ($group->asns as $asn) {
-                $asns[] = new ApiLogValueCount(value: $this->normalizeAsn($asn->value), count: $asn->count);
-            }
-            array_push($userAgents, ...$group->userAgents);
-            foreach ($group->ips as $ip) {
-                if (is_string($ip->value)) {
-                    $ips[] = $ip;
-                }
-            }
-            foreach ($group->contextIds as $contextId) {
-                if (false === str_contains($contextId, self::CONTEXT_ID_SEPARATOR)) {
-                    $contextIds[$contextId] = $contextId;
-                }
-            }
-        }
-
-        /** @var list<string|null> $countryValues */
-        $countryValues = $this->sortByCount($countries);
-        /** @var list<int|null> $asnValues */
-        $asnValues = $this->sortByCount($asns);
-        $userAgentFamilyValues = array_map(
-            static fn (ApiLogValueCount $family): string => (string) $family->value,
-            $this->userAgentFamilyResolver->resolveFamilyCounts($userAgents),
-        );
-        /** @var list<string> $ipValues */
-        $ipValues = $this->sortByCount($ips);
-
-        return new ApiAlertWindowHour(
-            hour: $newest->hour,
-            calls: $calls,
-            operationCalls: $operationCalls,
-            responseBytes: $responseBytes,
-            denied: $denied,
-            limited: $limited,
-            failureReasons: $failureReasons,
-            countries: $countryValues,
-            asns: $asnValues,
-            userAgentFamilies: $userAgentFamilyValues,
-            ips: $ipValues,
-            contextIds: array_values($contextIds),
-            credentialName: $credential->name,
-            credentialClientId: $credential->clientId,
-            lastAt: $newest->lastAt,
-        );
-    }
-
-    /**
-     * @param list<ApiLogValueCount> $valueCounts
-     *
-     * @return list<int|string|null> the distinct values, the highest summed count first
-     */
-    private function sortByCount(array $valueCounts): array
-    {
-        $values = [];
-        $counts = [];
-        foreach ($valueCounts as $valueCount) {
-            $key = get_debug_type($valueCount->value) . ':' . $valueCount->value;
-            $values[$key] = $valueCount->value;
-            $counts[$key] = ($counts[$key] ?? 0) + $valueCount->count;
-        }
-        arsort($counts);
-
-        return array_map(
-            static fn (int|string $key): int|string|null => $values[$key],
-            array_keys($counts),
-        );
-    }
-
-    private function normalizeAsn(int|string|null $asn): ?int
-    {
-        if (null === $asn) {
-            return null;
-        }
-
-        return (int) $asn;
     }
 }

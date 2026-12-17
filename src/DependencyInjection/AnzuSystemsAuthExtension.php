@@ -38,6 +38,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRuleFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleConfigFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleDtoFactory;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertWindowHourFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
@@ -704,6 +705,7 @@ final class AnzuSystemsAuthExtension extends Extension
             ApiAlertRuleConfigFactory::class,
             ApiAlertRuleConfigProvider::class,
             ApiAlertRuleDtoFactory::class,
+            ApiAlertWindowHourFactory::class,
             ApiAlertNotificationFacade::class,
             ApiAlertDetectionFacade::class,
             ApiAlertFacade::class,

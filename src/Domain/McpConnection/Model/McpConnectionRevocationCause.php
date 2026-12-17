@@ -47,12 +47,7 @@ final readonly class McpConnectionRevocationCause
     public function toApiLogParams(): ?array
     {
         if ($this->leak instanceof McpTokenLeak) {
-            return [
-                'origin' => $this->leak->origin->value,
-                'source' => $this->leak->source,
-                'url' => $this->leak->url,
-                'tokenKind' => $this->leak->tokenKind->value,
-            ];
+            return $this->leak->toArray();
         }
         if (is_string($this->rule)) {
             return [

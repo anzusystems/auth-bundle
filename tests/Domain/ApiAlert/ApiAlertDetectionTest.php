@@ -111,7 +111,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertCount(ApiAlertEvidence::CONTEXT_IDS_LIMIT, $evidence['contextIds']);
         self::assertSame([], $evidence['relatedRules']);
         $notifier = $this->getAlertNotifier();
-        self::assertSame([], $notifier->createdAlertIds);
+        self::assertSame([], $notifier->escalatedAlertIds);
         self::assertSame([], $notifier->ownerWarningAlertIds);
         self::assertSame([], $notifier->connectionRevokedAlertIds);
         self::assertSame([], $notifier->autoDisconnectedAlertIds);
@@ -132,7 +132,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $hour = $this->createWindowHour();
         $this->detect($this->createGroup(connection: $connection, hour: $hour, toolCalls: $firstCalls, lastAt: $hour->modify('+10 minutes')));
         $first = $this->findAlert($connection);
-        self::assertCount($expectedFirstRunEscalations, $this->getAlertNotifier()->createdAlertIds);
+        self::assertCount($expectedFirstRunEscalations, $this->getAlertNotifier()->escalatedAlertIds);
         $secondHour = $hour->modify($secondHourOffset);
         $secondLastAt = $secondHour->modify('+40 minutes');
 
@@ -141,7 +141,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $alert = $this->findAlert($connection);
         self::assertSame($expectedSeverity, $alert->getSeverity());
         self::assertSame($expectedOccurrences, $alert->getOccurrences());
-        self::assertCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, $this->getAlertNotifier()->createdAlertIds);
+        self::assertCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, $this->getAlertNotifier()->escalatedAlertIds);
         $this->assertLoggedMessageCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, Level::Warning, ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED);
         if ($expectedWrite) {
             self::assertGreaterThan($first->getLockingVersion(), $alert->getLockingVersion());
@@ -346,7 +346,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame([$alert->getId()], $notifier->autoDisconnectedAlertIds);
         self::assertSame([$alert->getId()], $notifier->connectionRevokedAlertIds);
         self::assertSame([], $notifier->ownerWarningAlertIds);
-        self::assertSame([], $notifier->createdAlertIds);
+        self::assertSame([], $notifier->escalatedAlertIds);
         $this->assertWarningLoggedOnce(
             ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECTED,
             $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::High),
@@ -387,7 +387,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame(ApiAlertStatus::Open, $alert->getStatus());
         self::assertSame(ApiAlertSeverity::Medium, $alert->getSeverity());
         $this->assertLoggedMessageCount(1, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED);
-        self::assertSame([$alert->getId()], $this->getAlertNotifier()->createdAlertIds);
+        self::assertSame([$alert->getId()], $this->getAlertNotifier()->escalatedAlertIds);
         $this->assertWarningLoggedOnce(
             ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED,
             $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::Medium),

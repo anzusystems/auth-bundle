@@ -43,7 +43,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\NoopApiAlertNotifier;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
@@ -703,23 +702,12 @@ final class AnzuSystemsAuthExtension extends Extension
         foreach ([
             ApiAlertManager::class,
             ApiAlertRuleConfigFactory::class,
-            ApiAlertRuleConfigProvider::class,
             ApiAlertRuleDtoFactory::class,
             ApiAlertWindowHourFactory::class,
             ApiAlertNotificationFacade::class,
             ApiAlertDetectionFacade::class,
             ApiAlertFacade::class,
             ApiAlertRuleFacade::class,
-        ] as $serviceClass) {
-            $container
-                ->register($serviceClass)
-                ->setAutowired(true)
-                ->setAutoconfigured(true)
-            ;
-        }
-        $container->setAlias(ApiUsageAnomalyDetectorInterface::class, ApiAlertDetectionFacade::class);
-
-        foreach ([
             ApiAlertRuleUpdateValidValidator::class,
             ApiAlertComparisonValueHandler::class,
             ApiAlertComparisonThresholdHandler::class,
@@ -731,6 +719,7 @@ final class AnzuSystemsAuthExtension extends Extension
                 ->setAutoconfigured(true)
             ;
         }
+        $container->setAlias(ApiUsageAnomalyDetectorInterface::class, ApiAlertDetectionFacade::class);
     }
 
     private function createOptionalReference(?string $serviceId): ?Reference

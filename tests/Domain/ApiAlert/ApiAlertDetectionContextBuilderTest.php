@@ -52,7 +52,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
 
         $context = $this->buildContext(
             $previousHour,
-            $hour->modify('+1 hour'),
             $this->createGroup(
                 connection: $connection,
                 hour: $hour,
@@ -142,7 +141,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         );
 
         $activity = $this->getActivity(
-            context: $this->buildContext($windowFrom, $windowFrom->modify('+1 hour'), $this->createGroup(connection: $connection, hour: $windowFrom)),
+            context: $this->buildContext($windowFrom, $this->createGroup(connection: $connection, hour: $windowFrom)),
             connection: $connection,
         );
 
@@ -156,7 +155,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertEqualsCanonicalizing(['SK', 'CZ'], $activity->knownCountries);
         self::assertSame([13_335], $activity->knownAsns);
         self::assertSame(['claude-user'], $activity->knownUserAgentFamilies);
-        self::assertEquals($oldestHour, $activity->firstHour);
     }
 
     public function testHistoryIsCached(): void
@@ -180,8 +178,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertInstanceOf(ApiUsageConnectionHistory::class, $cached);
         self::assertEquals($first->historyHours, $cached->hours);
         self::assertEquals($first->historyHours, $second->historyHours);
-        self::assertEquals($firstHistoryHour, $first->firstHour);
-        self::assertEquals($olderHour, $second->firstHour);
         self::assertEquals(
             [$firstHistoryHour, $newHistoryHour],
             array_map(static fn (ApiUsageConnectionHour $hour): DateTimeImmutable => $hour->hour, $later->historyHours),
@@ -234,7 +230,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         $context = $builder->build(
             channel: ApiLogChannel::Mcp,
             windowFrom: $hour,
-            windowUntil: $lastHour->modify('+1 hour'),
             groups: $batchGroups,
             connections: $this->getConnectionResolver()->resolveConnections($batchGroups),
             clientConnectionCounts: $builder->buildClientConnectionCounts(new ArrayCollection($groups)),
@@ -277,11 +272,10 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         McpAuthMethod $authMethod,
         int $userId,
         ?bool $redirectUriLoopback,
-        bool $isRevoked,
         ?ApiAlertConnectionType $expectedType,
         bool $expectedProtected,
     ): void {
-        $connection = $this->createConnection(authMethod: $authMethod, userId: $userId, redirectUriLoopback: $redirectUriLoopback, isRevoked: $isRevoked);
+        $connection = $this->createConnection(authMethod: $authMethod, userId: $userId, redirectUriLoopback: $redirectUriLoopback, isRevoked: false);
 
         $activity = $this->buildActivity(connection: $connection, windowFrom: $this->createWindowHour());
         $alertConnection = $this->getConnectionResolver()->resolveConnection($connection);
@@ -289,7 +283,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertSame($expectedType, $activity->connectionType);
         self::assertSame($expectedProtected, $activity->ownerProtected);
         self::assertNotNull($alertConnection);
-        self::assertSame($isRevoked, $alertConnection->revoked);
+        self::assertFalse($alertConnection->revoked);
         self::assertSame($userId, $alertConnection->ownerId);
     }
 
@@ -298,7 +292,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
      *     authMethod: McpAuthMethod,
      *     userId: int,
      *     redirectUriLoopback: bool|null,
-     *     isRevoked: bool,
      *     expectedType: ApiAlertConnectionType|null,
      *     expectedProtected: bool,
      * }>
@@ -309,7 +302,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             'authMethod' => McpAuthMethod::PersonalAccessToken,
             'userId' => UserFixtures::TOKEN_MANAGER_ID,
             'redirectUriLoopback' => null,
-            'isRevoked' => false,
             'expectedType' => ApiAlertConnectionType::Local,
             'expectedProtected' => false,
         ];
@@ -332,7 +324,22 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             'expectedType' => null,
         ];
         yield 'protected owner' => [...$row, 'userId' => UserFixtures::SUPER_ADMIN_ID, 'expectedProtected' => true];
-        yield 'revoked personal access token' => [...$row, 'isRevoked' => true];
+    }
+
+    public function testRevokedConnectionIsSkipped(): void
+    {
+        $connection = $this->createConnection(
+            authMethod: McpAuthMethod::PersonalAccessToken,
+            userId: UserFixtures::TOKEN_MANAGER_ID,
+            redirectUriLoopback: null,
+            isRevoked: true,
+        );
+        $hour = $this->createWindowHour();
+
+        $context = $this->buildContext($hour, $this->createGroup(connection: $connection, hour: $hour));
+
+        self::assertSame([], $context->connections);
+        self::assertTrue($this->getConnectionResolver()->resolveConnection($connection)?->revoked);
     }
 
     public function testGroupsWithoutAKnownConnectionAreSkipped(): void
@@ -343,7 +350,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
 
         $context = $this->buildContext(
             $hour,
-            $hour->modify('+1 hour'),
             $this->createGroup(connection: $connection, hour: $hour),
             $this->createGroup(connection: null, hour: $hour),
             $this->createGroup(connection: $missingConnection, hour: $hour),
@@ -352,7 +358,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertSame([$connection->getKey()], array_keys($context->connections));
     }
 
-    private function buildContext(DateTimeImmutable $windowFrom, DateTimeImmutable $windowUntil, ApiLogHourlyGroup ...$groups): ApiAlertDetectionContext
+    private function buildContext(DateTimeImmutable $windowFrom, ApiLogHourlyGroup ...$groups): ApiAlertDetectionContext
     {
         $builder = $this->getBuilder();
         $groupCollection = new ArrayCollection(array_values($groups));
@@ -360,7 +366,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         return $builder->build(
             channel: ApiLogChannel::Mcp,
             windowFrom: $windowFrom,
-            windowUntil: $windowUntil,
             groups: $groupCollection,
             connections: $this->getConnectionResolver()->resolveConnections($groupCollection),
             clientConnectionCounts: $builder->buildClientConnectionCounts($groupCollection),
@@ -371,7 +376,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     private function buildActivity(McpConnection $connection, DateTimeImmutable $windowFrom): ApiAlertConnectionActivity
     {
         return $this->getActivity(
-            context: $this->buildContext($windowFrom, $windowFrom->modify('+1 hour'), $this->createGroup(connection: $connection, hour: $windowFrom)),
+            context: $this->buildContext($windowFrom, $this->createGroup(connection: $connection, hour: $windowFrom)),
             connection: $connection,
         );
     }

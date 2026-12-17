@@ -395,7 +395,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertNotNull($alert->getOwnerNotifiedAt());
         self::assertSame(UserFixtures::TOKEN_MANAGER_ID, $alert->getCreatedBy()->getId());
         $notifier = $this->getAlertNotifier();
-        self::assertSame([$alert->getId()], $notifier->createdAlertIds);
+        self::assertSame([$alert->getId()], $notifier->escalatedAlertIds);
         self::assertSame([$alert->getId()], $notifier->connectionRevokedAlertIds);
         self::assertSame([], $notifier->ownerWarningAlertIds);
 

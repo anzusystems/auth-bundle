@@ -21,4 +21,17 @@ final readonly class McpTokenLeak
         public ?string $url = null,
     ) {
     }
+
+    /**
+     * @return array{origin: string, source: string|null, url: string|null, tokenKind: string}
+     */
+    public function toArray(): array
+    {
+        return [
+            'origin' => $this->origin->value,
+            'source' => $this->source,
+            'url' => $this->url,
+            'tokenKind' => $this->tokenKind->value,
+        ];
+    }
 }

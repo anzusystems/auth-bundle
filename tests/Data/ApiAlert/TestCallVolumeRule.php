@@ -72,7 +72,7 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
             }
         }
         if ($this->foreignConnection instanceof McpConnection) {
-            yield new ApiAlertFinding(connection: $this->foreignConnection, hour: $context->windowFrom, comparisons: []);
+            yield new ApiAlertFinding(connection: $this->foreignConnection, windowHour: null, comparisons: []);
         }
     }
 

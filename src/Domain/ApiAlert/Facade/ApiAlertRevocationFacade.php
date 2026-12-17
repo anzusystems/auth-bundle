@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Facade;
 
-use AnzuSystems\AuthBundle\Contracts\ApiAlertNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRevocationRuleInterface;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleConfigFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
@@ -36,13 +36,13 @@ final readonly class ApiAlertRevocationFacade
      */
     public function __construct(
         private ApiAlertRuleProvider $ruleProvider,
-        private ApiAlertRuleConfigProvider $ruleConfigProvider,
+        private ApiAlertRuleConfigFactory $ruleConfigFactory,
+        private ApiAlertRuleSettingRepository $settingRepository,
         private ApiAlertConnectionResolver $connectionResolver,
         private ApiAlertRepository $alertRepository,
         private ApiAlertManager $alertManager,
         private ApiAlertFactory $alertFactory,
         private ApiAlertNotificationFacade $notificationFacade,
-        private ApiAlertNotifierInterface $notifier,
         private EntityManagerInterface $entityManager,
         private LoggerInterface $logger,
         private string $userEntityClass,
@@ -65,10 +65,10 @@ final readonly class ApiAlertRevocationFacade
         try {
             $this->alertManager->resolveAllOpenByConnection(
                 connection: $revocation->connection,
-                resolution: $revocation->operation->is(ApiLogConnectionOperation::Revoked)
+                resolution: $revocation->cause->operation->is(ApiLogConnectionOperation::Revoked)
                     ? ApiAlertResolution::Disconnected
                     : ApiAlertResolution::AutoDisconnected,
-                by: $this->findUser($revocation->byUserId),
+                by: $this->findUser($revocation->cause->byUserId),
             );
         } catch (Throwable $exception) {
             $this->logger->error(self::LOG_MESSAGE_CLOSING_FAILED, [...$this->createLogContext($revocation), 'exception' => $exception]);
@@ -77,12 +77,15 @@ final readonly class ApiAlertRevocationFacade
 
     private function applyRevocationRule(ApiAlertRevocationRuleInterface $rule, McpConnectionRevocation $revocation): void
     {
-        if ($rule->getOperation()->isNot($revocation->operation)
+        if ($rule->getOperation()->isNot($revocation->cause->operation)
             || $this->alertRepository->existsByRuleAndConnection($rule::getCode(), $revocation->connection)
         ) {
             return;
         }
-        $config = $this->ruleConfigProvider->provideConfig(channel: self::CHANNEL, rule: $rule);
+        $config = $this->ruleConfigFactory->createFromSetting(
+            rule: $rule,
+            setting: $this->settingRepository->findOneByChannelAndRule(self::CHANNEL, $rule::getCode()),
+        );
         $connection = $this->connectionResolver->resolveConnection($revocation->connection)
             ?? throw new LogicException(sprintf('The revoked connection "%s" does not exist.', $revocation->connection->getKey()));
         $alert = $this->alertManager->create($this->alertFactory->createFromRevocationFinding(
@@ -94,10 +97,10 @@ final readonly class ApiAlertRevocationFacade
             revocation: $revocation,
         ));
         if ($alert->getSeverity()->is(ApiAlertSeverity::High)) {
-            $this->notificationFacade->notifyEscalated(alert: $alert, leak: $revocation->leak);
+            $this->notificationFacade->notifyEscalated(alert: $alert, leak: $revocation->cause->leak);
         }
         if ($config->ownerNotify) {
-            $this->notifier->notifyConnectionRevoked($alert);
+            $this->notificationFacade->notifyConnectionRevoked($alert);
         }
     }
 
@@ -118,7 +121,7 @@ final readonly class ApiAlertRevocationFacade
         return [
             'credentialType' => $revocation->connection->authMethod->value,
             'credentialId' => $revocation->connection->id,
-            'operation' => $revocation->operation->value,
+            'operation' => $revocation->cause->operation->value,
         ];
     }
 }

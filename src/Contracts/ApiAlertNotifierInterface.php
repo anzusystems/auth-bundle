@@ -14,7 +14,7 @@ use AnzuSystems\Contracts\Entity\AnzuUser;
  */
 interface ApiAlertNotifierInterface
 {
-    public function notifyCreated(AbstractApiAlert $alert): void;
+    public function notifyEscalated(AbstractApiAlert $alert): void;
 
     public function notifyAutoDisconnected(AbstractApiAlert $alert): void;
 

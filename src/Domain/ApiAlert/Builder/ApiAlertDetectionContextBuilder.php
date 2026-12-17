@@ -9,10 +9,8 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertClientConnectionCounts;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertWindowHour;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Finder\ApiUsageHourlyFinder;
-use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHistory;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
@@ -62,7 +60,6 @@ final readonly class ApiAlertDetectionContextBuilder
     public function build(
         ApiLogChannel $channel,
         DateTimeImmutable $windowFrom,
-        DateTimeImmutable $windowUntil,
         Collection $groups,
         array $connections,
         ApiAlertClientConnectionCounts $clientConnectionCounts,
@@ -89,52 +86,30 @@ final readonly class ApiAlertDetectionContextBuilder
             credentials: $credentials,
             operations: $historyOperations,
         );
-        $firstHours = $credentials->isEmpty() ? [] : $this->finder->findFirstHours(channel: $channel, credentials: $credentials);
+        $firstHours = $this->finder->findFirstHours(channel: $channel, credentials: $credentials);
         $learningFrom = $windowFrom->modify(sprintf('-%d days', $this->learningDays));
         $activities = [];
         foreach ($groupsByHour as $connectionKey => $hourGroups) {
             ksort($hourGroups);
-            $firstHour = $firstHours[$connectionKey] ?? $windowFrom;
-            $activities[$connectionKey] = $this->buildActivity(
-                connection: $connections[$connectionKey],
-                firstHour: $firstHour,
-                learning: $firstHour > $learningFrom,
+            $connection = $connections[$connectionKey];
+            $history = $histories->get($connectionKey);
+            $activities[$connectionKey] = new ApiAlertConnectionActivity(
+                connection: $connection->connection,
+                ownerProtected: $connection->ownerProtected,
+                connectionType: $connection->connectionType,
+                learning: ($firstHours[$connectionKey] ?? $windowFrom) > $learningFrom,
                 windowHours: array_map($this->windowHourFactory->createFromGroups(...), array_values($hourGroups)),
-                history: $histories->get($connectionKey),
+                historyHours: $history->hours ?? [],
+                knownCountries: $history->countries ?? [],
+                knownAsns: $history->asns ?? [],
+                knownUserAgentFamilies: $history->userAgentFamilies ?? [],
             );
         }
 
         return new ApiAlertDetectionContext(
             channel: $channel,
-            windowFrom: $windowFrom,
-            windowUntil: $windowUntil,
-            historyFrom: $historyFrom,
             connections: $activities,
             clientConnectionCounts: $clientConnectionCounts,
-        );
-    }
-
-    /**
-     * @param list<ApiAlertWindowHour> $windowHours
-     */
-    private function buildActivity(
-        ApiAlertConnection $connection,
-        DateTimeImmutable $firstHour,
-        bool $learning,
-        array $windowHours,
-        ?ApiUsageConnectionHistory $history,
-    ): ApiAlertConnectionActivity {
-        return new ApiAlertConnectionActivity(
-            connection: $connection->connection,
-            ownerProtected: $connection->ownerProtected,
-            connectionType: $connection->connectionType,
-            firstHour: $firstHour,
-            learning: $learning,
-            windowHours: $windowHours,
-            historyHours: $history->hours ?? [],
-            knownCountries: $history->countries ?? [],
-            knownAsns: $history->asns ?? [],
-            knownUserAgentFamilies: $history->userAgentFamilies ?? [],
         );
     }
 }

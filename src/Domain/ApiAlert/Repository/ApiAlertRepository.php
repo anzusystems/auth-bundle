@@ -38,6 +38,7 @@ final class ApiAlertRepository extends AbstractAnzuRepository
     private const string ALIAS = 'apiAlert';
 
     private const string PARAMETER_STATE_RESOLUTIONS = 'stateResolutions';
+    private const string PARAMETER_STATE_OPEN = 'stateOpen';
 
     /**
      * @param class-string<AbstractApiAlert> $entityClass
@@ -184,14 +185,6 @@ final class ApiAlertRepository extends AbstractAnzuRepository
         );
     }
 
-    /**
-     * @return Collection<int, AbstractApiAlert>
-     */
-    public function findAllOpenByConnection(McpConnection $connection): Collection
-    {
-        return $this->findAllOpenByConnections([$connection]);
-    }
-
     public function existsByRuleAndConnection(string $rule, McpConnection $connection): bool
     {
         return $this->count([
@@ -322,10 +315,12 @@ final class ApiAlertRepository extends AbstractAnzuRepository
             $queryBuilder->setParameter(self::PARAMETER_STATE_RESOLUTIONS, $resolutions);
         }
         if (in_array(needle: ApiAlertState::Open, haystack: $states, strict: true)) {
-            $conditions[] = 'apiAlert.resolution IS NULL AND apiAlert.ownerConfirmedAt IS NULL';
+            $conditions[] = sprintf('apiAlert.status = :%s AND apiAlert.ownerConfirmedAt IS NULL', self::PARAMETER_STATE_OPEN);
+            $queryBuilder->setParameter(self::PARAMETER_STATE_OPEN, ApiAlertStatus::Open);
         }
         if (in_array(needle: ApiAlertState::OwnerConfirmed, haystack: $states, strict: true)) {
-            $conditions[] = 'apiAlert.resolution IS NULL AND apiAlert.ownerConfirmedAt IS NOT NULL';
+            $conditions[] = sprintf('apiAlert.status = :%s AND apiAlert.ownerConfirmedAt IS NOT NULL', self::PARAMETER_STATE_OPEN);
+            $queryBuilder->setParameter(self::PARAMETER_STATE_OPEN, ApiAlertStatus::Open);
         }
 
         return $queryBuilder->andWhere($queryBuilder->expr()->orX(...$conditions));

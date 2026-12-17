@@ -25,7 +25,6 @@ final readonly class ApiAlertConnectionActivity
         public McpConnection $connection,
         public bool $ownerProtected,
         public ?ApiAlertConnectionType $connectionType,
-        public DateTimeImmutable $firstHour,
         public bool $learning,
         public array $windowHours,
         public array $historyHours,

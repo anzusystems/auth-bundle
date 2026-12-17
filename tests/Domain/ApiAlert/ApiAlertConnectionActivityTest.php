@@ -109,7 +109,6 @@ final class ApiAlertConnectionActivityTest extends TestCase
             connection: new McpConnection(authMethod: McpAuthMethod::OAuth, id: 1, clientId: null, clientName: 'Example client'),
             ownerProtected: false,
             connectionType: null,
-            firstHour: new DateTimeImmutable('2026-01-01 00:00:00'),
             learning: $learning,
             windowHours: $windowHours,
             historyHours: $historyHours,

@@ -36,12 +36,6 @@ final readonly class McpConnectionEventFacade
             operation: $cause->operation,
             params: $cause->toApiLogParams(),
         );
-        $this->alertRevocationFacade?->process(new McpConnectionRevocation(
-            connection: $connection,
-            userId: $userId,
-            operation: $cause->operation,
-            byUserId: $cause->byUserId,
-            leak: $cause->leak,
-        ));
+        $this->alertRevocationFacade?->process(new McpConnectionRevocation(connection: $connection, cause: $cause));
     }
 }

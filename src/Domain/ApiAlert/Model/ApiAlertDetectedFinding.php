@@ -16,6 +16,7 @@ final readonly class ApiAlertDetectedFinding
     public function __construct(
         public ApiAlertWindowRuleInterface $rule,
         public ApiAlertRuleConfig $config,
+        public ApiAlertConnection $connection,
         public ApiAlertFinding $finding,
         public array $relatedRules,
     ) {

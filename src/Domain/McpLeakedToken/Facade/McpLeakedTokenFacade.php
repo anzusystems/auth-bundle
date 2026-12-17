@@ -20,7 +20,6 @@ use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
-use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use Psr\Cache\InvalidArgumentException;
 use RedisException;
@@ -91,7 +90,7 @@ final readonly class McpLeakedTokenFacade
 
     private function revokePersonalAccessToken(McpPlainToken $token, McpTokenLeak $leak): void
     {
-        $personalAccessToken = $this->credentialResolver->resolvePersonalAccessToken($token, AnzuApp::date());
+        $personalAccessToken = $this->credentialResolver->resolvePersonalAccessToken($token);
         if (null === $personalAccessToken) {
             return;
         }
@@ -104,7 +103,7 @@ final readonly class McpLeakedTokenFacade
      */
     private function revokeGrant(McpPlainToken $token, McpTokenLeak $leak): void
     {
-        $grant = $this->credentialResolver->resolveGrant($token, AnzuApp::date());
+        $grant = $this->credentialResolver->resolveGrant($token);
         if (null === $grant) {
             return;
         }

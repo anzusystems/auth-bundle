@@ -32,7 +32,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\NoopApiAlertNotifier;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
@@ -144,7 +143,6 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         ApiAlertManager::class,
         ApiAlertRuleSettingManager::class,
         ApiAlertRuleProvider::class,
-        ApiAlertRuleConfigProvider::class,
         ApiAlertConnectionResolver::class,
         ApiAlertConnectionFacade::class,
         ApiAlertDetectionContextBuilder::class,

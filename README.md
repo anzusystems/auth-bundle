@@ -604,8 +604,9 @@ skipped, it ends unused before that. The final-notice windows of consecutive run
 be idempotent per (connection, daysRemaining) pair.
 
 With `api_alert` enabled, every stored revocation of a personal access token or a connection goes to the alert engine
-(`ApiAlertRevocationFacade::process()`). Its `McpConnectionRevocation` holds the connection, the owner id, the
-operation (`revoked`, `reuseRevoked`, `leakRevoked`, `autoRevoked`), the id of the user who revoked it and the leak. A
+(`ApiAlertRevocationFacade::process()`). Its `McpConnectionRevocation` holds the connection and the
+`McpConnectionRevocationCause`: the operation (`revoked`, `reuseRevoked`, `leakRevoked`, `autoRevoked`), the id of the
+user who revoked it and the leak. A
 connection that was already revoked is not passed on. The engine logs its own errors, so the revocation stays stored
 and its caller gets no exception.
 
@@ -800,7 +801,7 @@ A window rule creates a finding with `ApiAlertFinding::createForHour(ApiAlertCon
 ApiAlertWindowHour $hour, list<ApiAlertComparison> $comparisons, ?ApiAlertSeverity $raisedSeverity = null)`. The alert
 gets the base severity of the rule definition; a rule passes `$raisedSeverity` only when the finding is more serious.
 The finding of a revocation rule comes from the engine (`ApiAlertFinding::createFromRevocation($revocation, $metric)`):
-no hour and one comparison whose metric is the code of the rule and which observed 1 against a threshold of 1.
+no window hour and one comparison whose metric is the code of the rule and which observed 1 against a threshold of 1.
 
 An `ApiAlertComparison` holds what the rule measured. Its metric is a case of a string-backed enum of the host, and the
 evidence stores the value of the case:
@@ -814,11 +815,11 @@ evidence stores the value of the case:
 
 ### Context and evidence
 
-`ApiAlertDetectionContext` covers one batch of `ApiAlertDetectionFacade::BATCH_SIZE` (200) connections of a channel:
-the window (`windowFrom`, `windowUntil`), the start of the history and, in `connections`, an
-`ApiAlertConnectionActivity` per connection: whether the owner is protected, connection type (`local` for a
-personal access token or a loopback redirect URI, `hosted` for another one, null when unknown), the first hour of the connection, whether
-it is still learning (younger than `learning_days`), its window hours, its history hours (`ApiUsageConnectionHour` of
+`ApiAlertDetectionContext` covers one batch of `ApiAlertDetectionFacade::BATCH_SIZE` (200) connections of a channel.
+Its `connections` hold an `ApiAlertConnectionActivity` per connection that is not revoked: whether the owner is
+protected, connection type (`local` for a personal access token or a loopback redirect URI, `hosted` for another one,
+null when unknown), whether it is still learning (its first hour in the summary is less than `learning_days` before
+the window), its window hours, its history hours (`ApiUsageConnectionHour` of
 common-bundle) and the countries, networks and user agent families it used before the window. Other connections of the same client count only through
 `countClientConnectionsByAsn()`. The history is cached per connection in `history_cache_pool`; after each batch the
 engine renews the lock of the usage processing of common-bundle (`ApiUsageProcessLock::renew()`) and stops the channel
@@ -866,7 +867,7 @@ alert or the rule setting is stored:
 
 | Method | When |
 |---|---|
-| `notifyCreated($alert)` | an alert becomes `high`, or its automatic disconnect failed |
+| `notifyEscalated($alert)` | an alert becomes `high`, or its automatic disconnect failed |
 | `notifyAutoDisconnected($alert)` | the engine revoked the connection of an alert |
 | `notifyConnectionRevoked($alert)` | the owner is to be told that the connection was revoked: an automatic disconnect, or an alert of a revocation rule with `ownerNotify` |
 | `notifyOwnerWarning($alert)` | the owner is to be told about an open alert of a window rule with `ownerNotify`, once per alert |
@@ -879,7 +880,7 @@ Each method is called at most once per change, and the engine does not repeat a 
 throw: the engine logs an exception as a failed finding or revocation rule, and `ApiAlertRuleFacade::update()` passes
 it to its caller after the setting is stored.
 
-`ApiAlertNotificationFacade` logs a warning before every `notifyCreated()`, `API alert escalated.`
+`ApiAlertNotificationFacade` logs a warning before every `notifyEscalated()`, `API alert escalated.`
 (`ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED`), and before every `notifyAutoDisconnected()`,
 `API alert disconnected its connection automatically.` (`ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECTED`).
 Both carry `alertId`, `rule`, `severity`, `credentialType` and `credentialId`; the alert of a revocation rule after a

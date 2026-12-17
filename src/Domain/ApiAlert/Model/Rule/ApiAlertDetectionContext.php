@@ -16,26 +16,9 @@ final readonly class ApiAlertDetectionContext
      */
     public function __construct(
         public ApiLogChannel $channel,
-        public DateTimeImmutable $windowFrom,
-        public DateTimeImmutable $windowUntil,
-        public DateTimeImmutable $historyFrom,
         public array $connections,
         private ApiAlertClientConnectionCounts $clientConnectionCounts,
     ) {
-    }
-
-    public function findWindowHour(ApiAlertFinding $finding): ?ApiAlertWindowHour
-    {
-        $hour = $finding->hour;
-        $activity = $this->connections[$finding->connection->getKey()] ?? null;
-        if (null === $hour || null === $activity) {
-            return null;
-        }
-
-        return array_find(
-            $activity->windowHours,
-            static fn (ApiAlertWindowHour $windowHour): bool => $windowHour->hour->getTimestamp() === $hour->getTimestamp(),
-        );
     }
 
     /**

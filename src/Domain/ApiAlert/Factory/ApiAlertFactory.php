@@ -11,7 +11,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertDetectedFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertWindowHour;
@@ -48,13 +47,11 @@ final class ApiAlertFactory
     public function createFromWindowFinding(
         ApiLogChannel $channel,
         ApiAlertDetectedFinding $detected,
-        ApiAlertConnection $connection,
         ApiAlertWindowHour $hour,
-        ApiAlertConnectionActivity $activity,
     ): AbstractApiAlert {
         $evidence = ApiAlertEvidence::createFromWindowHour(
             hour: $hour,
-            connectionType: $activity->connectionType,
+            connectionType: $detected->connection->connectionType,
             comparisons: $detected->finding->comparisons,
             params: $detected->config->params,
             historyDays: $this->historyDays,
@@ -64,7 +61,7 @@ final class ApiAlertFactory
         return $this->createAlert(
             rule: $detected->rule,
             finding: $detected->finding,
-            connection: $connection,
+            connection: $detected->connection,
             evidence: $evidence,
             credentialName: $hour->credentialName,
             credentialClientId: $hour->credentialClientId,
@@ -95,7 +92,7 @@ final class ApiAlertFactory
             comparisons: $finding->comparisons,
             params: $config->params,
             historyDays: $this->historyDays,
-            leak: $revocation->leak,
+            leak: $revocation->cause->leak,
         );
 
         return $this->createAlert(

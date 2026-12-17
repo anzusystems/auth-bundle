@@ -30,7 +30,7 @@ final readonly class ApiAlertConnectionResolver
     /**
      * @param Collection<int, ApiLogHourlyGroup> $groups
      *
-     * @return array<string, ApiAlertConnection> by McpConnection::getKey()
+     * @return array<string, ApiAlertConnection> the connections that are not revoked, by McpConnection::getKey()
      */
     public function resolveConnections(Collection $groups): array
     {
@@ -41,9 +41,12 @@ final readonly class ApiAlertConnectionResolver
             }
         }
 
-        return $this->resolveByIds(
-            personalAccessTokenIds: array_values($idsByType[McpAuthMethod::PersonalAccessToken->value] ?? []),
-            grantIds: array_values($idsByType[McpAuthMethod::OAuth->value] ?? []),
+        return array_filter(
+            $this->resolveByIds(
+                personalAccessTokenIds: array_values($idsByType[McpAuthMethod::PersonalAccessToken->value] ?? []),
+                grantIds: array_values($idsByType[McpAuthMethod::OAuth->value] ?? []),
+            ),
+            static fn (ApiAlertConnection $connection): bool => false === $connection->revoked,
         );
     }
 

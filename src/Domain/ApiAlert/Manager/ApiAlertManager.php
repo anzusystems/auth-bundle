@@ -78,7 +78,7 @@ final class ApiAlertManager extends AbstractManager
      */
     public function resolveAllOpenByConnection(McpConnection $connection, ApiAlertResolution $resolution, ?AnzuUser $by): Collection
     {
-        $alerts = $this->alertRepository->findAllOpenByConnection($connection);
+        $alerts = $this->alertRepository->findAllOpenByConnections([$connection]);
         foreach ($alerts as $alert) {
             $this->resolve(alert: $alert, resolution: $resolution, by: $by, flush: false);
         }

@@ -11,7 +11,7 @@ use AnzuSystems\Contracts\Entity\AnzuUser;
 
 final readonly class NoopApiAlertNotifier implements ApiAlertNotifierInterface
 {
-    public function notifyCreated(AbstractApiAlert $alert): void
+    public function notifyEscalated(AbstractApiAlert $alert): void
     {
     }
 

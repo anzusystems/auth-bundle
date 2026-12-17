@@ -14,7 +14,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleCountsDt
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleUpdateDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
@@ -39,7 +38,6 @@ final readonly class ApiAlertRuleFacade
 {
     public function __construct(
         private ApiAlertRuleProvider $ruleProvider,
-        private ApiAlertRuleConfigProvider $ruleConfigProvider,
         private ApiAlertRuleConfigFactory $ruleConfigFactory,
         private ApiAlertRuleDtoFactory $ruleDtoFactory,
         private ApiAlertRuleSettingRepository $settingRepository,
@@ -82,7 +80,7 @@ final readonly class ApiAlertRuleFacade
         $rule = $this->ruleProvider->provideRule($channel, $code) ?? throw new NotFoundHttpException();
         $this->validator->validate(new ApiAlertRuleUpdate(rule: $rule, update: $dto));
         $setting = $this->settingRepository->findOneByChannelAndRule($channel, $code);
-        $oldConfig = $this->ruleConfigProvider->provideConfig(channel: $channel, rule: $rule);
+        $oldConfig = $this->ruleConfigFactory->createFromSetting(rule: $rule, setting: $setting);
         $newConfig = $this->ruleConfigFactory->create(
             rule: $rule,
             params: $dto->params,

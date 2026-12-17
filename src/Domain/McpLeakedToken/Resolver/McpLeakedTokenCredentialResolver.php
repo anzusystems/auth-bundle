@@ -11,7 +11,7 @@ use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
-use DateTimeImmutable;
+use AnzuSystems\Contracts\AnzuApp;
 use RedisException;
 
 /**
@@ -25,20 +25,16 @@ final readonly class McpLeakedTokenCredentialResolver
     ) {
     }
 
-    public function resolvePersonalAccessToken(McpPlainToken $token, DateTimeImmutable $now): ?AbstractPersonalAccessToken
+    public function resolvePersonalAccessToken(McpPlainToken $token): ?AbstractPersonalAccessToken
     {
         $personalAccessToken = $this->credentialResolver->resolvePersonalAccessToken($token);
         if (null === $personalAccessToken
             || $personalAccessToken->isRevoked()
+            || $personalAccessToken->isExpired()
             || false === $this->credentialResolver->isSecretMatching(credential: $personalAccessToken, token: $token)
         ) {
             return null;
         }
-        $expiresAt = $personalAccessToken->getExpiresAt();
-        if ($expiresAt instanceof DateTimeImmutable && $expiresAt <= $now) {
-            return null;
-        }
-
         return $personalAccessToken;
     }
 
@@ -49,7 +45,7 @@ final readonly class McpLeakedTokenCredentialResolver
      *
      * @throws RedisException
      */
-    public function resolveGrant(McpPlainToken $token, DateTimeImmutable $now): ?AbstractMcpOAuthGrant
+    public function resolveGrant(McpPlainToken $token): ?AbstractMcpOAuthGrant
     {
         if ($token->isLegacy()
             && $token->kind->is(McpTokenKind::AccessToken)
@@ -60,7 +56,7 @@ final readonly class McpLeakedTokenCredentialResolver
         $grant = $this->credentialResolver->resolveGrant($token);
         if (null === $grant
             || false === $this->credentialResolver->isSecretMatching(credential: $grant, token: $token)
-            || false === $grant->isActive($now)
+            || false === $grant->isActive(AnzuApp::date())
         ) {
             return null;
         }

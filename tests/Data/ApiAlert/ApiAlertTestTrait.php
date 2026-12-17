@@ -278,4 +278,22 @@ trait ApiAlertTestTrait
     {
         return AnzuApp::date()->setTime(hour: (int) AnzuApp::date()->format('G'), minute: 0)->modify('-1 hour');
     }
+
+    /**
+     * @return array{alertId: int|null, rule: string, severity: string, credentialType: string, credentialId: int}
+     */
+    protected function createAlertLogContext(
+        ?int $alertId,
+        McpConnection $connection,
+        ApiAlertSeverity $severity,
+        string $rule = TestCallVolumeRule::CODE,
+    ): array {
+        return [
+            'alertId' => $alertId,
+            'rule' => $rule,
+            'severity' => $severity->value,
+            'credentialType' => $connection->authMethod->value,
+            'credentialId' => $connection->id,
+        ];
+    }
 }

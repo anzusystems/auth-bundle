@@ -25,8 +25,8 @@ final readonly class ApiAlertRuleConfigFactory
     {
         $definition = $rule->getDefinition();
         $values = [];
-        foreach ($definition->params as $paramDefinition) {
-            $values[$paramDefinition->name] = $this->resolveParam(definition: $paramDefinition, value: $params[$paramDefinition->name] ?? null);
+        foreach ($definition->params as $param) {
+            $values[$param->value] = $this->resolveParam(definition: $param->getDefinition(), value: $params[$param->value] ?? null);
         }
 
         return new ApiAlertRuleConfig(

@@ -683,15 +683,36 @@ in each. The rule implements one of two interfaces; the interface and the attrib
   `ApiAlertFinding`s for the recomputed hours.
 * `ApiAlertRevocationRuleInterface`: `evaluate(McpConnectionRevocation $revocation, ApiAlertRuleConfig $config)`
   returns a finding or null when an MCP connection is revoked. The engine evaluates the rules of the `mcp` channel.
+  `ApiAlertFinding::createFromRevocation($revocation, $metric)` creates such a finding: `high`, without an hour, with
+  one comparison of the metric that observed 1 against a threshold of 1.
 
 Both define a code (`getCode()`, at most 32 characters, unique in a channel) and an `ApiAlertRuleDefinition`
-(`getDefinition()`): the base severity, the switches `ownerNotify` and `autoDisconnect`, the parameters
-(`ApiAlertParamDefinition`: name, default, min, max, unit and an optional parameter the value must be greater than)
-and, for a window rule, the tools whose calls it reads in the history hours (`historyOperations`). A switch
+(`getDefinition()`): the base severity, the switches `ownerNotify` and `autoDisconnect`, the parameters and, for a
+window rule, the tools whose calls it reads in the history hours (`historyOperations`). A switch
 (`ApiAlertRuleSwitch`) is `On` or `Off`, which an admin cannot change, or `Optional`, which is off until an admin turns
 it on. `ApiAlertRuleConfig` holds the values in force: the stored setting of the rule, or the defaults.
 
+The parameters of a rule are the cases of a string-backed enum of the host that implements `ApiAlertParamInterface`.
+The value of a case is the name of the parameter: the admin API shows it, and the rule setting and the evidence of an
+alert store it, so renaming a case needs a migration of the stored settings. `getDefinition()` of a case returns an
+`ApiAlertParamDefinition`: the default, min, max, unit and an optional parameter of the same rule the value must be
+greater than (`greaterThan`). The rule reads a value with `$config->getParam(CallVolumeParam::MinCalls)`.
+
 ```php
+enum CallVolumeParam: string implements ApiAlertParamInterface
+{
+    case MinCalls = 'minCalls';
+    case HighFromCalls = 'highFromCalls';
+
+    public function getDefinition(): ApiAlertParamDefinition
+    {
+        return match ($this) {
+            self::MinCalls => new ApiAlertParamDefinition(default: 500, min: 1, max: 10_000, unit: ApiAlertParamUnit::Count),
+            self::HighFromCalls => new ApiAlertParamDefinition(default: 2_000, min: 2, max: 50_000, unit: ApiAlertParamUnit::Count, greaterThan: self::MinCalls),
+        };
+    }
+}
+
 #[AsApiAlertRule(channel: ApiLogChannel::Mcp)]
 final class CallVolumeRule implements ApiAlertWindowRuleInterface
 {
@@ -706,19 +727,20 @@ final class CallVolumeRule implements ApiAlertWindowRuleInterface
             baseSeverity: ApiAlertSeverity::Medium,
             ownerNotify: ApiAlertRuleSwitch::Optional,
             autoDisconnect: ApiAlertRuleSwitch::Optional,
-            params: [new ApiAlertParamDefinition(name: 'minCalls', default: 500, min: 1, max: 10_000, unit: ApiAlertParamUnit::Count)],
+            params: CallVolumeParam::cases(),
         );
     }
 
     public function evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): iterable
     {
-        $minCalls = $config->getParam('minCalls');
+        $minCalls = $config->getParam(CallVolumeParam::MinCalls);
+        $highFromCalls = $config->getParam(CallVolumeParam::HighFromCalls);
         foreach ($context->connections as $activity) {
             foreach ($activity->windowHours as $hour) {
                 if ($hour->calls >= $minCalls) {
                     yield new ApiAlertFinding(
                         connection: $activity->connection,
-                        severity: ApiAlertSeverity::Medium,
+                        severity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : ApiAlertSeverity::Medium,
                         hour: $hour->hour,
                         comparisons: [new ApiAlertComparison(metric: 'callsPerHour', observed: $hour->calls, baseline: null, threshold: $minCalls)],
                     );
@@ -735,7 +757,8 @@ code longer than 32 characters.
 
 The rule input and output (definition, context, finding, comparison, configuration) are in
 `Domain\ApiAlert\Model\Rule`, the bodies and results of the admin API in `Domain\ApiAlert\Model\DataObject`, and the enums
-in `Domain\ApiAlert\Model\Enum`. The attribute is `AnzuSystems\AuthBundle\Attributes\AsApiAlertRule`.
+in `Domain\ApiAlert\Model\Enum`. The interfaces of rules and parameters are in `AnzuSystems\AuthBundle\Contracts`, the
+attribute is `AnzuSystems\AuthBundle\Attributes\AsApiAlertRule`.
 
 ### Context and evidence
 
@@ -779,6 +802,13 @@ with a finding in the same hour (`relatedRules`) and, for a leak, the leak.
 Each event is dispatched at most once, and the engine does not repeat a lost one. An exception of a listener is logged
 (`ApiAlertEventDispatcher::LOG_MESSAGE_LISTENER_FAILED`) and the engine continues, so a listener that sends mail must
 not depend on a later retry.
+
+The engine logs a warning with every `ApiAlertEscalatedEvent`, `API alert escalated.`
+(`ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED`), and with every `ApiAlertAutoDisconnectedEvent`,
+`API alert disconnected its connection automatically.` (`ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECTED`).
+Both carry `alertId`, `rule`, `severity`, `credentialType` and `credentialId`; the alert of a revocation rule after a
+leak also `origin`, `source` and `tokenKind` of the leak. The classes that write them are `ApiAlertDetectionFacade` and
+`ApiAlertRevocationFacade`; a host can send their logs to its own channel.
 
 ### Admin API of the host
 

@@ -20,6 +20,7 @@ use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
 use AnzuSystems\AuthBundle\Event\ApiAlertRuleSettingChangedEvent;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeParam;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
@@ -73,22 +74,22 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
         self::assertEquals(
             [
                 new ApiAlertRuleParamDto(
-                    name: TestCallVolumeRule::PARAM_MIN_CALLS,
-                    value: TestCallVolumeRule::MIN_CALLS,
-                    default: TestCallVolumeRule::MIN_CALLS,
+                    name: TestCallVolumeParam::MinCalls->value,
+                    value: TestCallVolumeParam::MIN_CALLS,
+                    default: TestCallVolumeParam::MIN_CALLS,
                     min: 1,
                     max: 1_000,
                     unit: ApiAlertParamUnit::Count,
                     greaterThan: null,
                 ),
                 new ApiAlertRuleParamDto(
-                    name: TestCallVolumeRule::PARAM_HIGH_FROM_CALLS,
-                    value: TestCallVolumeRule::HIGH_FROM_CALLS,
-                    default: TestCallVolumeRule::HIGH_FROM_CALLS,
+                    name: TestCallVolumeParam::HighFromCalls->value,
+                    value: TestCallVolumeParam::HIGH_FROM_CALLS,
+                    default: TestCallVolumeParam::HIGH_FROM_CALLS,
                     min: 2,
                     max: 5_000,
                     unit: ApiAlertParamUnit::Count,
-                    greaterThan: TestCallVolumeRule::PARAM_MIN_CALLS,
+                    greaterThan: TestCallVolumeParam::MinCalls->value,
                 ),
             ],
             $callRule->params,
@@ -152,17 +153,17 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
     {
         yield 'changed threshold' => [
             'storedParams' => null,
-            'params' => [TestCallVolumeRule::PARAM_MIN_CALLS => 20],
+            'params' => [TestCallVolumeParam::MinCalls->value => 20],
             'autoDisconnect' => false,
-            'expectedParams' => [TestCallVolumeRule::PARAM_MIN_CALLS => 20],
-            'expectedChanges' => [TestCallVolumeRule::PARAM_MIN_CALLS => ['old' => TestCallVolumeRule::MIN_CALLS, 'new' => 20]],
+            'expectedParams' => [TestCallVolumeParam::MinCalls->value => 20],
+            'expectedChanges' => [TestCallVolumeParam::MinCalls->value => ['old' => TestCallVolumeParam::MIN_CALLS, 'new' => 20]],
         ];
         yield 'back to the default' => [
-            'storedParams' => [TestCallVolumeRule::PARAM_MIN_CALLS => 20],
-            'params' => [TestCallVolumeRule::PARAM_MIN_CALLS => TestCallVolumeRule::MIN_CALLS],
+            'storedParams' => [TestCallVolumeParam::MinCalls->value => 20],
+            'params' => [TestCallVolumeParam::MinCalls->value => TestCallVolumeParam::MIN_CALLS],
             'autoDisconnect' => false,
             'expectedParams' => [],
-            'expectedChanges' => [TestCallVolumeRule::PARAM_MIN_CALLS => ['old' => 20, 'new' => TestCallVolumeRule::MIN_CALLS]],
+            'expectedChanges' => [TestCallVolumeParam::MinCalls->value => ['old' => 20, 'new' => TestCallVolumeParam::MIN_CALLS]],
         ];
         yield 'automatic disconnect' => [
             'storedParams' => null,
@@ -173,7 +174,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
         ];
         yield 'no change' => [
             'storedParams' => null,
-            'params' => [TestCallVolumeRule::PARAM_MIN_CALLS => TestCallVolumeRule::MIN_CALLS],
+            'params' => [TestCallVolumeParam::MinCalls->value => TestCallVolumeParam::MIN_CALLS],
             'autoDisconnect' => false,
             'expectedParams' => null,
             'expectedChanges' => null,
@@ -206,7 +207,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
     public static function refusedUpdateDataProvider(): iterable
     {
         $row = ['code' => TestCallVolumeRule::CODE, 'params' => [], 'ownerNotify' => false];
-        $minCallsPath = sprintf(ApiAlertRuleUpdateValidValidator::PATH_PARAMS, TestCallVolumeRule::PARAM_MIN_CALLS);
+        $minCallsPath = sprintf(ApiAlertRuleUpdateValidValidator::PATH_PARAMS, TestCallVolumeParam::MinCalls->value);
 
         yield 'unknown rule' => [...$row, 'code' => self::UNKNOWN_CODE, 'expectedErrors' => []];
         yield 'rule without settings' => [
@@ -227,29 +228,29 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
         ];
         yield 'text value' => [
             ...$row,
-            'params' => [TestCallVolumeRule::PARAM_MIN_CALLS => '20'],
+            'params' => [TestCallVolumeParam::MinCalls->value => '20'],
             'expectedErrors' => [$minCallsPath => [ValidationException::ERROR_FIELD_INVALID]],
         ];
         yield 'float value' => [
             ...$row,
-            'params' => [TestCallVolumeRule::PARAM_MIN_CALLS => 20.5],
+            'params' => [TestCallVolumeParam::MinCalls->value => 20.5],
             'expectedErrors' => [$minCallsPath => [ValidationException::ERROR_FIELD_INVALID]],
         ];
         yield 'value under the minimum' => [
             ...$row,
-            'params' => [TestCallVolumeRule::PARAM_MIN_CALLS => 0],
+            'params' => [TestCallVolumeParam::MinCalls->value => 0],
             'expectedErrors' => [$minCallsPath => [ValidationException::ERROR_FIELD_RANGE_MIN]],
         ];
         yield 'value over the maximum' => [
             ...$row,
-            'params' => [TestCallVolumeRule::PARAM_MIN_CALLS => 1_001],
+            'params' => [TestCallVolumeParam::MinCalls->value => 1_001],
             'expectedErrors' => [$minCallsPath => [ValidationException::ERROR_FIELD_RANGE_MAX]],
         ];
         yield 'value not greater than the lower parameter' => [
             ...$row,
-            'params' => [TestCallVolumeRule::PARAM_MIN_CALLS => 10, TestCallVolumeRule::PARAM_HIGH_FROM_CALLS => 10],
+            'params' => [TestCallVolumeParam::MinCalls->value => 10, TestCallVolumeParam::HighFromCalls->value => 10],
             'expectedErrors' => [
-                sprintf(ApiAlertRuleUpdateValidValidator::PATH_PARAMS, TestCallVolumeRule::PARAM_HIGH_FROM_CALLS) => [ValidationException::ERROR_FIELD_RANGE_MIN],
+                sprintf(ApiAlertRuleUpdateValidValidator::PATH_PARAMS, TestCallVolumeParam::HighFromCalls->value) => [ValidationException::ERROR_FIELD_RANGE_MIN],
             ],
         ];
     }
@@ -263,7 +264,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             self::LOCKING_WITHOUT_ROW => 1,
             default => null,
         };
-        $dto = $this->createUpdateDto(params: [TestCallVolumeRule::PARAM_MIN_CALLS => 20], lockingVersion: $lockingVersion);
+        $dto = $this->createUpdateDto(params: [TestCallVolumeParam::MinCalls->value => 20], lockingVersion: $lockingVersion);
 
         $this->assertEntityChanged($dto);
     }
@@ -312,7 +313,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             },
         );
 
-        $this->assertEntityChanged($this->createUpdateDto(params: [TestCallVolumeRule::PARAM_MIN_CALLS => 20]));
+        $this->assertEntityChanged($this->createUpdateDto(params: [TestCallVolumeParam::MinCalls->value => 20]));
     }
 
     private function assertEntityChanged(ApiAlertRuleUpdateDto $dto): void

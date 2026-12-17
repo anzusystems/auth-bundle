@@ -166,10 +166,10 @@ final readonly class ApiAlertRuleFacade
     private function collectChangedParams(ApiAlertRuleInterface $rule, ApiAlertRuleConfig $config): array
     {
         $params = [];
-        foreach ($rule->getDefinition()->params as $definition) {
-            $value = $config->getParam($definition->name);
-            if ($value !== $definition->default) {
-                $params[$definition->name] = $value;
+        foreach ($rule->getDefinition()->params as $param) {
+            $value = $config->getParam($param);
+            if ($value !== $param->getDefinition()->default) {
+                $params[$param->value] = $value;
             }
         }
 

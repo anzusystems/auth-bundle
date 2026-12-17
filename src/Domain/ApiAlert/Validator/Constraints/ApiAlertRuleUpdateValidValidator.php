@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints;
 
+use AnzuSystems\AuthBundle\Contracts\ApiAlertParamInterface;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleConfigFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertRuleUpdate;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertParamDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use Symfony\Component\Validator\Constraint;
@@ -40,19 +40,19 @@ final class ApiAlertRuleUpdateValidValidator extends ConstraintValidator
         }
         $this->validateSwitch(switch: $definition->ownerNotify, value: $update->ownerNotify, path: ApiAlertRuleConfig::CHANGE_OWNER_NOTIFY);
         $this->validateSwitch(switch: $definition->autoDisconnect, value: $update->autoDisconnect, path: ApiAlertRuleConfig::CHANGE_AUTO_DISCONNECT);
-        $definitionsByName = [];
-        foreach ($definition->params as $paramDefinition) {
-            $definitionsByName[$paramDefinition->name] = $paramDefinition;
+        $paramsByName = [];
+        foreach ($definition->params as $param) {
+            $paramsByName[$param->value] = $param;
         }
         $config = $this->configFactory->create(rule: $rule, params: $update->params, ownerNotify: null, autoDisconnect: null);
         foreach ($update->params as $name => $paramValue) {
-            $paramDefinition = $definitionsByName[$name] ?? null;
-            if (null === $paramDefinition || false === is_int($paramValue)) {
+            $param = $paramsByName[$name] ?? null;
+            if (null === $param || false === is_int($paramValue)) {
                 $this->addViolation(path: sprintf(self::PATH_PARAMS, $name), message: ValidationException::ERROR_FIELD_INVALID);
 
                 continue;
             }
-            $this->validateParam(definition: $paramDefinition, value: $paramValue, config: $config);
+            $this->validateParam(param: $param, value: $paramValue, config: $config);
         }
     }
 
@@ -64,9 +64,10 @@ final class ApiAlertRuleUpdateValidValidator extends ConstraintValidator
         $this->addViolation(path: $path, message: ValidationException::ERROR_FIELD_INVALID);
     }
 
-    private function validateParam(ApiAlertParamDefinition $definition, int $value, ApiAlertRuleConfig $config): void
+    private function validateParam(ApiAlertParamInterface $param, int $value, ApiAlertRuleConfig $config): void
     {
-        $path = sprintf(self::PATH_PARAMS, $definition->name);
+        $definition = $param->getDefinition();
+        $path = sprintf(self::PATH_PARAMS, $param->value);
         if ($value < $definition->min) {
             $this->addViolation(path: $path, message: ValidationException::ERROR_FIELD_RANGE_MIN);
 
@@ -77,8 +78,8 @@ final class ApiAlertRuleUpdateValidValidator extends ConstraintValidator
 
             return;
         }
-        $lowerParam = $definition->greaterThanParam;
-        if (is_string($lowerParam) && $value <= $config->getParam($lowerParam)) {
+        $lowerParam = $definition->greaterThan;
+        if ($lowerParam instanceof ApiAlertParamInterface && $value <= $config->getParam($lowerParam)) {
             $this->addViolation(path: $path, message: ValidationException::ERROR_FIELD_RANGE_MIN);
         }
     }

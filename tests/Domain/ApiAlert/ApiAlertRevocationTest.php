@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertDetectionFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
@@ -55,6 +57,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
     private const string REVOCATION_REUSE = 'reuse';
     private const string HOST_FAILURE_RESOLVE = 'resolve';
     private const string HOST_FAILURE_AUTO_DISCONNECT = 'autoDisconnect';
+    private const string LEAK_SOURCE = 'example-paste';
 
     protected function tearDown(): void
     {
@@ -93,6 +96,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         ));
 
         self::assertSame([], $this->findAlertsOfRule(connection: $connection, rule: TestRevocationRule::CODE));
+        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED);
     }
 
     /**
@@ -102,6 +106,77 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
     {
         yield 'revoked' => ['operation' => ApiLogConnectionOperation::Revoked];
         yield 'revoked automatically' => ['operation' => ApiLogConnectionOperation::AutoRevoked];
+    }
+
+    /**
+     * @param array<string, string|null> $expectedLeakContext
+     */
+    #[DataProvider('escalationDataProvider')]
+    public function testRevocationRuleAlertEscalates(ApiLogConnectionOperation $operation, ?McpTokenLeak $leak, array $expectedLeakContext): void
+    {
+        $connection = $this->createGrant()->getMcpConnection();
+
+        self::getContainer()->get(ApiAlertRevocationFacade::class)->process(new McpConnectionRevocation(
+            connection: $connection,
+            userId: UserFixtures::TOKEN_MANAGER_ID,
+            operation: $operation,
+            leak: $leak,
+        ));
+
+        $alerts = $this->findAlertsOfRule(connection: $connection, rule: TestRevocationRule::CODE);
+        self::assertCount(1, $alerts);
+        $evidence = $alerts[0]->getEvidence();
+        self::assertNull($evidence['hour']);
+        self::assertEquals(
+            [['metric' => TestRevocationRule::METRIC, 'observed' => 1, 'baseline' => null, 'threshold' => 1]],
+            $evidence['comparisons'],
+        );
+        self::assertCount(1, $this->getRecordedEvents(ApiAlertEscalatedEvent::class));
+        $this->assertWarningLoggedOnce(ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED, [
+            ...$this->createAlertLogContext(
+                alertId: $alerts[0]->getId(),
+                connection: $connection,
+                severity: ApiAlertSeverity::High,
+                rule: TestRevocationRule::CODE,
+            ),
+            ...$expectedLeakContext,
+        ]);
+    }
+
+    /**
+     * @return iterable<string, array{operation: ApiLogConnectionOperation, leak: McpTokenLeak|null, expectedLeakContext: array<string, string|null>}>
+     */
+    public static function escalationDataProvider(): iterable
+    {
+        yield 'reuse' => ['operation' => ApiLogConnectionOperation::ReuseRevoked, 'leak' => null, 'expectedLeakContext' => []];
+        yield 'leak' => [
+            'operation' => ApiLogConnectionOperation::LeakRevoked,
+            'leak' => new McpTokenLeak(origin: McpLeakedTokenOrigin::Github, tokenKind: McpTokenKind::RefreshToken, source: self::LEAK_SOURCE),
+            'expectedLeakContext' => [
+                'origin' => McpLeakedTokenOrigin::Github->value,
+                'source' => self::LEAK_SOURCE,
+                'tokenKind' => McpTokenKind::RefreshToken->value,
+            ],
+        ];
+    }
+
+    public function testFindingFromRevocation(): void
+    {
+        $revocation = new McpConnectionRevocation(
+            connection: $this->createGrant()->getMcpConnection(),
+            userId: UserFixtures::TOKEN_MANAGER_ID,
+            operation: ApiLogConnectionOperation::LeakRevoked,
+        );
+
+        $finding = ApiAlertFinding::createFromRevocation(revocation: $revocation, metric: TestRevocationRule::METRIC);
+
+        self::assertSame($revocation->connection, $finding->connection);
+        self::assertSame(ApiAlertSeverity::High, $finding->severity);
+        self::assertNull($finding->hour);
+        self::assertSame(
+            [['metric' => TestRevocationRule::METRIC, 'observed' => 1, 'baseline' => null, 'threshold' => 1]],
+            array_map(get_object_vars(...), $finding->comparisons),
+        );
     }
 
     #[DataProvider('closingDataProvider')]

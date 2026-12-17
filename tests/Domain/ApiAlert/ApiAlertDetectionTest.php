@@ -21,6 +21,7 @@ use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
 use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeParam;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
@@ -99,11 +100,11 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertNotNull($evidence['hour']);
         self::assertSame('local', $evidence['connectionType']);
         self::assertEquals(
-            [['metric' => TestCallVolumeRule::METRIC, 'observed' => self::FINDING_CALLS, 'baseline' => null, 'threshold' => TestCallVolumeRule::MIN_CALLS]],
+            [['metric' => TestCallVolumeRule::METRIC, 'observed' => self::FINDING_CALLS, 'baseline' => null, 'threshold' => TestCallVolumeParam::MIN_CALLS]],
             $evidence['comparisons'],
         );
         self::assertSame(
-            [TestCallVolumeRule::PARAM_MIN_CALLS => TestCallVolumeRule::MIN_CALLS, TestCallVolumeRule::PARAM_HIGH_FROM_CALLS => TestCallVolumeRule::HIGH_FROM_CALLS],
+            [TestCallVolumeParam::MinCalls->value => TestCallVolumeParam::MIN_CALLS, TestCallVolumeParam::HighFromCalls->value => TestCallVolumeParam::HIGH_FROM_CALLS],
             $evidence['params'],
         );
         self::assertCount(ApiAlertEvidence::IPS_LIMIT, $evidence['ips']);
@@ -141,6 +142,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame($expectedSeverity, $alert->getSeverity());
         self::assertSame($expectedOccurrences, $alert->getOccurrences());
         self::assertCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, $this->getRecordedEvents(ApiAlertEscalatedEvent::class));
+        $this->assertLoggedMessageCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED);
         if ($expectedWrite) {
             self::assertGreaterThan($first->getLockingVersion(), $alert->getLockingVersion());
             self::assertEquals($secondLastAt, $alert->getLastSeenAt());
@@ -312,7 +314,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     public function testSettingChangesTheThreshold(): void
     {
         $connection = $this->createConnection();
-        $this->createRuleSetting(params: [TestCallVolumeRule::PARAM_MIN_CALLS => 20]);
+        $this->createRuleSetting(params: [TestCallVolumeParam::MinCalls->value => 20]);
 
         $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour()));
 
@@ -348,6 +350,11 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             array_map(static fn (ApiAlertOwnerNotifiedEvent $event): bool => $event->connectionRevoked, $this->getRecordedEvents(ApiAlertOwnerNotifiedEvent::class)),
         );
         self::assertSame([], $this->getRecordedEvents(ApiAlertEscalatedEvent::class));
+        $this->assertWarningLoggedOnce(
+            ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECTED,
+            $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::High),
+        );
+        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED);
     }
 
     /**
@@ -384,6 +391,11 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame(ApiAlertSeverity::Medium, $alert->getSeverity());
         $this->assertLoggedMessageCount(1, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED);
         self::assertCount(1, $this->getRecordedEvents(ApiAlertEscalatedEvent::class));
+        $this->assertWarningLoggedOnce(
+            ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED,
+            $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::Medium),
+        );
+        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECTED);
         self::assertSame([], $this->getConnectionRecords(ApiLogConnectionOperation::AutoRevoked));
     }
 
@@ -436,8 +448,13 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
 
         $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour(), toolCalls: self::HIGH_CALLS));
 
-        self::assertSame(ApiAlertSeverity::High, $this->findAlert($connection)->getSeverity());
+        $alert = $this->findAlert($connection);
+        self::assertSame(ApiAlertSeverity::High, $alert->getSeverity());
         $this->assertLoggedMessageCount(1, Level::Error, ApiAlertEventDispatcher::LOG_MESSAGE_LISTENER_FAILED);
+        $this->assertWarningLoggedOnce(
+            ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED,
+            $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::High),
+        );
     }
 
     public function testConnectionsAreProcessedInBatches(): void

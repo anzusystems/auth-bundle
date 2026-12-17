@@ -6,13 +6,11 @@ namespace AnzuSystems\AuthBundle\Tests\Data\ApiAlert;
 
 use AnzuSystems\AuthBundle\Attributes\AsApiAlertRule;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertWindowRuleInterface;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertParamUnit;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertComparison;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertParamDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -25,10 +23,6 @@ use Symfony\Contracts\Service\ResetInterface;
 final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInterface
 {
     public const string CODE = 'TEST_CALLS';
-    public const string PARAM_MIN_CALLS = 'minCalls';
-    public const string PARAM_HIGH_FROM_CALLS = 'highFromCalls';
-    public const int MIN_CALLS = 10;
-    public const int HIGH_FROM_CALLS = 50;
     public const string METRIC = 'callsPerHour';
     public const string HISTORY_OPERATION = 'example_read';
 
@@ -51,17 +45,7 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
             baseSeverity: ApiAlertSeverity::Medium,
             ownerNotify: ApiAlertRuleSwitch::Optional,
             autoDisconnect: ApiAlertRuleSwitch::Optional,
-            params: [
-                new ApiAlertParamDefinition(name: self::PARAM_MIN_CALLS, default: self::MIN_CALLS, min: 1, max: 1_000, unit: ApiAlertParamUnit::Count),
-                new ApiAlertParamDefinition(
-                    name: self::PARAM_HIGH_FROM_CALLS,
-                    default: self::HIGH_FROM_CALLS,
-                    min: 2,
-                    max: 5_000,
-                    unit: ApiAlertParamUnit::Count,
-                    greaterThanParam: self::PARAM_MIN_CALLS,
-                ),
-            ],
+            params: TestCallVolumeParam::cases(),
             historyOperations: [self::HISTORY_OPERATION],
         );
     }
@@ -72,8 +56,8 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
             $this->connection->delete(McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE, ['id' => $this->removedConnection->id]);
             $this->removedConnection = null;
         }
-        $minCalls = $config->getParam(self::PARAM_MIN_CALLS);
-        $highFromCalls = $config->getParam(self::PARAM_HIGH_FROM_CALLS);
+        $minCalls = $config->getParam(TestCallVolumeParam::MinCalls);
+        $highFromCalls = $config->getParam(TestCallVolumeParam::HighFromCalls);
         foreach ($context->connections as $activity) {
             foreach ($activity->windowHours as $hour) {
                 if ($hour->calls < $minCalls) {

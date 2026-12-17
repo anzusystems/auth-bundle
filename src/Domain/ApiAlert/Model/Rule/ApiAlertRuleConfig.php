@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule;
 
+use AnzuSystems\AuthBundle\Contracts\ApiAlertParamInterface;
 use LogicException;
 
 final readonly class ApiAlertRuleConfig
@@ -22,9 +23,9 @@ final readonly class ApiAlertRuleConfig
     ) {
     }
 
-    public function getParam(string $name): int
+    public function getParam(ApiAlertParamInterface $param): int
     {
-        return $this->params[$name] ?? throw new LogicException(sprintf('Rule "%s" has no parameter "%s".', $this->code, $name));
+        return $this->getParamByName($param->value);
     }
 
     /**
@@ -34,11 +35,16 @@ final readonly class ApiAlertRuleConfig
     {
         $values = [];
         foreach ($this->params as $name => $old) {
-            $values[$name] = ['old' => $old, 'new' => $new->getParam($name)];
+            $values[$name] = ['old' => $old, 'new' => $new->getParamByName($name)];
         }
         $values[self::CHANGE_OWNER_NOTIFY] = ['old' => $this->ownerNotify, 'new' => $new->ownerNotify];
         $values[self::CHANGE_AUTO_DISCONNECT] = ['old' => $this->autoDisconnect, 'new' => $new->autoDisconnect];
 
         return array_filter($values, static fn (array $change): bool => $change['old'] !== $change['new']);
+    }
+
+    private function getParamByName(string $name): int
+    {
+        return $this->params[$name] ?? throw new LogicException(sprintf('Rule "%s" has no parameter "%s".', $this->code, $name));
     }
 }

@@ -49,6 +49,8 @@ final readonly class ApiAlertDetectionFacade
     public const string LOG_MESSAGE_FINDING_FAILED = 'API alert finding failed.';
     public const string LOG_MESSAGE_FINDING_WITHOUT_CONNECTION = 'API alert rule returned a finding of a connection outside the batch.';
     public const string LOG_MESSAGE_AUTO_DISCONNECT_FAILED = 'API alert automatic disconnect failed.';
+    public const string LOG_MESSAGE_ESCALATED = 'API alert escalated.';
+    public const string LOG_MESSAGE_AUTO_DISCONNECTED = 'API alert disconnected its connection automatically.';
 
     public function __construct(
         private ApiAlertRuleProvider $ruleProvider,
@@ -331,6 +333,7 @@ final readonly class ApiAlertDetectionFacade
             $isAutoDisconnectFailed = true;
         }
         if ($isEscalated || $isAutoDisconnectFailed) {
+            $this->logger->warning(self::LOG_MESSAGE_ESCALATED, $this->createAlertLogContext($alert));
             $this->eventDispatcher->dispatch(new ApiAlertEscalatedEvent($alert));
         }
         if ($detected->config->ownerNotify && null === $alert->getOwnerNotifiedAt()) {
@@ -383,6 +386,7 @@ final readonly class ApiAlertDetectionFacade
         }
         $batch->markDisconnected($connection->connection);
         $this->alertManager->markOwnerNotified($alert);
+        $this->logger->warning(self::LOG_MESSAGE_AUTO_DISCONNECTED, $this->createAlertLogContext($alert));
         $this->eventDispatcher->dispatch(new ApiAlertAutoDisconnectedEvent($alert));
         $this->eventDispatcher->dispatch(new ApiAlertOwnerNotifiedEvent(alert: $alert, connectionRevoked: true));
 
@@ -398,6 +402,20 @@ final readonly class ApiAlertDetectionFacade
             'rule' => $code,
             'credentialType' => $finding->connection->authMethod->value,
             'credentialId' => $finding->connection->id,
+        ];
+    }
+
+    /**
+     * @return array{alertId: int|null, rule: string, severity: string, credentialType: string, credentialId: int}
+     */
+    private function createAlertLogContext(AbstractApiAlert $alert): array
+    {
+        return [
+            'alertId' => $alert->getId(),
+            'rule' => $alert->getRule(),
+            'severity' => $alert->getSeverity()->value,
+            'credentialType' => $alert->getCredentialType()->value,
+            'credentialId' => $alert->getCredentialId(),
         ];
     }
 }

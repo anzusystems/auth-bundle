@@ -22,6 +22,7 @@ final class TestRevocationRule implements ApiAlertRevocationRuleInterface, Reset
 {
     public const string CODE = 'TEST_REVOCATION';
     public const string FAILURE_MESSAGE = 'Test revocation rule failed.';
+    public const string METRIC = 'revokedConnections';
 
     private bool $failing = false;
 
@@ -50,7 +51,7 @@ final class TestRevocationRule implements ApiAlertRevocationRuleInterface, Reset
             return null;
         }
 
-        return new ApiAlertFinding(connection: $revocation->connection, severity: ApiAlertSeverity::High, hour: null, comparisons: []);
+        return ApiAlertFinding::createFromRevocation(revocation: $revocation, metric: self::METRIC);
     }
 
     public function failOnce(): void

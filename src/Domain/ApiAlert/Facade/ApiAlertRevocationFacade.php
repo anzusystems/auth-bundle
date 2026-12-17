@@ -15,6 +15,8 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Event\ApiAlertEscalatedEvent;
 use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
@@ -92,6 +94,7 @@ final readonly class ApiAlertRevocationFacade
             revocation: $revocation,
         ));
         if ($alert->getSeverity()->is(ApiAlertSeverity::High)) {
+            $this->logger->warning(ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED, $this->createAlertLogContext(alert: $alert, leak: $revocation->leak));
             $this->eventDispatcher->dispatch(new ApiAlertEscalatedEvent($alert));
         }
         if ($config->ownerNotify) {
@@ -117,6 +120,39 @@ final readonly class ApiAlertRevocationFacade
             'credentialType' => $revocation->connection->authMethod->value,
             'credentialId' => $revocation->connection->id,
             'operation' => $revocation->operation->value,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     alertId: int|null,
+     *     rule: string,
+     *     severity: string,
+     *     credentialType: string,
+     *     credentialId: int,
+     *     origin?: string,
+     *     source?: string|null,
+     *     tokenKind?: string,
+     * }
+     */
+    private function createAlertLogContext(AbstractApiAlert $alert, ?McpTokenLeak $leak): array
+    {
+        $context = [
+            'alertId' => $alert->getId(),
+            'rule' => $alert->getRule(),
+            'severity' => $alert->getSeverity()->value,
+            'credentialType' => $alert->getCredentialType()->value,
+            'credentialId' => $alert->getCredentialId(),
+        ];
+        if (null === $leak) {
+            return $context;
+        }
+
+        return [
+            ...$context,
+            'origin' => $leak->origin->value,
+            'source' => $leak->source,
+            'tokenKind' => $leak->tokenKind->value,
         ];
     }
 }

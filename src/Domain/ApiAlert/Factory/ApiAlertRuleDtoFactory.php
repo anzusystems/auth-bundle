@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Factory;
 
+use AnzuSystems\AuthBundle\Contracts\ApiAlertParamInterface;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRuleInterface;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleCountsDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleParamDto;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertParamDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
@@ -30,15 +30,7 @@ final readonly class ApiAlertRuleDtoFactory
             severity: $definition->baseSeverity,
             editable: $definition->isEditable(),
             params: array_map(
-                static fn (ApiAlertParamDefinition $paramDefinition): ApiAlertRuleParamDto => new ApiAlertRuleParamDto(
-                    name: $paramDefinition->name,
-                    value: $config->getParam($paramDefinition->name),
-                    default: $paramDefinition->default,
-                    min: $paramDefinition->min,
-                    max: $paramDefinition->max,
-                    unit: $paramDefinition->unit,
-                    greaterThan: $paramDefinition->greaterThanParam,
-                ),
+                fn (ApiAlertParamInterface $param): ApiAlertRuleParamDto => $this->createParamDto(param: $param, config: $config),
                 $definition->params,
             ),
             ownerNotify: $config->ownerNotify,
@@ -49,6 +41,21 @@ final readonly class ApiAlertRuleDtoFactory
             lockingVersion: $setting?->getLockingVersion(),
             modifiedAt: $setting?->getModifiedAt(),
             modifiedBy: $setting?->getModifiedBy(),
+        );
+    }
+
+    private function createParamDto(ApiAlertParamInterface $param, ApiAlertRuleConfig $config): ApiAlertRuleParamDto
+    {
+        $definition = $param->getDefinition();
+
+        return new ApiAlertRuleParamDto(
+            name: $param->value,
+            value: $config->getParam($param),
+            default: $definition->default,
+            min: $definition->min,
+            max: $definition->max,
+            unit: $definition->unit,
+            greaterThan: $definition->greaterThan?->value,
         );
     }
 }

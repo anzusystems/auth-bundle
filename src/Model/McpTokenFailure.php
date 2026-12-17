@@ -55,14 +55,22 @@ final readonly class McpTokenFailure
     }
 
     /**
-     * @return array{reason: string, tokenType: string|null, tokenId: int|null, userId: int|null, clientId: string|null}
+     * @return array{
+     *     reason: string,
+     *     tokenKind: string|null,
+     *     credentialType: string|null,
+     *     credentialId: int|null,
+     *     userId: int|null,
+     *     clientId: string|null,
+     * }
      */
     public function toLogContext(): array
     {
         return [
             'reason' => $this->reason->value,
-            'tokenType' => $this->kind?->value,
-            'tokenId' => $this->connection?->id,
+            'tokenKind' => $this->kind?->value,
+            'credentialType' => $this->connection?->authMethod->value,
+            'credentialId' => $this->connection?->id,
             'userId' => $this->userId,
             'clientId' => $this->connection?->clientId,
         ];

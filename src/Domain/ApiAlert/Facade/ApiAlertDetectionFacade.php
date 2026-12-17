@@ -21,9 +21,8 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\AuthBundle\Event\ApiAlertAutoDisconnectedEvent;
-use AnzuSystems\AuthBundle\Event\ApiAlertEscalatedEvent;
 use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Facade\ApiUsageProcessFacade;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
@@ -49,8 +48,6 @@ final readonly class ApiAlertDetectionFacade
     public const string LOG_MESSAGE_FINDING_FAILED = 'API alert finding failed.';
     public const string LOG_MESSAGE_FINDING_WITHOUT_CONNECTION = 'API alert rule returned a finding of a connection outside the batch.';
     public const string LOG_MESSAGE_AUTO_DISCONNECT_FAILED = 'API alert automatic disconnect failed.';
-    public const string LOG_MESSAGE_ESCALATED = 'API alert escalated.';
-    public const string LOG_MESSAGE_AUTO_DISCONNECTED = 'API alert disconnected its connection automatically.';
 
     public function __construct(
         private ApiAlertRuleProvider $ruleProvider,
@@ -146,7 +143,7 @@ final readonly class ApiAlertDetectionFacade
                 $this->applyFinding(
                     detected: $detected,
                     context: $context,
-                    connection: $connections[ApiAlertDetectionContext::createConnectionKey($detected->finding->connection)],
+                    connection: $connections[$detected->finding->connection->getKey()],
                     batch: $batch,
                 );
             } catch (Throwable $exception) {
@@ -202,26 +199,17 @@ final readonly class ApiAlertDetectionFacade
      */
     private function createBatch(array $connections): ApiAlertDetectionBatch
     {
-        $mcpConnections = array_values(array_map(
+        $mcpConnections = array_map(
             static fn (ApiAlertConnection $connection): McpConnection => $connection->connection,
             $connections,
-        ));
-        $muted = [];
-        $mutedRows = $this->alertRepository->findMutedRulesByConnections(
-            connections: $mcpConnections,
-            since: AnzuApp::date()->modify(sprintf('-%d days', AbstractApiAlert::MUTE_DAYS)),
-        );
-        foreach ($mutedRows as $row) {
-            $connectionKey = ApiLogCredential::createKey(type: $row['credentialType'], id: $row['credentialId']);
-            $connection = $connections[$connectionKey] ?? null;
-            if ($connection instanceof ApiAlertConnection) {
-                $muted[ApiAlertDetectionBatch::createRuleKey($row['rule'], $connection->connection)] = true;
-            }
-        }
+        ) |> array_values(...);
 
         return new ApiAlertDetectionBatch(
             openAlerts: $this->alertRepository->findAllOpenByConnections($mcpConnections),
-            muted: $muted,
+            mutedRules: $this->alertRepository->findMutedRulesByConnections(
+                connections: $mcpConnections,
+                since: AnzuApp::date()->modify(sprintf('-%d days', AbstractApiAlert::MUTE_DAYS)),
+            ),
         );
     }
 
@@ -245,7 +233,7 @@ final readonly class ApiAlertDetectionFacade
             $code = $rule::getCode();
             $config = $configs[$code] ?? throw new LogicException(sprintf('API alert rule "%s" has no config.', $code));
             foreach ($rule->evaluate($context, $config) as $finding) {
-                $connection = $connections[ApiAlertDetectionContext::createConnectionKey($finding->connection)] ?? null;
+                $connection = $connections[$finding->connection->getKey()] ?? null;
                 if (null === $connection) {
                     $this->logger->error(self::LOG_MESSAGE_FINDING_WITHOUT_CONNECTION, $this->createLogContext(code: $code, finding: $finding));
 
@@ -255,7 +243,7 @@ final readonly class ApiAlertDetectionFacade
                     continue;
                 }
                 $findingsByCode[$code][] = $finding;
-                $codesByHour[$this->createHourKey($finding)][$code] = $code;
+                $codesByHour[$finding->connection->getKey()][(int) $finding->hour?->getTimestamp()][$code] = $code;
             }
         }
         $detected = [];
@@ -266,7 +254,10 @@ final readonly class ApiAlertDetectionFacade
                     rule: $rule,
                     config: $configs[$code],
                     finding: $finding,
-                    relatedRules: $this->collectRelatedRules(code: $code, hourCodes: $codesByHour[$this->createHourKey($finding)]),
+                    relatedRules: $this->collectRelatedRules(
+                        code: $code,
+                        hourCodes: $codesByHour[$finding->connection->getKey()][(int) $finding->hour?->getTimestamp()],
+                    ),
                 );
             }
         }
@@ -290,11 +281,6 @@ final readonly class ApiAlertDetectionFacade
         return $related;
     }
 
-    private function createHourKey(ApiAlertFinding $finding): string
-    {
-        return ApiAlertDetectionContext::createConnectionKey($finding->connection) . '|' . $finding->hour?->getTimestamp();
-    }
-
     private function applyFinding(
         ApiAlertDetectedFinding $detected,
         ApiAlertDetectionContext $context,
@@ -308,7 +294,7 @@ final readonly class ApiAlertDetectionFacade
         $code = $detected->rule::getCode();
         $hour = $context->findWindowHour($finding)
             ?? throw new LogicException(sprintf('API alert rule "%s" returned a finding outside the window hours.', $code));
-        $activity = $context->connections[ApiAlertDetectionContext::createConnectionKey($finding->connection)];
+        $activity = $context->connections[$finding->connection->getKey()];
         $found = $this->alertFactory->createFromWindowFinding(
             channel: $context->channel,
             detected: $detected,
@@ -333,8 +319,7 @@ final readonly class ApiAlertDetectionFacade
             $isAutoDisconnectFailed = true;
         }
         if ($isEscalated || $isAutoDisconnectFailed) {
-            $this->logger->warning(self::LOG_MESSAGE_ESCALATED, $this->createAlertLogContext($alert));
-            $this->eventDispatcher->dispatch(new ApiAlertEscalatedEvent($alert));
+            $this->eventDispatcher->dispatchEscalated($alert);
         }
         if ($detected->config->ownerNotify && null === $alert->getOwnerNotifiedAt()) {
             $this->alertManager->markOwnerNotified($alert);
@@ -374,23 +359,35 @@ final readonly class ApiAlertDetectionFacade
     private function disconnect(AbstractApiAlert $alert, ApiAlertConnection $connection, ApiAlertDetectionBatch $batch, ApiAlertFinding $finding): bool
     {
         try {
-            $this->connectionFacade->revokeAutomatically($connection->connection, $alert);
+            $isRevoked = $this->connectionFacade->revoke(
+                connection: $connection->connection,
+                cause: McpConnectionRevocationCause::createAuto(rule: $alert->getRule(), alertId: (int) $alert->getId()),
+            );
         } catch (Throwable $exception) {
-            $this->logger->warning(self::LOG_MESSAGE_AUTO_DISCONNECT_FAILED, [
-                ...$this->createLogContext(code: $alert->getRule(), finding: $finding),
-                'alertId' => $alert->getId(),
-                'exception' => $exception,
-            ]);
+            $this->logAutoDisconnectFailed(alert: $alert, finding: $finding, exception: $exception);
+
+            return false;
+        }
+        if (false === $isRevoked) {
+            $this->logAutoDisconnectFailed(alert: $alert, finding: $finding, exception: null);
 
             return false;
         }
         $batch->markDisconnected($connection->connection);
         $this->alertManager->markOwnerNotified($alert);
-        $this->logger->warning(self::LOG_MESSAGE_AUTO_DISCONNECTED, $this->createAlertLogContext($alert));
-        $this->eventDispatcher->dispatch(new ApiAlertAutoDisconnectedEvent($alert));
+        $this->eventDispatcher->dispatchAutoDisconnected($alert);
         $this->eventDispatcher->dispatch(new ApiAlertOwnerNotifiedEvent(alert: $alert, connectionRevoked: true));
 
         return true;
+    }
+
+    private function logAutoDisconnectFailed(AbstractApiAlert $alert, ApiAlertFinding $finding, ?Throwable $exception): void
+    {
+        $this->logger->warning(self::LOG_MESSAGE_AUTO_DISCONNECT_FAILED, [
+            ...$this->createLogContext(code: $alert->getRule(), finding: $finding),
+            'alertId' => $alert->getId(),
+            'exception' => $exception,
+        ]);
     }
 
     /**
@@ -402,20 +399,6 @@ final readonly class ApiAlertDetectionFacade
             'rule' => $code,
             'credentialType' => $finding->connection->authMethod->value,
             'credentialId' => $finding->connection->id,
-        ];
-    }
-
-    /**
-     * @return array{alertId: int|null, rule: string, severity: string, credentialType: string, credentialId: int}
-     */
-    private function createAlertLogContext(AbstractApiAlert $alert): array
-    {
-        return [
-            'alertId' => $alert->getId(),
-            'rule' => $alert->getRule(),
-            'severity' => $alert->getSeverity()->value,
-            'credentialType' => $alert->getCredentialType()->value,
-            'credentialId' => $alert->getCredentialId(),
         ];
     }
 }

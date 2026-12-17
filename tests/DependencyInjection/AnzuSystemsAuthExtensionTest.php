@@ -36,6 +36,8 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\HttpClient\GithubSecretScanningClient;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Resolver\GithubSecretScanningKeyResolver;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\Handler\McpOAuthRequestDecidedExceptionHandler;
@@ -216,6 +218,10 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         $this->assertHasDefinition(PersonalAccessTokenFacade::class);
         $this->assertHasDefinition(PersonalAccessTokenExpiryNotifierInterface::class);
         $this->assertHasDefinition(PersonalAccessTokenAuthenticator::class);
+        $this->assertHasDefinition(McpTokenFailureLogChecker::class);
+        $credentialResolver = $this->configuration->getDefinition(McpTokenCredentialResolver::class);
+        self::assertNull($credentialResolver->getArgument('$grantRepository'));
+        self::assertNull($credentialResolver->getArgument('$accessTokenStore'));
         $this->assertHasDefinition(CreatePersonalAccessTokenCommand::class);
         $this->assertHasDefinition(ListPersonalAccessTokensCommand::class);
         $this->assertHasDefinition(RevokePersonalAccessTokenCommand::class);
@@ -335,9 +341,9 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         self::assertSame('limiter.mcp_oauth', (string) $this->configuration->getDefinition(McpOAuthRateLimiter::class)->getArgument('$rateLimiterFactory'));
         self::assertSame('http_client', (string) $this->configuration->getDefinition(GithubSecretScanningClient::class)->getArgument('$httpClient'));
         self::assertSame('cache.app', (string) $this->configuration->getDefinition(GithubSecretScanningKeyResolver::class)->getArgument('$cache'));
-        $rateLimiterDefinition = $this->configuration->getDefinition(McpOAuthRateLimiter::class);
-        self::assertNull($rateLimiterDefinition->getArgument('$authFailureLogRateLimiterFactory'));
-        self::assertNull($rateLimiterDefinition->getArgument('$authFailureLogConnectionRateLimiterFactory'));
+        $credentialResolver = $this->configuration->getDefinition(McpTokenCredentialResolver::class);
+        self::assertSame(McpOAuthGrantRepository::class, (string) $credentialResolver->getArgument('$grantRepository'));
+        self::assertSame(McpOAuthAccessTokenStore::class, (string) $credentialResolver->getArgument('$accessTokenStore'));
     }
 
     /**
@@ -362,6 +368,7 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         self::assertSame($apiAlertConfig['protected_roles'] ?? [], $connectionResolver->getArgument('$protectedRoles'));
         $contextBuilder = $this->configuration->getDefinition(ApiAlertDetectionContextBuilder::class);
         self::assertSame($apiAlertConfig['history_days'] ?? 30, $contextBuilder->getArgument('$historyDays'));
+        self::assertSame($apiAlertConfig['history_days'] ?? 30, $this->configuration->getDefinition(ApiAlertFactory::class)->getArgument('$historyDays'));
         self::assertSame($apiAlertConfig['learning_days'] ?? 7, $contextBuilder->getArgument('$learningDays'));
         self::assertSame(
             $apiAlertConfig['history_cache_pool'] ?? null,
@@ -584,6 +591,14 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
             InvalidArgumentException::class,
             '"anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts"',
         ];
+        foreach (['auth_failure_log_rate_limiter', 'auth_failure_log_connection_rate_limiter'] as $option) {
+            yield 'with the removed ' . $option => [
+                [$option => 'limiter.mcp_rejected_log'] + self::MCP_OAUTH_CONFIG,
+                self::PERSONAL_ACCESS_TOKEN_CONFIG,
+                InvalidConfigurationException::class,
+                sprintf('Unrecognized option "%s"', $option),
+            ];
+        }
         yield 'consent url without the request id placeholder' => [
             ['consent_url' => 'https://admin.example.com/consent'] + self::MCP_OAUTH_CONFIG,
             self::PERSONAL_ACCESS_TOKEN_CONFIG,
@@ -708,9 +723,6 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
 
         self::assertSame('github.client', (string) $this->configuration->getDefinition(GithubSecretScanningClient::class)->getArgument('$httpClient'));
         self::assertSame('cache.shared', (string) $this->configuration->getDefinition(GithubSecretScanningKeyResolver::class)->getArgument('$cache'));
-        $rateLimiterDefinition = $this->configuration->getDefinition(McpOAuthRateLimiter::class);
-        self::assertSame('limiter.auth_failure_log', (string) $rateLimiterDefinition->getArgument('$authFailureLogRateLimiterFactory'));
-        self::assertSame('limiter.auth_failure_log_connection', (string) $rateLimiterDefinition->getArgument('$authFailureLogConnectionRateLimiterFactory'));
         self::assertSame(['ROLE_EXAMPLE_ADMIN'], $this->configuration->getDefinition(ApiAlertConnectionResolver::class)->getArgument('$protectedRoles'));
         $contextBuilder = $this->configuration->getDefinition(ApiAlertDetectionContextBuilder::class);
         self::assertSame(14, $contextBuilder->getArgument('$historyDays'));
@@ -778,8 +790,6 @@ mcp_oauth:
     consent_url: 'https://admin.example.com/consent/{requestId}'
     redis_service_id: AppRedis
     rate_limiter: limiter.mcp_oauth
-    auth_failure_log_rate_limiter: limiter.auth_failure_log
-    auth_failure_log_connection_rate_limiter: limiter.auth_failure_log_connection
     client_metadata:
       allowed_hosts:
         - client.example.com

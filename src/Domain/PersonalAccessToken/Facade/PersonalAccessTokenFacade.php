@@ -6,7 +6,7 @@ namespace AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade;
 
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
-use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenCreateResult;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenToolsUpdateDto;
@@ -104,42 +104,17 @@ final readonly class PersonalAccessTokenFacade
         $this->manager->flush();
     }
 
-    public function revoke(AbstractPersonalAccessToken $personalAccessToken, ?AnzuUser $byUser = null): AbstractPersonalAccessToken
+    public function revoke(AbstractPersonalAccessToken $personalAccessToken, McpConnectionRevocationCause $cause): AbstractPersonalAccessToken
     {
-        if ($this->revokeUnlessRevoked($personalAccessToken)) {
-            $this->connectionEventFacade->recordRevoked(
-                connection: $personalAccessToken->getMcpConnection(),
-                userId: (int) $personalAccessToken->getUser()->getId(),
-                byUserId: $byUser?->getId(),
-            );
+        if ($personalAccessToken->isRevoked()) {
+            return $personalAccessToken;
         }
-
-        return $personalAccessToken;
-    }
-
-    public function revokeLeaked(AbstractPersonalAccessToken $personalAccessToken, McpTokenLeak $leak): AbstractPersonalAccessToken
-    {
-        if ($this->revokeUnlessRevoked($personalAccessToken)) {
-            $this->connectionEventFacade->recordLeakRevoked(
-                connection: $personalAccessToken->getMcpConnection(),
-                userId: (int) $personalAccessToken->getUser()->getId(),
-                leak: $leak,
-            );
-        }
-
-        return $personalAccessToken;
-    }
-
-    public function revokeAutomatically(AbstractPersonalAccessToken $personalAccessToken, string $rule, int $alertId): AbstractPersonalAccessToken
-    {
-        if ($this->revokeUnlessRevoked($personalAccessToken)) {
-            $this->connectionEventFacade->recordAutoRevoked(
-                connection: $personalAccessToken->getMcpConnection(),
-                userId: (int) $personalAccessToken->getUser()->getId(),
-                rule: $rule,
-                alertId: $alertId,
-            );
-        }
+        $this->manager->revoke($personalAccessToken);
+        $this->connectionEventFacade->recordRevoked(
+            connection: $personalAccessToken->getMcpConnection(),
+            userId: (int) $personalAccessToken->getUser()->getId(),
+            cause: $cause,
+        );
 
         return $personalAccessToken;
     }
@@ -183,16 +158,6 @@ final readonly class PersonalAccessTokenFacade
             previousExplicitReadTools: $previousExplicitReadTools,
             previousWriteTools: $previousWriteTools,
         );
-    }
-
-    private function revokeUnlessRevoked(AbstractPersonalAccessToken $personalAccessToken): bool
-    {
-        if ($personalAccessToken->isRevoked()) {
-            return false;
-        }
-        $this->manager->revoke($personalAccessToken);
-
-        return true;
     }
 
     /**

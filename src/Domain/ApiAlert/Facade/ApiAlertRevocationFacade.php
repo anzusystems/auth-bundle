@@ -10,14 +10,12 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleConfigProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
-use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
-use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\AuthBundle\Event\ApiAlertEscalatedEvent;
 use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
@@ -78,24 +76,24 @@ final readonly class ApiAlertRevocationFacade
 
     private function applyRevocationRule(ApiAlertRevocationRuleInterface $rule, McpConnectionRevocation $revocation): void
     {
-        $config = $this->ruleConfigProvider->provideConfig(channel: self::CHANNEL, rule: $rule);
-        $finding = $rule->evaluate($revocation, $config);
-        if (null === $finding || $this->alertRepository->existsByRuleAndConnection($rule::getCode(), $revocation->connection)) {
+        if ($rule->getOperation()->isNot($revocation->operation)
+            || $this->alertRepository->existsByRuleAndConnection($rule::getCode(), $revocation->connection)
+        ) {
             return;
         }
+        $config = $this->ruleConfigProvider->provideConfig(channel: self::CHANNEL, rule: $rule);
         $connection = $this->connectionResolver->resolveConnection($revocation->connection)
-            ?? throw new LogicException(sprintf('The revoked connection "%s:%d" does not exist.', $revocation->connection->authMethod->value, $revocation->connection->id));
+            ?? throw new LogicException(sprintf('The revoked connection "%s" does not exist.', $revocation->connection->getKey()));
         $alert = $this->alertManager->create($this->alertFactory->createFromRevocationFinding(
             channel: self::CHANNEL,
             rule: $rule,
             config: $config,
-            finding: $finding,
+            finding: ApiAlertFinding::createFromRevocation(revocation: $revocation, metric: $rule::getCode()),
             connection: $connection,
             revocation: $revocation,
         ));
         if ($alert->getSeverity()->is(ApiAlertSeverity::High)) {
-            $this->logger->warning(ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED, $this->createAlertLogContext(alert: $alert, leak: $revocation->leak));
-            $this->eventDispatcher->dispatch(new ApiAlertEscalatedEvent($alert));
+            $this->eventDispatcher->dispatchEscalated(alert: $alert, leak: $revocation->leak);
         }
         if ($config->ownerNotify) {
             $this->eventDispatcher->dispatch(new ApiAlertOwnerNotifiedEvent(alert: $alert, connectionRevoked: true));
@@ -120,39 +118,6 @@ final readonly class ApiAlertRevocationFacade
             'credentialType' => $revocation->connection->authMethod->value,
             'credentialId' => $revocation->connection->id,
             'operation' => $revocation->operation->value,
-        ];
-    }
-
-    /**
-     * @return array{
-     *     alertId: int|null,
-     *     rule: string,
-     *     severity: string,
-     *     credentialType: string,
-     *     credentialId: int,
-     *     origin?: string,
-     *     source?: string|null,
-     *     tokenKind?: string,
-     * }
-     */
-    private function createAlertLogContext(AbstractApiAlert $alert, ?McpTokenLeak $leak): array
-    {
-        $context = [
-            'alertId' => $alert->getId(),
-            'rule' => $alert->getRule(),
-            'severity' => $alert->getSeverity()->value,
-            'credentialType' => $alert->getCredentialType()->value,
-            'credentialId' => $alert->getCredentialId(),
-        ];
-        if (null === $leak) {
-            return $context;
-        }
-
-        return [
-            ...$context,
-            'origin' => $leak->origin->value,
-            'source' => $leak->source,
-            'tokenKind' => $leak->tokenKind->value,
         ];
     }
 }

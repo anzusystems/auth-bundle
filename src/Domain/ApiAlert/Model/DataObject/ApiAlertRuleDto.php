@@ -36,7 +36,7 @@ final readonly class ApiAlertRuleDto
         #[Serialize]
         public bool $autoDisconnectEditable,
         #[Serialize]
-        public ApiAlertRuleCountsDto $counts30d,
+        public ApiAlertRuleCountsDto $counts,
         #[Serialize]
         public ?int $lockingVersion,
         #[Serialize]

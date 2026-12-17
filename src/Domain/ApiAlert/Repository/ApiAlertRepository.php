@@ -9,7 +9,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleCountsDt
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\CustomFilter\ApiAlertOwnerConfirmedFilter;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\CustomFilter\ApiAlertStateFilter;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertApiParamsResolver;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\CommonBundle\ApiFilter\ApiInfiniteResponseList;
@@ -31,6 +31,7 @@ use Doctrine\ORM\Exception\ORMException;
 use Doctrine\ORM\Query;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 /**
  * @extends AbstractAnzuRepository<AbstractApiAlert>
@@ -65,7 +66,7 @@ final class ApiAlertRepository extends AbstractAnzuRepository
     ): ApiResponseList {
         return parent::findByApiParams(
             apiParams: $this->apiParamsResolver->resolve($apiParams),
-            customFilters: [...$customFilters, new ApiAlertOwnerConfirmedFilter()],
+            customFilters: [...$customFilters, new ApiAlertStateFilter($this->apiParamsResolver)],
             customOrders: $customOrders,
             customInnerFilters: $customInnerFilters,
             fieldCallbacks: $fieldCallbacks,
@@ -89,7 +90,7 @@ final class ApiAlertRepository extends AbstractAnzuRepository
     ): ApiInfiniteResponseList {
         return parent::findByApiParamsWithInfiniteListing(
             apiParams: $this->apiParamsResolver->resolve($apiParams),
-            customFilters: [...$customFilters, new ApiAlertOwnerConfirmedFilter()],
+            customFilters: [...$customFilters, new ApiAlertStateFilter($this->apiParamsResolver)],
             customOrders: $customOrders,
             customInnerFilters: $customInnerFilters,
             fieldCallbacks: $fieldCallbacks,
@@ -98,9 +99,13 @@ final class ApiAlertRepository extends AbstractAnzuRepository
         );
     }
 
-    public function findAllVisibleToOwner(AnzuUser $owner): ApiResponseList
+    /**
+     * @throws BadRequestHttpException
+     */
+    public function findAllVisibleToOwner(AnzuUser $owner, ApiParams $apiParams): ApiResponseList
     {
-        $data = $this->createQueryBuilder(self::ALIAS)
+        $states = $this->apiParamsResolver->resolveOwnerStates($apiParams);
+        $queryBuilder = $this->createQueryBuilder(self::ALIAS)
             ->where('apiAlert.user = :owner')
             ->andWhere('apiAlert.ownerNotifiedAt IS NOT NULL')
             ->andWhere('apiAlert.lastSeenAt >= :since')
@@ -109,9 +114,11 @@ final class ApiAlertRepository extends AbstractAnzuRepository
             ->orderBy('apiAlert.lastSeenAt', Order::Descending->value)
             ->addOrderBy('apiAlert.id', Order::Descending->value)
             ->setMaxResults(AbstractApiAlert::OWNER_LIST_LIMIT)
-            ->getQuery()
-            ->getResult()
         ;
+        if (false === empty($states)) {
+            new ApiAlertStateFilter($this->apiParamsResolver)->applyStates(dqb: $queryBuilder, states: $states);
+        }
+        $data = $queryBuilder->getQuery()->getResult();
 
         return new ApiResponseList()
             ->setTotalCount(count($data))

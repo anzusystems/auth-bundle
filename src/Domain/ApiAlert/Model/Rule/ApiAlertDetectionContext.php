@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertClientConnectionCounts;
-use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use DateTimeImmutable;
@@ -13,7 +12,7 @@ use DateTimeImmutable;
 final readonly class ApiAlertDetectionContext
 {
     /**
-     * @param array<string, ApiAlertConnectionActivity> $connections the connections of one batch by createConnectionKey()
+     * @param array<string, ApiAlertConnectionActivity> $connections the connections of one batch by McpConnection::getKey()
      */
     public function __construct(
         public ApiLogChannel $channel,
@@ -25,15 +24,10 @@ final readonly class ApiAlertDetectionContext
     ) {
     }
 
-    public static function createConnectionKey(McpConnection $connection): string
-    {
-        return ApiLogCredential::createKey(type: $connection->authMethod, id: $connection->id);
-    }
-
     public function findWindowHour(ApiAlertFinding $finding): ?ApiAlertWindowHour
     {
         $hour = $finding->hour;
-        $activity = $this->connections[self::createConnectionKey($finding->connection)] ?? null;
+        $activity = $this->connections[$finding->connection->getKey()] ?? null;
         if (null === $hour || null === $activity) {
             return null;
         }
@@ -49,10 +43,6 @@ final readonly class ApiAlertDetectionContext
      */
     public function countClientConnectionsByAsn(McpConnection $connection, DateTimeImmutable $hour, ?int $asn): int
     {
-        return $this->clientConnectionCounts->countByAsn(
-            connectionKey: self::createConnectionKey($connection),
-            hour: $hour,
-            asn: $asn,
-        );
+        return $this->clientConnectionCounts->countByAsn(connection: $connection, hour: $hour, asn: $asn);
     }
 }

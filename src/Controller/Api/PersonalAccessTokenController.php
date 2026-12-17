@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Controller\Api;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
@@ -64,6 +65,6 @@ final class PersonalAccessTokenController extends AbstractAnzuApiController
         }
         AuditLogResourceHelper::setResourceByEntity(request: $request, entity: $personalAccessToken);
 
-        return $this->okResponse($this->facade->revoke(personalAccessToken: $personalAccessToken, byUser: $this->getUser()));
+        return $this->okResponse($this->facade->revoke(personalAccessToken: $personalAccessToken, cause: McpConnectionRevocationCause::createByUser($this->getUser())));
     }
 }

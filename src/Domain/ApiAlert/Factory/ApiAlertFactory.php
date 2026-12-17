@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Factory;
 
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRevocationRuleInterface;
+use AnzuSystems\AuthBundle\Contracts\ApiAlertRuleInterface;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertDetectedFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
@@ -36,6 +37,7 @@ final class ApiAlertFactory
         private readonly EntityManagerInterface $entityManager,
         private readonly string $entityClass,
         private readonly string $userEntityClass,
+        private readonly int $historyDays,
     ) {
     }
 
@@ -50,21 +52,17 @@ final class ApiAlertFactory
         ApiAlertWindowHour $hour,
         ApiAlertConnectionActivity $activity,
     ): AbstractApiAlert {
-        $evidence = new ApiAlertEvidence(
-            hour: $hour->hour,
+        $evidence = ApiAlertEvidence::createFromWindowHour(
+            hour: $hour,
             connectionType: $activity->connectionType,
             comparisons: $detected->finding->comparisons,
             params: $detected->config->params,
-            ips: array_slice($hour->ips, 0, ApiAlertEvidence::IPS_LIMIT),
-            countries: array_slice($hour->countries, 0, ApiAlertEvidence::COUNTRIES_LIMIT),
-            asns: array_slice($hour->asns, 0, ApiAlertEvidence::ASNS_LIMIT),
-            userAgentFamilies: array_slice($hour->userAgentFamilies, 0, ApiAlertEvidence::USER_AGENT_FAMILIES_LIMIT),
-            contextIds: array_slice($hour->contextIds, 0, ApiAlertEvidence::CONTEXT_IDS_LIMIT),
+            historyDays: $this->historyDays,
             relatedRules: $detected->relatedRules,
         );
 
         return $this->createAlert(
-            code: $detected->rule::getCode(),
+            rule: $detected->rule,
             finding: $detected->finding,
             connection: $connection,
             evidence: $evidence,
@@ -96,11 +94,12 @@ final class ApiAlertFactory
             connectionType: $connection->connectionType,
             comparisons: $finding->comparisons,
             params: $config->params,
+            historyDays: $this->historyDays,
             leak: $revocation->leak,
         );
 
         return $this->createAlert(
-            code: $rule::getCode(),
+            rule: $rule,
             finding: $finding,
             connection: $connection,
             evidence: $evidence,
@@ -122,7 +121,7 @@ final class ApiAlertFactory
      * @throws ORMException
      */
     private function createAlert(
-        string $code,
+        ApiAlertRuleInterface $rule,
         ApiAlertFinding $finding,
         ApiAlertConnection $connection,
         ApiAlertEvidence $evidence,
@@ -133,8 +132,8 @@ final class ApiAlertFactory
         $evidenceData = $this->serializer->toArray($evidence);
 
         return new $this->entityClass()
-            ->setRule($code)
-            ->setSeverity($finding->severity)
+            ->setRule($rule::getCode())
+            ->setSeverity($finding->severity ?? $rule->getDefinition()->baseSeverity)
             ->setUser($this->entityManager->getReference($this->userEntityClass, $connection->ownerId))
             ->setCredentialType($connection->connection->authMethod)
             ->setCredentialId($connection->connection->id)

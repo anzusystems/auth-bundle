@@ -19,7 +19,6 @@ use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 final class TestNewCountryRule implements ApiAlertWindowRuleInterface
 {
     public const string CODE = 'TEST_NEW_COUNTRY';
-    public const string METRIC = 'newCountries';
 
     public static function getCode(): string
     {
@@ -43,19 +42,15 @@ final class TestNewCountryRule implements ApiAlertWindowRuleInterface
                 continue;
             }
             foreach ($activity->windowHours as $hour) {
-                $newCountries = array_values(array_filter(
-                    $hour->countries,
-                    static fn (?string $country): bool => false === in_array(needle: $country, haystack: $activity->knownCountries, strict: true),
-                ));
+                $newCountries = $activity->findNewCountries($hour);
                 if (count($newCountries) < $config->getParam(TestNewCountryParam::MinNewCountries)) {
                     continue;
                 }
 
-                yield new ApiAlertFinding(
-                    connection: $activity->connection,
-                    severity: ApiAlertSeverity::Low,
-                    hour: $hour->hour,
-                    comparisons: [new ApiAlertComparison(metric: self::METRIC, observed: $newCountries, baseline: $activity->knownCountries, threshold: null)],
+                yield ApiAlertFinding::createForHour(
+                    activity: $activity,
+                    hour: $hour,
+                    comparisons: [ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: $newCountries, known: $activity->knownCountries)],
                 );
             }
         }

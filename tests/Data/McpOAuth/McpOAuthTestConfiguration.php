@@ -44,10 +44,8 @@ final class McpOAuthTestConfiguration
     public const string CLIENT_METADATA_HTTP_CLIENT = 'test.mcp_oauth_client_metadata_client';
     public const string RATE_LIMITER_SERVICE_ID = 'test.mcp_oauth_rate_limiter';
     public const int RATE_LIMIT = 50;
-    public const string AUTH_FAILURE_LOG_RATE_LIMITER_SERVICE_ID = 'test.mcp_oauth_auth_failure_log_rate_limiter';
-    public const int AUTH_FAILURE_LOG_RATE_LIMIT = 20;
-    public const string AUTH_FAILURE_LOG_CONNECTION_RATE_LIMITER_SERVICE_ID = 'test.mcp_oauth_auth_failure_log_connection_rate_limiter';
-    public const int AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT = 10;
+    public const string REJECTED_LOG_RATE_LIMITER_SERVICE_ID = 'test.api_log_rejected_rate_limiter';
+    public const int REJECTED_LOG_RATE_LIMIT = 10;
     public const string GITHUB_KEYS_CACHE_POOL = 'test.mcp_leaked_token_github.cache';
     public const string GITHUB_KEYS_HTTP_CLIENT = 'test.mcp_leaked_token_github_client';
     public const string API_ALERT_HISTORY_CACHE_POOL = 'test.api_alert_history.cache';

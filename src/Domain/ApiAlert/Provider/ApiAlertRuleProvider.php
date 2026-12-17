@@ -46,7 +46,7 @@ final readonly class ApiAlertRuleProvider
     }
 
     /**
-     * @return list<ApiAlertRuleInterface> sorted naturally by code, so R2 comes before R10
+     * @return list<ApiAlertRuleInterface> sorted by code
      */
     public function provideRules(ApiLogChannel $channel): array
     {
@@ -60,7 +60,7 @@ final readonly class ApiAlertRuleProvider
                 $rules[] = $locator->get($code);
             }
         }
-        usort($rules, static fn (ApiAlertRuleInterface $first, ApiAlertRuleInterface $second): int => strnatcmp($first::getCode(), $second::getCode()));
+        usort($rules, static fn (ApiAlertRuleInterface $first, ApiAlertRuleInterface $second): int => strcmp($first::getCode(), $second::getCode()));
 
         return $rules;
     }

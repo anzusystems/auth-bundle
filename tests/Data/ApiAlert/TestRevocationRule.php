@@ -8,10 +8,7 @@ use AnzuSystems\AuthBundle\Attributes\AsApiAlertRule;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRevocationRuleInterface;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
-use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use RuntimeException;
@@ -22,7 +19,6 @@ final class TestRevocationRule implements ApiAlertRevocationRuleInterface, Reset
 {
     public const string CODE = 'TEST_REVOCATION';
     public const string FAILURE_MESSAGE = 'Test revocation rule failed.';
-    public const string METRIC = 'revokedConnections';
 
     private bool $failing = false;
 
@@ -40,18 +36,15 @@ final class TestRevocationRule implements ApiAlertRevocationRuleInterface, Reset
         );
     }
 
-    public function evaluate(McpConnectionRevocation $revocation, ApiAlertRuleConfig $config): ?ApiAlertFinding
+    public function getOperation(): ApiLogConnectionOperation
     {
         if ($this->failing) {
             $this->failing = false;
 
             throw new RuntimeException(self::FAILURE_MESSAGE);
         }
-        if (false === $revocation->operation->in([ApiLogConnectionOperation::ReuseRevoked, ApiLogConnectionOperation::LeakRevoked])) {
-            return null;
-        }
 
-        return ApiAlertFinding::createFromRevocation(revocation: $revocation, metric: self::METRIC);
+        return ApiLogConnectionOperation::ReuseRevoked;
     }
 
     public function failOnce(): void

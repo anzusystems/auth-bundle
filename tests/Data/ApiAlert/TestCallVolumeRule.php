@@ -23,7 +23,6 @@ use Symfony\Contracts\Service\ResetInterface;
 final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInterface
 {
     public const string CODE = 'TEST_CALLS';
-    public const string METRIC = 'callsPerHour';
     public const string HISTORY_OPERATION = 'example_read';
 
     private ?McpConnection $foreignConnection = null;
@@ -64,16 +63,16 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
                     continue;
                 }
 
-                yield new ApiAlertFinding(
-                    connection: $activity->connection,
-                    severity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : ApiAlertSeverity::Medium,
-                    hour: $hour->hour,
-                    comparisons: [new ApiAlertComparison(metric: self::METRIC, observed: $hour->calls, baseline: null, threshold: $minCalls)],
+                yield ApiAlertFinding::createForHour(
+                    activity: $activity,
+                    hour: $hour,
+                    comparisons: [ApiAlertComparison::createThreshold(metric: TestApiAlertMetric::CallsPerHour, observed: $hour->calls, threshold: $minCalls)],
+                    raisedSeverity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : null,
                 );
             }
         }
         if ($this->foreignConnection instanceof McpConnection) {
-            yield new ApiAlertFinding(connection: $this->foreignConnection, severity: ApiAlertSeverity::Medium, hour: $context->windowFrom, comparisons: []);
+            yield new ApiAlertFinding(connection: $this->foreignConnection, hour: $context->windowFrom, comparisons: []);
         }
     }
 

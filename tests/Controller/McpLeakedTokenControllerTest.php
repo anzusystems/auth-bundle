@@ -16,7 +16,7 @@ use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
-use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\GithubSecretScanningMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -521,7 +521,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         return array_values(array_filter(
             $this->findAlerts($connection),
-            static fn (AbstractApiAlert $alert): bool => TestRevocationRule::CODE === $alert->getRule(),
+            static fn (AbstractApiAlert $alert): bool => TestLeakRevocationRule::CODE === $alert->getRule(),
         ));
     }
 

@@ -7,6 +7,7 @@ namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
 use AnzuSystems\AuthBundle\Tests\AnzuTestKernel;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Controller\McpEndpointController;
@@ -85,21 +86,16 @@ return static function (ContainerConfigurator $configurator): void {
         ->public()
     ;
 
-    foreach ([
-        McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMITER_SERVICE_ID => McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT,
-        McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMITER_SERVICE_ID => McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT,
-    ] as $rateLimiterId => $rateLimit) {
-        $services->set($rateLimiterId, RateLimiterFactory::class)
-            ->arg('$config', [
-                'id' => $rateLimiterId,
-                'policy' => 'fixed_window',
-                'limit' => $rateLimit,
-                'interval' => '1 hour',
-            ])
-            ->arg('$storage', inline_service(InMemoryStorage::class))
-            ->public()
-        ;
-    }
+    $services->set(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMITER_SERVICE_ID, RateLimiterFactory::class)
+        ->arg('$config', [
+            'id' => McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMITER_SERVICE_ID,
+            'policy' => 'fixed_window',
+            'limit' => McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT,
+            'interval' => '1 hour',
+        ])
+        ->arg('$storage', inline_service(InMemoryStorage::class))
+        ->public()
+    ;
 
     foreach ([McpOAuthTestConfiguration::GITHUB_KEYS_CACHE_POOL, McpOAuthTestConfiguration::API_ALERT_HISTORY_CACHE_POOL] as $cachePool) {
         $services->set($cachePool, ArrayAdapter::class)
@@ -120,6 +116,7 @@ return static function (ContainerConfigurator $configurator): void {
         TestCallVolumeRule::class,
         TestNewCountryRule::class,
         TestRevocationRule::class,
+        TestLeakRevocationRule::class,
         RecordingEventListener::class,
         FailingMcpConnectionRevokedListener::class,
         FailingFlushListener::class,

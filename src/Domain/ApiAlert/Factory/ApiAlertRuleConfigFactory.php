@@ -9,7 +9,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertParamDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
-use AnzuSystems\CommonBundle\Helper\StringHelper;
 use Doctrine\Common\Collections\Collection;
 
 /**
@@ -39,7 +38,7 @@ final readonly class ApiAlertRuleConfigFactory
 
     /**
      * @param list<ApiAlertRuleInterface> $rules
-     * @param Collection<int, AbstractApiAlertRuleSetting> $settings
+     * @param Collection<string, AbstractApiAlertRuleSetting> $settings by rule code
      *
      * @return array<string, ApiAlertRuleConfig> by code
      */
@@ -48,10 +47,7 @@ final readonly class ApiAlertRuleConfigFactory
         $configs = [];
         foreach ($rules as $rule) {
             $code = $rule::getCode();
-            $setting = $settings->findFirst(
-                static fn (int $key, AbstractApiAlertRuleSetting $setting): bool => StringHelper::isSame($setting->getRule(), $code),
-            );
-            $configs[$code] = $this->createFromSetting(rule: $rule, setting: $setting);
+            $configs[$code] = $this->createFromSetting(rule: $rule, setting: $settings->get($code));
         }
 
         return $configs;

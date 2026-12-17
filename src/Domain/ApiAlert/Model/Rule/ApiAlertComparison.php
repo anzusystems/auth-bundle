@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertComparisonThresholdHandler;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertComparisonValueHandler;
 use AnzuSystems\SerializerBundle\Attributes\Serialize;
+use BackedEnum;
 
 final readonly class ApiAlertComparison
 {
@@ -24,5 +25,46 @@ final readonly class ApiAlertComparison
         #[Serialize(handler: ApiAlertComparisonThresholdHandler::class)]
         public int|float|null $threshold,
     ) {
+    }
+
+    /**
+     * @param int|float|list<string|null> $observed
+     */
+    public static function createThreshold(
+        BackedEnum $metric,
+        int|float|array $observed,
+        int|float $threshold,
+        int|float|null $baseline = null,
+    ): self {
+        return new self(metric: (string) $metric->value, observed: $observed, baseline: $baseline, threshold: $threshold);
+    }
+
+    /**
+     * Numbers such as networks become texts: a list of a comparison holds only texts and null.
+     *
+     * @param list<int|string|null> $new
+     * @param list<int|string|null> $known
+     */
+    public static function createNewValues(BackedEnum $metric, array $new, array $known): self
+    {
+        return new self(
+            metric: (string) $metric->value,
+            observed: self::toTexts($new),
+            baseline: self::toTexts($known),
+            threshold: null,
+        );
+    }
+
+    /**
+     * @param list<int|string|null> $values
+     *
+     * @return list<string|null>
+     */
+    private static function toTexts(array $values): array
+    {
+        return array_map(
+            static fn (int|string|null $value): ?string => null === $value ? null : (string) $value,
+            $values,
+        );
     }
 }

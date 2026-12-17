@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Security\Authentication;
 
-use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
 use AnzuSystems\AuthBundle\Exception\McpTokenAuthenticationException;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
@@ -71,23 +71,14 @@ abstract class AbstractMcpTokenAuthenticator extends AbstractAuthenticator imple
         return str_starts_with(strtolower($header), strtolower(self::BEARER_PREFIX));
     }
 
-    protected function isFailureLogged(Request $request, McpTokenFailure $failure, ?McpOAuthRateLimiter $rateLimiter): bool
-    {
-        if ($rateLimiter instanceof McpOAuthRateLimiter) {
-            return $rateLimiter->isAcceptedForTokenFailureLog(request: $request, failure: $failure);
-        }
-
-        return $failure->isLimitedByConnection();
-    }
-
     protected function rejectWith(
         Request $request,
         McpTokenFailure $failure,
-        ?McpOAuthRateLimiter $rateLimiter,
+        McpTokenFailureLogChecker $failureLogChecker,
         LoggerInterface $logger,
         string $message,
     ): McpTokenAuthenticationException {
-        if (false === $this->isFailureLogged(request: $request, failure: $failure, rateLimiter: $rateLimiter)) {
+        if (false === $failureLogChecker->isAccepted(request: $request, failure: $failure)) {
             return new McpTokenAuthenticationException(message: $message, apiLogAuthFailure: null);
         }
         $logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());

@@ -122,8 +122,9 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         self::assertIsString(json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR)['message']);
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => $expectedReason->value,
-            'tokenType' => McpTokenKind::PersonalAccessToken->value,
-            'tokenId' => is_int($expectedUserId) ? $personalAccessToken->getId() : null,
+            'tokenKind' => McpTokenKind::PersonalAccessToken->value,
+            'credentialType' => is_int($expectedUserId) ? McpAuthMethod::PersonalAccessToken->value : null,
+            'credentialId' => is_int($expectedUserId) ? $personalAccessToken->getId() : null,
             'userId' => $expectedUserId,
             'clientId' => null,
         ]);
@@ -188,8 +189,9 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => $expectedReason->value,
-            'tokenType' => McpTokenKind::PersonalAccessToken->value,
-            'tokenId' => $personalAccessToken->getId(),
+            'tokenKind' => McpTokenKind::PersonalAccessToken->value,
+            'credentialType' => McpAuthMethod::PersonalAccessToken->value,
+            'credentialId' => $personalAccessToken->getId(),
             'userId' => UserFixtures::TOKEN_MANAGER_ID,
             'clientId' => null,
         ]);
@@ -216,14 +218,14 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
 
         $logged = 0;
         $recorded = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT; ++$request) {
+        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
             self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($token->token)->getStatusCode());
             $logged += $this->countRevokedLogs();
             $recorded += count($this->getSentAuthFailureRecords());
         }
 
-        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT, $logged);
-        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT, $recorded);
+        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $logged);
+        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $recorded);
     }
 
     /**

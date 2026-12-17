@@ -13,15 +13,18 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleUpdateDt
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertParamUnit;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleChange;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints\ApiAlertRuleUpdateValidValidator;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
 use AnzuSystems\AuthBundle\Event\ApiAlertRuleSettingChangedEvent;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeParam;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
@@ -63,13 +66,13 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
 
         $list = $this->getFacade()->listRules(ApiLogChannel::Mcp);
 
-        self::assertSame(3, $list->getTotalCount());
+        self::assertSame(4, $list->getTotalCount());
         $rules = [];
         foreach ($list->getData() as $rule) {
             self::assertInstanceOf(ApiAlertRuleDto::class, $rule);
             $rules[$rule->rule] = $rule;
         }
-        self::assertSame([TestCallVolumeRule::CODE, TestNewCountryRule::CODE, TestRevocationRule::CODE], array_keys($rules));
+        self::assertSame([TestCallVolumeRule::CODE, TestLeakRevocationRule::CODE, TestNewCountryRule::CODE, TestRevocationRule::CODE], array_keys($rules));
         $callRule = $rules[TestCallVolumeRule::CODE];
         self::assertEquals(
             [
@@ -98,12 +101,13 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
         self::assertTrue($callRule->ownerNotifyEditable);
         self::assertTrue($callRule->autoDisconnectEditable);
         self::assertFalse($callRule->autoDisconnect);
-        self::assertEquals(new ApiAlertRuleCountsDto(alerts: 4, ok: 1, disconnected: 2, ownerConfirmed: 1), $callRule->counts30d);
+        self::assertEquals(new ApiAlertRuleCountsDto(alerts: 4, ok: 1, disconnected: 2, ownerConfirmed: 1), $callRule->counts);
+        self::assertSame(AbstractApiAlert::RULE_COUNTS_DAYS, $callRule->counts->days);
         self::assertNull($callRule->lockingVersion);
         self::assertNull($callRule->modifiedAt);
         self::assertTrue($rules[TestNewCountryRule::CODE]->editable);
         self::assertFalse($rules[TestNewCountryRule::CODE]->ownerNotifyEditable);
-        self::assertEquals(new ApiAlertRuleCountsDto(), $rules[TestNewCountryRule::CODE]->counts30d);
+        self::assertEquals(new ApiAlertRuleCountsDto(), $rules[TestNewCountryRule::CODE]->counts);
         $revocationRule = $rules[TestRevocationRule::CODE];
         self::assertFalse($revocationRule->editable);
         self::assertTrue($revocationRule->ownerNotify);
@@ -115,7 +119,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
      * @param array<string, int>|null $storedParams
      * @param array<string, int> $params
      * @param array<string, int>|null $expectedParams
-     * @param array<string, array{old: int|bool, new: int|bool}>|null $expectedChanges
+     * @param list<ApiAlertRuleChange>|null $expectedChanges
      */
     #[DataProvider('updateDataProvider')]
     public function testUpdate(?array $storedParams, array $params, bool $autoDisconnect, ?array $expectedParams, ?array $expectedChanges): void
@@ -136,7 +140,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             return;
         }
         self::assertCount(1, $events);
-        self::assertSame($expectedChanges, $events[0]->changes);
+        self::assertEquals($expectedChanges, $events[0]->changes);
         self::assertSame(UserFixtures::SUPER_ADMIN_ID, $events[0]->changedBy->getId());
     }
 
@@ -146,7 +150,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
      *     params: array<string, int>,
      *     autoDisconnect: bool,
      *     expectedParams: array<string, int>|null,
-     *     expectedChanges: array<string, array{old: int|bool, new: int|bool}>|null,
+     *     expectedChanges: list<ApiAlertRuleChange>|null,
      * }>
      */
     public static function updateDataProvider(): iterable
@@ -156,21 +160,21 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             'params' => [TestCallVolumeParam::MinCalls->value => 20],
             'autoDisconnect' => false,
             'expectedParams' => [TestCallVolumeParam::MinCalls->value => 20],
-            'expectedChanges' => [TestCallVolumeParam::MinCalls->value => ['old' => TestCallVolumeParam::MIN_CALLS, 'new' => 20]],
+            'expectedChanges' => [new ApiAlertRuleChange(name: TestCallVolumeParam::MinCalls->value, old: TestCallVolumeParam::MIN_CALLS, new: 20)],
         ];
         yield 'back to the default' => [
             'storedParams' => [TestCallVolumeParam::MinCalls->value => 20],
             'params' => [TestCallVolumeParam::MinCalls->value => TestCallVolumeParam::MIN_CALLS],
             'autoDisconnect' => false,
             'expectedParams' => [],
-            'expectedChanges' => [TestCallVolumeParam::MinCalls->value => ['old' => 20, 'new' => TestCallVolumeParam::MIN_CALLS]],
+            'expectedChanges' => [new ApiAlertRuleChange(name: TestCallVolumeParam::MinCalls->value, old: 20, new: TestCallVolumeParam::MIN_CALLS)],
         ];
         yield 'automatic disconnect' => [
             'storedParams' => null,
             'params' => [],
             'autoDisconnect' => true,
             'expectedParams' => [],
-            'expectedChanges' => [ApiAlertRuleConfig::CHANGE_AUTO_DISCONNECT => ['old' => false, 'new' => true]],
+            'expectedChanges' => [new ApiAlertRuleChange(name: ApiAlertRuleConfig::CHANGE_AUTO_DISCONNECT, old: false, new: true)],
         ];
         yield 'no change' => [
             'storedParams' => null,

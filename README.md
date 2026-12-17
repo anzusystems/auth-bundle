@@ -501,7 +501,8 @@ and `token_format` is `new`.
 
 A refused personal access token, access token or refresh token is logged at info level as `MCP token refused.` with
 `reason` (`malformedToken`, `unknownToken`, `invalidSecret`, `legacyTokenRejected`, `revoked`, `expired`,
-`userDisabled`, `clientMismatch`, `resourceMismatch`), `tokenType`, `tokenId`, `userId` and `clientId`. A registration is logged at info level with
+`userDisabled`, `clientMismatch`, `resourceMismatch`), `tokenKind`, `credentialType`, `credentialId`, `userId` and
+`clientId`. A registration is logged at info level with
 `redirect_uris`, `grant_types`, `response_types`, `token_endpoint_auth_method` and `client_name` of the document, a
 refused one also with `error`; strings are cut to 512 characters, lists to 10 items, and another type is logged by its
 type name. Every refresh of a connection that does not rotate its refresh token is logged at info level with the client
@@ -520,22 +521,20 @@ The bundle also writes records to the API log of common-bundle (`ApiLogCollector
   revoked connection records nothing. The API log cuts the texts in `params` to `ApiLog::PARAMS_TEXT_MAX_LENGTH`
   characters.
 
-The info log and the record of a refused token share two optional limits:
+The info log and the record of a refused token pass `ApiLogRecordLimiter` of common-bundle, which takes one token
+from the limiter of `anzu_systems_common.api_log.rejected_request_rate_limiter` per record:
 
 ```yaml
-anzu_systems_auth:
-  mcp_oauth:
-    auth_failure_log_rate_limiter: limiter.mcp_auth_failure_log
-    auth_failure_log_connection_rate_limiter: limiter.mcp_auth_failure_log_connection
+anzu_systems_common:
+  api_log:
+    rejected_request_rate_limiter: limiter.api_log_rejected
 ```
 
-A refusal of a known connection takes a token from the connection limiter, keyed by the connection, unless the
-connection is revoked or expired. The other refusals take a token from the IP limiter, keyed by the client IP (an IPv6
-client by its /64 network). Without the IP limiter those refusals write neither the info log nor the record; without the
-connection limiter every refusal of a known connection is written. A host with personal access tokens and without
-`mcp_oauth` writes only the refusals of known, active connections. When the lock of a limiter cannot be acquired, the
-refusal is written. A refused refresh token on `/oauth/token` is always logged at info level; only its record is
-limited.
+`McpTokenFailureLogChecker` chooses the key. A refusal of a known connection is keyed by the connection
+(`McpConnection::getKey()`), unless the connection is revoked or expired. The other refusals are keyed by the client
+network: an IPv4 client by its address, an IPv6 client by its /64 network, and all requests without a client IP share
+one key. Without the option every refusal is written, and so is a refusal when the lock of the limiter cannot be
+acquired. A refused refresh token on `/oauth/token` is always logged at info level; only its record is limited.
 
 ### Proxy and firewall rules
 
@@ -608,8 +607,13 @@ Its `McpConnectionRevocation` holds the connection, the owner id, the operation 
 `leakRevoked`, `autoRevoked`), the id of the user who revoked it and the leak. An already revoked connection dispatches
 nothing. An exception of a listener is logged (`McpConnectionEventFacade::LOG_MESSAGE_LISTENER_FAILED`) and the
 revocation stays stored. The listener of the alert engine runs with priority 10, before the listeners of the host
-application. The facades revoke through `revoke($entity, $byUser)`, `revokeReused()` (connections only),
-`revokeLeaked()` and `revokeAutomatically()`; each records its own operation.
+application.
+
+`PersonalAccessTokenFacade::revoke($token, $cause)` and `McpOAuthGrantFacade::revoke($grant, $cause)` revoke with a
+`McpConnectionRevocationCause`, which sets the operation and the parameters of the API log record:
+`createByUser(?AnzuUser $byUser = null)` (`revoked` with `byUserId`), `createReuse()` (`reuseRevoked`),
+`createLeak(McpTokenLeak $leak)` (`leakRevoked` with the leak) and `createAuto(string $rule, int $alertId)`
+(`autoRevoked` with `rule` and `alertId`). An already revoked token or connection is left as it is.
 
 ## API alerts
 
@@ -681,10 +685,9 @@ in each. The rule implements one of two interfaces; the interface and the attrib
 
 * `ApiAlertWindowRuleInterface`: `evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config)` yields
   `ApiAlertFinding`s for the recomputed hours.
-* `ApiAlertRevocationRuleInterface`: `evaluate(McpConnectionRevocation $revocation, ApiAlertRuleConfig $config)`
-  returns a finding or null when an MCP connection is revoked. The engine evaluates the rules of the `mcp` channel.
-  `ApiAlertFinding::createFromRevocation($revocation, $metric)` creates such a finding: `high`, without an hour, with
-  one comparison of the metric that observed 1 against a threshold of 1.
+* `ApiAlertRevocationRuleInterface`: `getOperation()` names the revocation the rule reports
+  (`ApiLogConnectionOperation`, such as `reuseRevoked` or `leakRevoked`). When an MCP connection is revoked with that
+  operation, the engine creates the alert of each such rule of the `mcp` channel, once per connection.
 
 Both define a code (`getCode()`, at most 32 characters, unique in a channel) and an `ApiAlertRuleDefinition`
 (`getDefinition()`): the base severity, the switches `ownerNotify` and `autoDisconnect`, the parameters and, for a
@@ -713,12 +716,17 @@ enum CallVolumeParam: string implements ApiAlertParamInterface
     }
 }
 
+enum CallVolumeMetric: string
+{
+    case CallsPerHour = 'callsPerHour';
+}
+
 #[AsApiAlertRule(channel: ApiLogChannel::Mcp)]
 final class CallVolumeRule implements ApiAlertWindowRuleInterface
 {
     public static function getCode(): string
     {
-        return 'CALL_VOLUME';
+        return 'callVolume';
     }
 
     public function getDefinition(): ApiAlertRuleDefinition
@@ -737,16 +745,41 @@ final class CallVolumeRule implements ApiAlertWindowRuleInterface
         $highFromCalls = $config->getParam(CallVolumeParam::HighFromCalls);
         foreach ($context->connections as $activity) {
             foreach ($activity->windowHours as $hour) {
-                if ($hour->calls >= $minCalls) {
-                    yield new ApiAlertFinding(
-                        connection: $activity->connection,
-                        severity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : ApiAlertSeverity::Medium,
-                        hour: $hour->hour,
-                        comparisons: [new ApiAlertComparison(metric: 'callsPerHour', observed: $hour->calls, baseline: null, threshold: $minCalls)],
-                    );
+                if ($hour->calls < $minCalls) {
+                    continue;
                 }
+
+                yield ApiAlertFinding::createForHour(
+                    activity: $activity,
+                    hour: $hour,
+                    comparisons: [ApiAlertComparison::createThreshold(metric: CallVolumeMetric::CallsPerHour, observed: $hour->calls, threshold: $minCalls)],
+                    raisedSeverity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : null,
+                );
             }
         }
+    }
+}
+
+#[AsApiAlertRule(channel: ApiLogChannel::Mcp)]
+final class LeakedTokenRule implements ApiAlertRevocationRuleInterface
+{
+    public static function getCode(): string
+    {
+        return 'leakedToken';
+    }
+
+    public function getDefinition(): ApiAlertRuleDefinition
+    {
+        return new ApiAlertRuleDefinition(
+            baseSeverity: ApiAlertSeverity::High,
+            ownerNotify: ApiAlertRuleSwitch::On,
+            autoDisconnect: ApiAlertRuleSwitch::Off,
+        );
+    }
+
+    public function getOperation(): ApiLogConnectionOperation
+    {
+        return ApiLogConnectionOperation::LeakRevoked;
     }
 }
 ```
@@ -760,6 +793,24 @@ The rule input and output (definition, context, finding, comparison, configurati
 in `Domain\ApiAlert\Model\Enum`. The interfaces of rules and parameters are in `AnzuSystems\AuthBundle\Contracts`, the
 attribute is `AnzuSystems\AuthBundle\Attributes\AsApiAlertRule`.
 
+### Findings and comparisons
+
+A window rule creates a finding with `ApiAlertFinding::createForHour(ApiAlertConnectionActivity $activity,
+ApiAlertWindowHour $hour, list<ApiAlertComparison> $comparisons, ?ApiAlertSeverity $raisedSeverity = null)`. The alert
+gets the base severity of the rule definition; a rule passes `$raisedSeverity` only when the finding is more serious.
+The finding of a revocation rule comes from the engine (`ApiAlertFinding::createFromRevocation($revocation, $metric)`):
+no hour and one comparison whose metric is the code of the rule and which observed 1 against a threshold of 1.
+
+An `ApiAlertComparison` holds what the rule measured. Its metric is a case of a string-backed enum of the host, and the
+evidence stores the value of the case:
+
+* `ApiAlertComparison::createThreshold(BackedEnum $metric, int|float|list<string|null> $observed, int|float $threshold,
+  int|float|null $baseline = null)`: an observed value, or a list of values, against a threshold, with the usual value
+  of the connection when the threshold comes from it.
+* `ApiAlertComparison::createNewValues(BackedEnum $metric, list<int|string|null> $new, list<int|string|null> $known)`:
+  values the connection had not used before (`observed`) and the values it used (`baseline`), without a threshold.
+  Numbers such as networks become texts, so a list in a comparison holds only texts and null.
+
 ### Context and evidence
 
 `ApiAlertDetectionContext` covers one batch of `ApiAlertDetectionFacade::BATCH_SIZE` (200) connections of a channel:
@@ -771,9 +822,21 @@ common-bundle) and the countries, networks and user agent families it used befor
 `countClientConnectionsByAsn()`. The history is cached per connection in `history_cache_pool`; after each batch the
 engine renews the lock of the usage processing of common-bundle and stops the channel when another process took it over.
 
+`ApiAlertConnectionActivity` also does the computations rules share:
+
+* `findLastDayHours(DateTimeImmutable $until)`: the history and window hours from 23 hours before `$until` up to
+  `$until`, the oldest first, as `ApiUsageConnectionHour`.
+* `findNewCountries(ApiAlertWindowHour $hour)`, `findNewAsns($hour)` and `findNewUserAgentFamilies($hour)`: the values
+  of a window hour the connection did not use before the window.
+* `resolveBaseline(list<int> $historyValues, int $min, int $multiplier)`: an `ApiAlertBaseline` with `p95` and
+  `threshold`. While the connection is learning, `p95` is null and the threshold is `$min`. After that, `p95` is the
+  95th percentile (nearest rank) of the history values above zero, null without such a value, and the threshold is the
+  higher of `$min` and `$multiplier` times `p95`.
+
 An alert stores the evidence of its last finding: the hour, the connection type, the comparisons, the rule parameters,
-up to 10 IPs, countries and networks, 5 user agent families and 5 context ids of the hour, the codes of the other rules
-with a finding in the same hour (`relatedRules`) and, for a leak, the leak.
+the history length in days at the time of the finding (`historyDays`, the value of `history_days`), up to 10 IPs,
+countries and networks, 5 user agent families and 5 context ids of the hour, the codes of the other rules with a
+finding in the same hour (`relatedRules`) and, for a leak, the leak.
 
 ### Lifecycle
 
@@ -790,6 +853,10 @@ with a finding in the same hour (`relatedRules`) and, for a leak, the leak.
 * An admin resolves an alert as `ok` or `disconnected`; `disconnected` revokes the connection first. The owner confirms
   an alert they were notified about.
 
+The read-only field `state` (`ApiAlertState`) sums this up for the admin: `ok`, `disconnected` or `autoDisconnected`
+for a resolved alert (its resolution), `ownerConfirmed` for an open alert the owner confirmed, and `open` for another
+open alert. It is derived from `resolution` and `ownerConfirmedAt`, not stored.
+
 ### Events
 
 | Event | When | Carries |
@@ -799,16 +866,20 @@ with a finding in the same hour (`relatedRules`) and, for a leak, the leak.
 | `ApiAlertOwnerNotifiedEvent` | the owner is to be told about an alert, once per alert | the alert, `connectionRevoked` |
 | `ApiAlertRuleSettingChangedEvent` | an admin changed the setting of a rule | the setting, the changes, the user |
 
+`ApiAlertRuleSettingChangedEvent` carries `setting`, `changedBy` and `changes`, a list of `ApiAlertRuleChange` with
+`name` (a parameter, `ownerNotify` or `autoDisconnect`), `old` and `new` (`int` for a parameter, `bool` for a switch),
+only for the values that changed.
+
 Each event is dispatched at most once, and the engine does not repeat a lost one. An exception of a listener is logged
 (`ApiAlertEventDispatcher::LOG_MESSAGE_LISTENER_FAILED`) and the engine continues, so a listener that sends mail must
 not depend on a later retry.
 
-The engine logs a warning with every `ApiAlertEscalatedEvent`, `API alert escalated.`
-(`ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED`), and with every `ApiAlertAutoDisconnectedEvent`,
-`API alert disconnected its connection automatically.` (`ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECTED`).
+`ApiAlertEventDispatcher` logs a warning with every `ApiAlertEscalatedEvent`, `API alert escalated.`
+(`ApiAlertEventDispatcher::LOG_MESSAGE_ESCALATED`), and with every `ApiAlertAutoDisconnectedEvent`,
+`API alert disconnected its connection automatically.` (`ApiAlertEventDispatcher::LOG_MESSAGE_AUTO_DISCONNECTED`).
 Both carry `alertId`, `rule`, `severity`, `credentialType` and `credentialId`; the alert of a revocation rule after a
-leak also `origin`, `source` and `tokenKind` of the leak. The classes that write them are `ApiAlertDetectionFacade` and
-`ApiAlertRevocationFacade`; a host can send their logs to its own channel.
+leak also `origin`, `tokenKind`, `source` and `url` of the leak. A host can send the logs of `ApiAlertEventDispatcher`
+to its own channel.
 
 ### Admin API of the host
 
@@ -818,16 +889,17 @@ they check no permissions, and the acting user is an argument.
 | Service | Method | Errors |
 |---|---|---|
 | `ApiAlertRepository` | `findByApiParams()`, `findByApiParamsWithInfiniteListing()` | 400 for a filter or order outside the allowed ones |
-| `ApiAlertRepository` | `findAllVisibleToOwner($owner)`: up to 20 alerts the owner was notified about in 30 days | |
+| `ApiAlertRepository` | `findAllVisibleToOwner($owner, $apiParams)`: up to 20 alerts the owner was notified about in 30 days | 400 for another filter than `state` |
 | `ApiAlertRepository` | `countOpenBySeverity($channel)` | |
 | `ApiAlertFacade` | `resolve($alert, $dto, $by)` | 422 `api_alert_not_open` (`status`), `entity_changed_meantime` (`lockingVersion`); 503 when the connection cannot be revoked |
 | `ApiAlertFacade` | `confirmByOwner($alert, $dto, $user)` | 404 when the user is not the notified owner; 422 as above |
-| `ApiAlertRuleFacade` | `listRules($channel)`: rules with their settings and counts of 30 days | |
+| `ApiAlertRuleFacade` | `listRules($channel)`: rules with their settings and `counts` of the last `counts.days` (30) days | |
 | `ApiAlertRuleFacade` | `update($channel, $code, $dto, $by)` | 404 for an unknown rule; 422 `api_alert_rule_not_editable` (`rule`), `error_field_invalid`, `error_field_range_min`, `error_field_range_max` (`params.<name>`, `ownerNotify`, `autoDisconnect`), `entity_changed_meantime` (`lockingVersion`) |
 
-The list filters `status`, `ownerConfirmed` (equal only), `severity`, `rule`, `channel`, `credentialType`,
-`credentialName`, `user` and `lastSeenAt`, and orders by `lastSeenAt`, `severity` or `id`. Another field or an
-invalid value answers 400.
+The list filters `status`, `state`, `severity`, `rule`, `channel`, `credentialType`, `credentialName`, `user` and
+`lastSeenAt`, and orders by `lastSeenAt`, `severity` or `id`. `state` takes `filter_eq[state]=open` or
+`filter_in[state]=open,ownerConfirmed`, once per request; the list of the owner takes only this filter and keeps its
+own order and limit. Another field or an invalid value answers 400.
 
 ### Deleting a user
 

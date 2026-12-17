@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOwnerConfirmDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Validator\Validator;
@@ -76,7 +77,7 @@ final readonly class ApiAlertFacade
     {
         $connection = $alert->getMcpConnection();
         try {
-            $this->connectionFacade->revoke(connection: $connection, byUser: $by);
+            $this->connectionFacade->revoke(connection: $connection, cause: McpConnectionRevocationCause::createByUser($by));
         } catch (Throwable $exception) {
             $this->logger->error(self::LOG_MESSAGE_DISCONNECT_FAILED, [
                 'alertId' => $alert->getId(),

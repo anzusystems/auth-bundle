@@ -36,6 +36,7 @@ use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
@@ -420,8 +421,9 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         );
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => McpTokenFailureReason::Revoked->value,
-            'tokenType' => McpTokenKind::RefreshToken->value,
-            'tokenId' => $grantId,
+            'tokenKind' => McpTokenKind::RefreshToken->value,
+            'credentialType' => McpAuthMethod::OAuth->value,
+            'credentialId' => $grantId,
             'userId' => UserFixtures::TOKEN_MANAGER_ID,
             'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
         ]);
@@ -571,8 +573,9 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertSame(isset($columns[McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT]), $storedGrant->isRevoked());
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => $expectedReason->value,
-            'tokenType' => McpTokenKind::RefreshToken->value,
-            'tokenId' => $isGrantLogged ? $grantId : null,
+            'tokenKind' => McpTokenKind::RefreshToken->value,
+            'credentialType' => $isGrantLogged ? McpAuthMethod::OAuth->value : null,
+            'credentialId' => $isGrantLogged ? $grantId : null,
             'userId' => $isGrantLogged ? $storedGrant->getUser()->getId() : null,
             'clientId' => $isGrantLogged ? McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID : null,
         ]);
@@ -592,13 +595,13 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $refreshToken = $this->createRefreshTokenVariant(token: self::TOKEN_OTHER_SECRET, refreshToken: $tokens->refreshToken, selector: (string) $grant->getSelector());
 
         $recorded = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT; ++$request) {
+        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
             $this->assertTokenError($this->createRefreshFields($refreshToken) |> $this->requestToken(...), McpOAuthException::ERROR_INVALID_GRANT);
             $this->assertLoggedMessageCount(1, Level::Info, McpTokenFailure::LOG_MESSAGE);
             $recorded += count($this->getSentAuthFailureRecords());
         }
 
-        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT, $recorded);
+        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $recorded);
     }
 
     /**
@@ -635,8 +638,9 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($tokens->accessToken)->getStatusCode());
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => McpTokenFailureReason::InvalidSecret->value,
-            'tokenType' => McpTokenKind::AccessToken->value,
-            'tokenId' => $grantId,
+            'tokenKind' => McpTokenKind::AccessToken->value,
+            'credentialType' => McpAuthMethod::OAuth->value,
+            'credentialId' => $grantId,
             'userId' => UserFixtures::TOKEN_MANAGER_ID,
             'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
         ]);
@@ -733,8 +737,9 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => McpTokenFailureReason::LegacyTokenRejected->value,
-            'tokenType' => McpTokenKind::RefreshToken->value,
-            'tokenId' => $grantId,
+            'tokenKind' => McpTokenKind::RefreshToken->value,
+            'credentialType' => McpAuthMethod::OAuth->value,
+            'credentialId' => $grantId,
             'userId' => UserFixtures::TOKEN_MANAGER_ID,
             'clientId' => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
         ]);

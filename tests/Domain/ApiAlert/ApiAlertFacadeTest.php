@@ -9,6 +9,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOwnerConfirm
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
@@ -277,7 +278,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         $userId = self::CONNECTION_PROTECTED_OWNER === $connectionState ? UserFixtures::SUPER_ADMIN_ID : UserFixtures::TOKEN_MANAGER_ID;
         $personalAccessToken = $this->createToken($userId)->personalAccessToken;
         if (self::CONNECTION_REVOKED === $connectionState) {
-            self::getContainer()->get(PersonalAccessTokenFacade::class)->revoke($personalAccessToken);
+            self::getContainer()->get(PersonalAccessTokenFacade::class)->revoke(personalAccessToken: $personalAccessToken, cause: McpConnectionRevocationCause::createByUser());
         }
 
         return $personalAccessToken->getMcpConnection();

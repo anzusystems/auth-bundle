@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\CommonBundle\ApiFilter\ApiParams;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
@@ -21,7 +22,7 @@ use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 final readonly class ApiAlertApiParamsResolver
 {
     public const string FIELD_STATUS = 'status';
-    public const string FIELD_OWNER_CONFIRMED = 'ownerConfirmed';
+    public const string FIELD_STATE = 'state';
     public const string FIELD_SEVERITY = 'severity';
     public const string FIELD_SEVERITY_ORDER = 'severityOrder';
     public const string FIELD_RULE = 'rule';
@@ -34,7 +35,7 @@ final readonly class ApiAlertApiParamsResolver
 
     public const array FILTERS = [
         self::FIELD_STATUS,
-        self::FIELD_OWNER_CONFIRMED,
+        self::FIELD_STATE,
         self::FIELD_SEVERITY,
         self::FIELD_RULE,
         self::FIELD_CHANNEL,
@@ -59,9 +60,14 @@ final readonly class ApiAlertApiParamsResolver
         ApiParams::FILTER_LT,
         ApiParams::FILTER_LTE,
     ];
+    private const array STATE_FILTER_VARIANTS = [
+        ApiParams::FILTER_EQ,
+        ApiParams::FILTER_IN,
+    ];
     private const array ORDER_DIRECTIONS = ['asc', 'desc'];
     private const array ENUM_FIELDS = [
         self::FIELD_STATUS => ApiAlertStatus::class,
+        self::FIELD_STATE => ApiAlertState::class,
         self::FIELD_SEVERITY => ApiAlertSeverity::class,
         self::FIELD_CHANNEL => ApiLogChannel::class,
         self::FIELD_CREDENTIAL_TYPE => McpAuthMethod::class,
@@ -69,7 +75,7 @@ final readonly class ApiAlertApiParamsResolver
     private const string VALUE_SEPARATOR = ',';
 
     /**
-     * Returns a copy: ownerConfirmed goes to the custom filter and the order by severity to the stored severity order.
+     * Returns a copy: the state goes to the custom filter and the order by severity to the stored severity order.
      *
      * @throws BadRequestHttpException
      */
@@ -82,7 +88,10 @@ final readonly class ApiAlertApiParamsResolver
             }
             foreach ($fields as $field => $value) {
                 $this->assertFilter(variant: (string) $variant, field: (string) $field, value: $value);
-                if (StringHelper::isSame(self::FIELD_OWNER_CONFIRMED, (string) $field)) {
+                if (StringHelper::isSame(self::FIELD_STATE, (string) $field)) {
+                    if (isset($filter[ApiParams::FILTER_CUSTOM][$field])) {
+                        throw $this->createBadRequestException((string) $field);
+                    }
                     $filter[ApiParams::FILTER_CUSTOM][$field] = $value;
 
                     continue;
@@ -102,11 +111,45 @@ final readonly class ApiAlertApiParamsResolver
         ;
     }
 
+    /**
+     * The list of the owner keeps its order and limit, so it reads only the state filter.
+     *
+     * @return list<ApiAlertState> none for every state
+     *
+     * @throws BadRequestHttpException
+     */
+    public function resolveOwnerStates(ApiParams $apiParams): array
+    {
+        $states = null;
+        foreach ($apiParams->getFilter() as $variant => $fields) {
+            if (false === is_array($fields)) {
+                throw $this->createBadRequestException((string) $variant);
+            }
+            foreach ($fields as $field => $value) {
+                if (StringHelper::isNotSame(self::FIELD_STATE, (string) $field) || is_array($states)) {
+                    throw $this->createBadRequestException((string) $field);
+                }
+                $this->assertFilter(variant: (string) $variant, field: (string) $field, value: $value);
+                $states = $this->resolveStates((string) $value);
+            }
+        }
+
+        return $states ?? [];
+    }
+
+    /**
+     * @return list<ApiAlertState>
+     */
+    public function resolveStates(string $value): array
+    {
+        return array_map(ApiAlertState::from(...), explode(self::VALUE_SEPARATOR, $value));
+    }
+
     private function assertFilter(string $variant, string $field, mixed $value): void
     {
         if (false === in_array(needle: $field, haystack: self::FILTERS, strict: true)
             || false === in_array(needle: $variant, haystack: self::FILTER_VARIANTS, strict: true)
-            || (StringHelper::isSame(self::FIELD_OWNER_CONFIRMED, $field) && StringHelper::isNotSame(ApiParams::FILTER_EQ, $variant))
+            || (StringHelper::isSame(self::FIELD_STATE, $field) && false === in_array(needle: $variant, haystack: self::STATE_FILTER_VARIANTS, strict: true))
             || false === is_string($value)
             || false === $this->isValidValue(variant: $variant, field: $field, value: $value)
         ) {
@@ -133,7 +176,6 @@ final readonly class ApiAlertApiParamsResolver
 
         return match ($field) {
             self::FIELD_USER => ctype_digit($value),
-            self::FIELD_OWNER_CONFIRMED => is_bool(filter_var($value, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE)),
             self::FIELD_LAST_SEEN_AT => $this->isDate($value),
             default => true,
         };

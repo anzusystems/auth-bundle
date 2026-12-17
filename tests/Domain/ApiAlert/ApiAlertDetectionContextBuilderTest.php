@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Builder\ApiAlertDetectionContextBuilder;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
@@ -104,10 +104,10 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertSame([13_335, 15_169, null], $windowHour->asns);
         self::assertSame(['claude-user', 'browser'], $windowHour->userAgentFamilies);
         self::assertSame(
-            array_map(static fn (int $index): string => sprintf(self::IP_FORMAT, $index), range(1, ApiAlertEvidence::IPS_LIMIT)),
+            array_map(static fn (int $index): string => sprintf(self::IP_FORMAT, $index), range(1, 12)),
             $windowHour->ips,
         );
-        self::assertSame(['context-4', 'context-7', 'context-8', 'context-1', 'context-2'], $windowHour->contextIds);
+        self::assertSame(['context-4', 'context-7', 'context-8', 'context-1', 'context-2', 'context-3'], $windowHour->contextIds);
         self::assertSame(self::NEWEST_NAME, $windowHour->credentialName);
         self::assertEquals($newestLastAt, $windowHour->lastAt);
     }
@@ -349,7 +349,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             $this->createGroup(connection: $missingConnection, hour: $hour),
         );
 
-        self::assertSame([ApiAlertDetectionContext::createConnectionKey($connection)], array_keys($context->connections));
+        self::assertSame([$connection->getKey()], array_keys($context->connections));
     }
 
     private function buildContext(DateTimeImmutable $windowFrom, DateTimeImmutable $windowUntil, ApiLogHourlyGroup ...$groups): ApiAlertDetectionContext
@@ -378,7 +378,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
 
     private function getActivity(ApiAlertDetectionContext $context, McpConnection $connection): ApiAlertConnectionActivity
     {
-        $activity = $context->connections[ApiAlertDetectionContext::createConnectionKey($connection)] ?? null;
+        $activity = $context->connections[$connection->getKey()] ?? null;
         self::assertInstanceOf(ApiAlertConnectionActivity::class, $activity);
 
         return $activity;
@@ -419,7 +419,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         if ($authMethod->is(McpAuthMethod::PersonalAccessToken)) {
             $personalAccessToken = $this->createToken($userId)->personalAccessToken;
             if ($isRevoked) {
-                self::getContainer()->get(PersonalAccessTokenFacade::class)->revoke($personalAccessToken);
+                self::getContainer()->get(PersonalAccessTokenFacade::class)->revoke(personalAccessToken: $personalAccessToken, cause: McpConnectionRevocationCause::createByUser());
             }
 
             return $personalAccessToken->getMcpConnection();

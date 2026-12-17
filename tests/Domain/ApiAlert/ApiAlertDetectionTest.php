@@ -11,6 +11,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
@@ -21,6 +22,7 @@ use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
 use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestApiAlertMetric;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeParam;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
@@ -98,9 +100,10 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame(AnzuApp::getUserIdConsole(), $alert->getCreatedBy()->getId());
         $evidence = $alert->getEvidence();
         self::assertNotNull($evidence['hour']);
+        self::assertSame(self::HISTORY_DAYS, $evidence['historyDays']);
         self::assertSame('local', $evidence['connectionType']);
         self::assertEquals(
-            [['metric' => TestCallVolumeRule::METRIC, 'observed' => self::FINDING_CALLS, 'baseline' => null, 'threshold' => TestCallVolumeParam::MIN_CALLS]],
+            [['metric' => TestApiAlertMetric::CallsPerHour->value, 'observed' => self::FINDING_CALLS, 'baseline' => null, 'threshold' => TestCallVolumeParam::MIN_CALLS]],
             $evidence['comparisons'],
         );
         self::assertSame(
@@ -142,7 +145,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame($expectedSeverity, $alert->getSeverity());
         self::assertSame($expectedOccurrences, $alert->getOccurrences());
         self::assertCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, $this->getRecordedEvents(ApiAlertEscalatedEvent::class));
-        $this->assertLoggedMessageCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED);
+        $this->assertLoggedMessageCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, Level::Warning, ApiAlertEventDispatcher::LOG_MESSAGE_ESCALATED);
         if ($expectedWrite) {
             self::assertGreaterThan($first->getLockingVersion(), $alert->getLockingVersion());
             self::assertEquals($secondLastAt, $alert->getLastSeenAt());
@@ -222,7 +225,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     {
         $connection = $this->createConnection();
         if ($isRevoked) {
-            $this->getPersonalAccessTokenFacade()->revoke($this->getStoredToken($connection->id));
+            $this->getPersonalAccessTokenFacade()->revoke(personalAccessToken: $this->getStoredToken($connection->id), cause: McpConnectionRevocationCause::createByUser());
         }
         if ($resolution instanceof ApiAlertResolution) {
             $resolvedAt = AnzuApp::date()->modify($resolvedAtOffset);
@@ -351,10 +354,10 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         );
         self::assertSame([], $this->getRecordedEvents(ApiAlertEscalatedEvent::class));
         $this->assertWarningLoggedOnce(
-            ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECTED,
+            ApiAlertEventDispatcher::LOG_MESSAGE_AUTO_DISCONNECTED,
             $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::High),
         );
-        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED);
+        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertEventDispatcher::LOG_MESSAGE_ESCALATED);
     }
 
     /**
@@ -392,10 +395,10 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $this->assertLoggedMessageCount(1, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED);
         self::assertCount(1, $this->getRecordedEvents(ApiAlertEscalatedEvent::class));
         $this->assertWarningLoggedOnce(
-            ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED,
+            ApiAlertEventDispatcher::LOG_MESSAGE_ESCALATED,
             $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::Medium),
         );
-        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECTED);
+        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertEventDispatcher::LOG_MESSAGE_AUTO_DISCONNECTED);
         self::assertSame([], $this->getConnectionRecords(ApiLogConnectionOperation::AutoRevoked));
     }
 
@@ -452,7 +455,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame(ApiAlertSeverity::High, $alert->getSeverity());
         $this->assertLoggedMessageCount(1, Level::Error, ApiAlertEventDispatcher::LOG_MESSAGE_LISTENER_FAILED);
         $this->assertWarningLoggedOnce(
-            ApiAlertDetectionFacade::LOG_MESSAGE_ESCALATED,
+            ApiAlertEventDispatcher::LOG_MESSAGE_ESCALATED,
             $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::High),
         );
     }
@@ -521,7 +524,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         [$personalAccessToken, $grant] = $this->createConnectionsWithTheSameId();
         $this->detectBothConnections($personalAccessToken, $grant);
 
-        $this->getPersonalAccessTokenFacade()->revoke($this->getStoredToken($personalAccessToken->id));
+        $this->getPersonalAccessTokenFacade()->revoke(personalAccessToken: $this->getStoredToken($personalAccessToken->id), cause: McpConnectionRevocationCause::createByUser());
 
         self::assertSame(ApiAlertResolution::Disconnected, $this->findAlert($personalAccessToken)->getResolution());
         self::assertSame(ApiAlertStatus::Open, $this->findAlert($grant)->getStatus());

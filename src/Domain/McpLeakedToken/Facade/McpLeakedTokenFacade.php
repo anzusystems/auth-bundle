@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\McpLeakedToken\Facade;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Checker\GithubSecretScanningSignatureChecker;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Exception\GithubSecretScanningKeysUnavailableException;
@@ -95,7 +96,7 @@ final readonly class McpLeakedTokenFacade
             return;
         }
         $this->currentUserProvider->setCurrentUser($personalAccessToken->getUser());
-        $this->personalAccessTokenFacade->revokeLeaked($personalAccessToken, $leak);
+        $this->personalAccessTokenFacade->revoke(personalAccessToken: $personalAccessToken, cause: McpConnectionRevocationCause::createLeak($leak));
     }
 
     /**
@@ -108,6 +109,6 @@ final readonly class McpLeakedTokenFacade
             return;
         }
         $this->currentUserProvider->setCurrentUser($grant->getUser());
-        $this->grantFacade->revokeLeaked($grant, $leak);
+        $this->grantFacade->revoke(grant: $grant, cause: McpConnectionRevocationCause::createLeak($leak));
     }
 }

@@ -36,8 +36,6 @@ return [
             'consent_url' => McpOAuthTestConfiguration::CONSENT_URL,
             'redis_service_id' => McpOAuthTestConfiguration::REDIS_SERVICE_ID,
             'rate_limiter' => McpOAuthTestConfiguration::RATE_LIMITER_SERVICE_ID,
-            'auth_failure_log_rate_limiter' => McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMITER_SERVICE_ID,
-            'auth_failure_log_connection_rate_limiter' => McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMITER_SERVICE_ID,
             'client_metadata' => [
                 'allowed_hosts' => env(McpOAuthTestConfiguration::ALLOWED_HOSTS_ENV)->csv(),
                 'cache_pool' => McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL,

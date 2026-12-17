@@ -7,12 +7,14 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleUpdateDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertComparison;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
 use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlert;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
@@ -44,6 +46,15 @@ final class ApiAlertOpenApiDescriptionTest extends AbstractKernelTestCase
             array_keys($data),
             array_map(static fn (Property $property): string => $property->property, $evidence->properties),
         );
+    }
+
+    public function testStateIsAReadOnlyEnum(): void
+    {
+        $property = $this->describeProperty(className: ApiAlert::class, path: ['state']);
+
+        self::assertSame(TypeIdentifier::STRING->value, $property->type);
+        self::assertSame(ApiAlertState::values(), $property->enum);
+        self::assertTrue($property->readOnly);
     }
 
     public function testEvidenceIsSerializedAsStored(): void
@@ -156,12 +167,13 @@ final class ApiAlertOpenApiDescriptionTest extends AbstractKernelTestCase
             connectionType: ApiAlertConnectionType::Hosted,
             comparisons: [new ApiAlertComparison(metric: 'callsPerHour', observed: 1.5, baseline: null, threshold: 2.5)],
             params: ['minCallsPerHour' => 300],
+            historyDays: self::HISTORY_DAYS,
             ips: ['192.0.2.1'],
             countries: ['SK'],
             asns: [13_335],
             userAgentFamilies: ['browser'],
             contextIds: ['context-1'],
-            relatedRules: ['R2'],
+            relatedRules: [TestNewCountryRule::CODE],
             leak: new McpTokenLeak(
                 origin: McpLeakedTokenOrigin::Public,
                 tokenKind: McpTokenKind::PersonalAccessToken,

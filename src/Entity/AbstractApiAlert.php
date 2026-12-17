@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Entity;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertEvidenceHandler;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
@@ -142,6 +143,15 @@ abstract class AbstractApiAlert implements IdentifiableInterface, TimeTrackingIn
     public function isOpen(): bool
     {
         return $this->status->is(ApiAlertStatus::Open);
+    }
+
+    #[Serialize]
+    public function getState(): ApiAlertState
+    {
+        return ApiAlertState::createFromResolution(
+            resolution: $this->resolution,
+            ownerConfirmed: $this->ownerConfirmedAt instanceof DateTimeImmutable,
+        );
     }
 
     public function getMcpConnection(): McpConnection

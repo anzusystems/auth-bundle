@@ -4,21 +4,19 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Facade;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
-use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
-use AnzuSystems\Contracts\Entity\AnzuUser;
 use LogicException;
 
 final readonly class ApiAlertConnectionFacade
 {
-    private const string MESSAGE_CONNECTION_NOT_FOUND = 'The connection "%s" of API alert "%d" does not exist.';
     private const string MESSAGE_OAUTH_DISABLED = 'An OAuth connection exists only with the "mcp_oauth" config section enabled.';
 
     public function __construct(
@@ -30,61 +28,38 @@ final readonly class ApiAlertConnectionFacade
     }
 
     /**
-     * @throws LogicException when the connection no longer exists, so the automatic disconnect counts as failed
+     * False when the connection was deleted meanwhile, so nothing is left to revoke.
      */
-    public function revokeAutomatically(McpConnection $connection, AbstractApiAlert $alert): void
+    public function revoke(McpConnection $connection, McpConnectionRevocationCause $cause): bool
     {
-        $alertId = (int) $alert->getId();
-        $notFound = new LogicException(sprintf(self::MESSAGE_CONNECTION_NOT_FOUND, $connection->authMethod->value . ':' . $connection->id, $alertId));
-        match ($connection->authMethod) {
-            McpAuthMethod::PersonalAccessToken => $this->personalAccessTokenFacade->revokeAutomatically(
-                personalAccessToken: $this->findPersonalAccessToken($connection) ?? throw $notFound,
-                rule: $alert->getRule(),
-                alertId: $alertId,
-            ),
-            McpAuthMethod::OAuth => $this->getGrantFacade()->revokeAutomatically(
-                grant: $this->findGrant($connection) ?? throw $notFound,
-                rule: $alert->getRule(),
-                alertId: $alertId,
-            ),
+        return match ($connection->authMethod) {
+            McpAuthMethod::PersonalAccessToken => $this->revokePersonalAccessToken(connection: $connection, cause: $cause),
+            McpAuthMethod::OAuth => $this->revokeGrant(connection: $connection, cause: $cause),
         };
     }
 
-    /**
-     * A connection deleted meanwhile has nothing left to revoke.
-     */
-    public function revoke(McpConnection $connection, AnzuUser $byUser): void
+    private function revokePersonalAccessToken(McpConnection $connection, McpConnectionRevocationCause $cause): bool
     {
-        if ($connection->authMethod->is(McpAuthMethod::PersonalAccessToken)) {
-            $personalAccessToken = $this->findPersonalAccessToken($connection);
-            if ($personalAccessToken instanceof AbstractPersonalAccessToken) {
-                $this->personalAccessTokenFacade->revoke(personalAccessToken: $personalAccessToken, byUser: $byUser);
-            }
+        $personalAccessToken = $this->personalAccessTokenRepository->find($connection->id);
+        if (false === $personalAccessToken instanceof AbstractPersonalAccessToken) {
+            return false;
+        }
+        $this->personalAccessTokenFacade->revoke(personalAccessToken: $personalAccessToken, cause: $cause);
 
-            return;
-        }
-        $grant = $this->findGrant($connection);
-        if ($grant instanceof AbstractMcpOAuthGrant) {
-            $this->getGrantFacade()->revoke(grant: $grant, byUser: $byUser);
-        }
+        return true;
     }
 
-    private function findPersonalAccessToken(McpConnection $connection): ?AbstractPersonalAccessToken
+    private function revokeGrant(McpConnection $connection, McpConnectionRevocationCause $cause): bool
     {
-        return $this->personalAccessTokenRepository->find($connection->id);
-    }
-
-    private function findGrant(McpConnection $connection): ?AbstractMcpOAuthGrant
-    {
-        if (null === $this->grantRepository) {
+        if (null === $this->grantRepository || null === $this->grantFacade) {
             throw new LogicException(self::MESSAGE_OAUTH_DISABLED);
         }
+        $grant = $this->grantRepository->find($connection->id);
+        if (false === $grant instanceof AbstractMcpOAuthGrant) {
+            return false;
+        }
+        $this->grantFacade->revoke(grant: $grant, cause: $cause);
 
-        return $this->grantRepository->find($connection->id);
-    }
-
-    private function getGrantFacade(): McpOAuthGrantFacade
-    {
-        return $this->grantFacade ?? throw new LogicException(self::MESSAGE_OAUTH_DISABLED);
+        return true;
     }
 }

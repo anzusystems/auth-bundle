@@ -6,7 +6,6 @@ namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Builder;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertClientConnectionCounts;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertWindowHour;
@@ -42,29 +41,21 @@ final readonly class ApiAlertDetectionContextBuilder
     public function buildClientConnectionCounts(Collection $groups): ApiAlertClientConnectionCounts
     {
         $clientKeys = [];
-        $connectionKeysByCountKey = [];
+        $connectionKeys = [];
         foreach ($groups as $group) {
             $credential = $group->credential;
             if (false === $credential instanceof ApiLogCredential) {
                 continue;
             }
             $connectionKey = $credential->getKey();
-            $clientKey = ApiAlertClientConnectionCounts::createClientKey(credentialType: $credential->type, credentialName: $credential->name);
+            $clientKey = ApiLogCredential::createClientKey(type: $credential->type, name: $credential->name);
             $clientKeys[$connectionKey] = $clientKey;
             foreach ($group->asns as $asn) {
-                $countKey = ApiAlertClientConnectionCounts::createCountKey(
-                    clientKey: $clientKey,
-                    hour: $group->hour,
-                    asn: $this->normalizeAsn($asn->value),
-                );
-                $connectionKeysByCountKey[$countKey][$connectionKey] = true;
+                $connectionKeys[$clientKey][$group->hour->getTimestamp()][(string) $this->normalizeAsn($asn->value)][$connectionKey] = true;
             }
         }
 
-        return new ApiAlertClientConnectionCounts(
-            clientKeys: $clientKeys,
-            counts: array_map(count(...), $connectionKeysByCountKey),
-        );
+        return new ApiAlertClientConnectionCounts(clientKeys: $clientKeys, connectionKeys: $connectionKeys);
     }
 
     /**
@@ -167,7 +158,7 @@ final readonly class ApiAlertDetectionContextBuilder
         $failureReasons = [];
         $countries = [];
         $asns = [];
-        $userAgentFamilies = [];
+        $userAgents = [];
         $ips = [];
         $contextIds = [];
         foreach ($groups as $group) {
@@ -188,10 +179,7 @@ final readonly class ApiAlertDetectionContextBuilder
             foreach ($group->asns as $asn) {
                 $asns[] = new ApiLogValueCount(value: $this->normalizeAsn($asn->value), count: $asn->count);
             }
-            foreach ($group->userAgents as $userAgent) {
-                $family = $this->userAgentFamilyResolver->resolve(null === $userAgent->value ? null : (string) $userAgent->value);
-                $userAgentFamilies[] = new ApiLogValueCount(value: $family, count: $userAgent->count);
-            }
+            array_push($userAgents, ...$group->userAgents);
             foreach ($group->ips as $ip) {
                 if (is_string($ip->value)) {
                     $ips[] = $ip;
@@ -208,10 +196,12 @@ final readonly class ApiAlertDetectionContextBuilder
         $countryValues = $this->sortByCount($countries);
         /** @var list<int|null> $asnValues */
         $asnValues = $this->sortByCount($asns);
-        /** @var list<string> $userAgentFamilyValues */
-        $userAgentFamilyValues = $this->sortByCount($userAgentFamilies);
+        $userAgentFamilyValues = array_map(
+            static fn (ApiLogValueCount $family): string => (string) $family->value,
+            $this->userAgentFamilyResolver->resolveFamilyCounts($userAgents),
+        );
         /** @var list<string> $ipValues */
-        $ipValues = $this->sortByCount($ips) |> (static fn (array $values): array => array_slice($values, 0, ApiAlertEvidence::IPS_LIMIT));
+        $ipValues = $this->sortByCount($ips);
 
         return new ApiAlertWindowHour(
             hour: $newest->hour,
@@ -225,7 +215,7 @@ final readonly class ApiAlertDetectionContextBuilder
             asns: $asnValues,
             userAgentFamilies: $userAgentFamilyValues,
             ips: $ipValues,
-            contextIds: array_slice(array_values($contextIds), 0, ApiAlertEvidence::CONTEXT_IDS_LIMIT),
+            contextIds: array_values($contextIds),
             credentialName: $credential->name,
             credentialClientId: $credential->clientId,
             lastAt: $newest->lastAt,

@@ -29,18 +29,19 @@ final readonly class ApiAlertRuleConfig
     }
 
     /**
-     * @return array<string, array{old: int|bool, new: int|bool}>
+     * @return list<ApiAlertRuleChange>
      */
     public function listChanges(self $new): array
     {
-        $values = [];
+        $changes = [];
         foreach ($this->params as $name => $old) {
-            $values[$name] = ['old' => $old, 'new' => $new->getParamByName($name)];
+            $changes[] = new ApiAlertRuleChange(name: $name, old: $old, new: $new->getParamByName($name));
         }
-        $values[self::CHANGE_OWNER_NOTIFY] = ['old' => $this->ownerNotify, 'new' => $new->ownerNotify];
-        $values[self::CHANGE_AUTO_DISCONNECT] = ['old' => $this->autoDisconnect, 'new' => $new->autoDisconnect];
+        $changes[] = new ApiAlertRuleChange(name: self::CHANGE_OWNER_NOTIFY, old: $this->ownerNotify, new: $new->ownerNotify);
+        $changes[] = new ApiAlertRuleChange(name: self::CHANGE_AUTO_DISCONNECT, old: $this->autoDisconnect, new: $new->autoDisconnect);
 
-        return array_filter($values, static fn (array $change): bool => $change['old'] !== $change['new']);
+        return array_filter($changes, static fn (ApiAlertRuleChange $change): bool => $change->old !== $change->new)
+            |> array_values(...);
     }
 
     private function getParamByName(string $name): int

@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\PersonalAccessToken\Facade;
 
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
@@ -246,11 +247,11 @@ final class PersonalAccessTokenFacadeTest extends TestCase
     public function testRevokeIsIdempotent(): void
     {
         $result = $this->facade->create($this->createConfiguredStub(AnzuUser::class, []), 'test-token');
-        $revoked = $this->facade->revoke($result->personalAccessToken);
+        $revoked = $this->facade->revoke(personalAccessToken: $result->personalAccessToken, cause: McpConnectionRevocationCause::createByUser());
         $revokedAt = $revoked->getRevokedAt();
 
         self::assertTrue($revoked->isRevoked());
-        self::assertSame($revokedAt, $this->facade->revoke($revoked)->getRevokedAt());
+        self::assertSame($revokedAt, $this->facade->revoke(personalAccessToken: $revoked, cause: McpConnectionRevocationCause::createByUser())->getRevokedAt());
         self::assertSame(
             [[ApiLogConnectionOperation::Created->value, null], [ApiLogConnectionOperation::Revoked->value, ['byUserId' => null]]],
             $this->collectConnectionRecords(),
@@ -263,8 +264,8 @@ final class PersonalAccessTokenFacadeTest extends TestCase
     {
         $result = $this->facade->create($this->createConfiguredStub(AnzuUser::class, []), 'test-token');
 
-        $this->facade->revokeAutomatically(personalAccessToken: $result->personalAccessToken, rule: self::RULE, alertId: self::ALERT_ID);
-        $this->facade->revokeAutomatically(personalAccessToken: $result->personalAccessToken, rule: self::RULE, alertId: self::ALERT_ID);
+        $this->facade->revoke(personalAccessToken: $result->personalAccessToken, cause: McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID));
+        $this->facade->revoke(personalAccessToken: $result->personalAccessToken, cause: McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID));
 
         self::assertTrue($result->personalAccessToken->isRevoked());
         self::assertSame(

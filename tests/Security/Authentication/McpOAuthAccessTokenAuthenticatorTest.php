@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Security\Authentication;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
@@ -83,13 +84,13 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     public function testMissingTokenIsRecordedWithinTheLimit(): void
     {
         $recorded = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT; ++$request) {
+        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
             self::$client->request(Request::METHOD_GET, self::MCP_URI);
             self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
             $recorded += count($this->getSentAuthFailureRecords());
         }
 
-        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT, $recorded);
+        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $recorded);
     }
 
     /**
@@ -121,8 +122,9 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => $expectedReason->value,
-            'tokenType' => McpTokenKind::AccessToken->value,
-            'tokenId' => $isGrantLogged ? $grantId : null,
+            'tokenKind' => McpTokenKind::AccessToken->value,
+            'credentialType' => $isGrantLogged ? McpAuthMethod::OAuth->value : null,
+            'credentialId' => $isGrantLogged ? $grantId : null,
             'userId' => $isGrantLogged ? $this->getStoredGrant($grantId)->getUser()->getId() : null,
             'clientId' => $isGrantLogged ? McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID : null,
         ]);
@@ -168,8 +170,9 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => McpTokenFailureReason::LegacyTokenRejected->value,
-            'tokenType' => McpTokenKind::AccessToken->value,
-            'tokenId' => null,
+            'tokenKind' => McpTokenKind::AccessToken->value,
+            'credentialType' => null,
+            'credentialId' => null,
             'userId' => null,
             'clientId' => null,
         ]);
@@ -182,7 +185,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
 
         $loggedMalformedTokens = 0;
         $recordedMalformedTokens = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT; ++$request) {
+        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
             self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint(self::MALFORMED_TOKEN)->getStatusCode());
             $loggedMalformedTokens += $this->countRefusalLogs(McpTokenFailureReason::MalformedToken);
             $recordedMalformedTokens += count($this->getSentAuthFailureRecords());
@@ -190,7 +193,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $otherSecretToken = $this->createAccessTokenVariant(token: self::TOKEN_OTHER_SECRET, accessToken: $tokens->accessToken, selector: (string) $grant->getSelector());
         self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherSecretToken)->getStatusCode());
 
-        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_RATE_LIMIT, $loggedMalformedTokens);
+        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $loggedMalformedTokens);
         self::assertSame($loggedMalformedTokens, $recordedMalformedTokens);
         self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret));
         self::assertCount(1, $this->getSentAuthFailureRecords());
@@ -206,14 +209,14 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
 
         $logged = 0;
         $recorded = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT; ++$request) {
+        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
             self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherSecretToken)->getStatusCode());
             $logged += $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret);
             $recorded += count($this->getSentAuthFailureRecords());
         }
 
-        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT, $logged);
-        self::assertSame(McpOAuthTestConfiguration::AUTH_FAILURE_LOG_CONNECTION_RATE_LIMIT, $recorded);
+        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $logged);
+        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $recorded);
 
         $otherGrantToken = $this->createAccessTokenVariant(token: self::TOKEN_OTHER_SECRET, accessToken: $otherTokens->accessToken, selector: (string) $otherGrant->getSelector());
         self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherGrantToken)->getStatusCode());
@@ -228,7 +231,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     public function testRevocationAppliesAtOnce(): void
     {
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        self::getContainer()->get(McpOAuthGrantFacade::class)->revoke($this->findGrantByRefreshToken($tokens->refreshToken));
+        self::getContainer()->get(McpOAuthGrantFacade::class)->revoke(grant: $this->findGrantByRefreshToken($tokens->refreshToken), cause: McpConnectionRevocationCause::createByUser());
 
         $response = $this->requestMcpEndpoint($tokens->accessToken);
 

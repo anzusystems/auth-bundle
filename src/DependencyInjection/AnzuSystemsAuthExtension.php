@@ -48,7 +48,9 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertApiParamsResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints\ApiAlertRuleUpdateValidValidator;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Checker\GithubSecretScanningSignatureChecker;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Facade\McpLeakedTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Factory\McpLeakedTokenReportFactory;
@@ -326,6 +328,18 @@ final class AnzuSystemsAuthExtension extends Extension
         ;
 
         $container
+            ->register(McpTokenFailureLogChecker::class)
+            ->setAutowired(true)
+        ;
+
+        $container
+            ->register(McpTokenCredentialResolver::class)
+            ->setAutowired(true)
+            ->setArgument('$grantRepository', null)
+            ->setArgument('$accessTokenStore', null)
+        ;
+
+        $container
             ->register(PersonalAccessTokenFacade::class)
             ->setAutowired(true)
             ->setArgument('$entityClass', $entityClass)
@@ -507,11 +521,15 @@ final class AnzuSystemsAuthExtension extends Extension
         ;
 
         $container
+            ->getDefinition(McpTokenCredentialResolver::class)
+            ->setArgument('$grantRepository', new Reference(McpOAuthGrantRepository::class))
+            ->setArgument('$accessTokenStore', new Reference(McpOAuthAccessTokenStore::class))
+        ;
+
+        $container
             ->register(McpOAuthRateLimiter::class)
             ->setAutowired(true)
             ->setArgument('$rateLimiterFactory', new Reference($config['rate_limiter']))
-            ->setArgument('$authFailureLogRateLimiterFactory', $this->createOptionalReference($config['auth_failure_log_rate_limiter']))
-            ->setArgument('$authFailureLogConnectionRateLimiterFactory', $this->createOptionalReference($config['auth_failure_log_connection_rate_limiter']))
         ;
 
         $container
@@ -624,6 +642,7 @@ final class AnzuSystemsAuthExtension extends Extension
             ->setAutoconfigured(true)
             ->setArgument('$entityClass', $config['entity_class'])
             ->setArgument('$userEntityClass', $userEntityClass)
+            ->setArgument('$historyDays', $config['history_days'])
         ;
 
         $container

@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOpenCounts;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
@@ -74,14 +75,6 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
                 ],
                 ...self::ORDER_BY_ID,
             ],
-            'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_THIRD, self::ALERT_FOURTH],
-        ];
-        yield 'confirmed by the owner' => [
-            'query' => ['filter_eq' => ['ownerConfirmed' => 'true'], ...self::ORDER_BY_ID],
-            'expectedAlerts' => [self::ALERT_SECOND],
-        ];
-        yield 'not confirmed by the owner' => [
-            'query' => ['filter_eq' => ['ownerConfirmed' => 'false'], ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'severities' => [
@@ -152,7 +145,11 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     {
         yield 'unknown filter' => ['query' => ['filter_eq' => ['note' => 'example']]];
         yield 'unknown order' => ['query' => ['order' => ['note' => 'asc']]];
-        yield 'owner confirmation that is no boolean' => ['query' => ['filter_eq' => ['ownerConfirmed' => 'maybe']]];
+        yield 'removed owner confirmation filter' => ['query' => ['filter_eq' => ['ownerConfirmed' => 'true']]];
+        yield 'unknown state' => ['query' => ['filter_eq' => ['state' => 'closed']]];
+        yield 'unknown state in a list' => ['query' => ['filter_in' => ['state' => 'open,closed']]];
+        yield 'state with another variant' => ['query' => ['filter_neq' => ['state' => 'open']]];
+        yield 'state filtered twice' => ['query' => ['filter_eq' => ['state' => 'open'], 'filter_in' => ['state' => 'open,ok']]];
         yield 'unknown order direction' => ['query' => ['order' => ['severity' => 'sideways']]];
         yield 'unknown status' => ['query' => ['filter_eq' => ['status' => 'closed']]];
         yield 'last seen that is no date' => ['query' => ['filter_gte' => ['lastSeenAt' => 'yesterday-ish']]];
@@ -170,10 +167,83 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
         $this->createNotifiedAlert($connection, sprintf('-%d days', AbstractApiAlert::OWNER_VISIBLE_DAYS + 1));
         $this->createNotifiedAlert(connection: $otherConnection, lastSeenAtOffset: '-1 minute', userId: UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
 
-        $list = $this->getRepository()->findAllVisibleToOwner($this->getUser(UserFixtures::TOKEN_MANAGER_ID));
+        $list = $this->getRepository()->findAllVisibleToOwner(owner: $this->getUser(UserFixtures::TOKEN_MANAGER_ID), apiParams: $this->createApiParams([]));
 
         self::assertSame(array_slice($visibleIds, 0, AbstractApiAlert::OWNER_LIST_LIMIT), CollectionHelper::traversableToIds(new ArrayCollection($list->getData())));
         self::assertSame(AbstractApiAlert::OWNER_LIST_LIMIT, $list->getTotalCount());
+    }
+
+    /**
+     * @param array<string, array<string, string>> $query
+     * @param list<ApiAlertState> $expectedStates
+     */
+    #[DataProvider('stateDataProvider')]
+    public function testStateFilter(array $query, array $expectedStates): void
+    {
+        $this->createAlertOfEveryState();
+        $repository = $this->getRepository();
+        $apiParams = $this->createApiParams($query);
+
+        foreach ([
+            $repository->findByApiParams($apiParams),
+            $repository->findAllVisibleToOwner(owner: $this->getUser(UserFixtures::TOKEN_MANAGER_ID), apiParams: $apiParams),
+        ] as $list) {
+            self::assertSame(
+                $expectedStates,
+                array_map(static fn (AbstractApiAlert $alert): ApiAlertState => $alert->getState(), $list->getData()),
+            );
+        }
+    }
+
+    /**
+     * @return iterable<string, array{query: array<string, array<string, string>>, expectedStates: list<ApiAlertState>}>
+     */
+    public static function stateDataProvider(): iterable
+    {
+        yield 'every state' => [
+            'query' => self::ORDER_BY_ID,
+            'expectedStates' => ApiAlertState::cases(),
+        ];
+        foreach (ApiAlertState::cases() as $state) {
+            yield 'state ' . $state->value => [
+                'query' => ['filter_eq' => ['state' => $state->value], ...self::ORDER_BY_ID],
+                'expectedStates' => [$state],
+            ];
+        }
+        yield 'open and confirmed by the owner' => [
+            'query' => ['filter_in' => ['state' => 'open,ownerConfirmed'], ...self::ORDER_BY_ID],
+            'expectedStates' => [ApiAlertState::Open, ApiAlertState::OwnerConfirmed],
+        ];
+        yield 'disconnected by anyone' => [
+            'query' => ['filter_in' => ['state' => 'autoDisconnected,disconnected'], ...self::ORDER_BY_ID],
+            'expectedStates' => [ApiAlertState::Disconnected, ApiAlertState::AutoDisconnected],
+        ];
+        yield 'open and resolved' => [
+            'query' => ['filter_in' => ['state' => 'ok,open'], ...self::ORDER_BY_ID],
+            'expectedStates' => [ApiAlertState::Open, ApiAlertState::Ok],
+        ];
+    }
+
+    /**
+     * @param array<string, array<string, string>> $query
+     */
+    #[DataProvider('refusedOwnerApiParamsDataProvider')]
+    public function testFindAllVisibleToOwnerIsRefused(array $query): void
+    {
+        $this->expectException(BadRequestHttpException::class);
+
+        $this->getRepository()->findAllVisibleToOwner(owner: $this->getUser(UserFixtures::TOKEN_MANAGER_ID), apiParams: $this->createApiParams($query));
+    }
+
+    /**
+     * @return iterable<string, array{query: array<string, array<string, string>>}>
+     */
+    public static function refusedOwnerApiParamsDataProvider(): iterable
+    {
+        yield 'another filter' => ['query' => ['filter_eq' => ['status' => ApiAlertStatus::Open->value]]];
+        yield 'unknown state' => ['query' => ['filter_eq' => ['state' => 'closed']]];
+        yield 'state with another variant' => ['query' => ['filter_notIn' => ['state' => 'open']]];
+        yield 'state filtered twice' => ['query' => ['filter_eq' => ['state' => 'open'], 'filter_in' => ['state' => 'open,ok']]];
     }
 
     public function testCountOpenBySeverity(): void
@@ -239,6 +309,25 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
                 lastSeenAt: $now->modify('-20 days'),
             )->getId(),
         ];
+    }
+
+    private function createAlertOfEveryState(): void
+    {
+        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $now = AnzuApp::date();
+        foreach (ApiAlertState::cases() as $index => $state) {
+            $lastSeenAt = $now->modify(sprintf('-%d hours', $index + 1));
+            $resolution = $state->getResolution();
+            $this->createAlert(
+                connection: $connection,
+                status: $resolution instanceof ApiAlertResolution ? ApiAlertStatus::Resolved : ApiAlertStatus::Open,
+                resolution: $resolution,
+                lastSeenAt: $lastSeenAt,
+                resolvedAt: $resolution instanceof ApiAlertResolution ? $lastSeenAt : null,
+                ownerNotifiedAt: $lastSeenAt,
+                ownerConfirmedAt: $state->is(ApiAlertState::OwnerConfirmed) ? $lastSeenAt : null,
+            );
+        }
     }
 
     private function createNotifiedAlert(

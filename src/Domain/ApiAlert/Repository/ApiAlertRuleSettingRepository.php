@@ -16,6 +16,8 @@ use Doctrine\Persistence\ManagerRegistry;
  */
 final class ApiAlertRuleSettingRepository extends AbstractAnzuRepository
 {
+    private const string ALIAS = 'setting';
+
     /**
      * @param class-string<AbstractApiAlertRuleSetting> $entityClass
      */
@@ -35,11 +37,19 @@ final class ApiAlertRuleSettingRepository extends AbstractAnzuRepository
     }
 
     /**
-     * @return Collection<int, AbstractApiAlertRuleSetting>
+     * @return Collection<string, AbstractApiAlertRuleSetting> by rule code
      */
     public function findAllByChannel(ApiLogChannel $channel): Collection
     {
-        return new ArrayCollection($this->findBy(['channel' => $channel]));
+        /** @var array<string, AbstractApiAlertRuleSetting> $settings */
+        $settings = $this->createQueryBuilder(self::ALIAS, self::ALIAS . '.rule')
+            ->where(self::ALIAS . '.channel = :channel')
+            ->setParameter('channel', $channel)
+            ->getQuery()
+            ->getResult()
+        ;
+
+        return new ArrayCollection($settings);
     }
 
     protected function getEntityClass(): string

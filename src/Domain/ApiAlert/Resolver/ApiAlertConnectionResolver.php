@@ -6,7 +6,6 @@ namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
@@ -31,7 +30,7 @@ final readonly class ApiAlertConnectionResolver
     /**
      * @param Collection<int, ApiLogHourlyGroup> $groups
      *
-     * @return array<string, ApiAlertConnection> by ApiAlertDetectionContext::createConnectionKey()
+     * @return array<string, ApiAlertConnection> by McpConnection::getKey()
      */
     public function resolveConnections(Collection $groups): array
     {
@@ -55,7 +54,7 @@ final readonly class ApiAlertConnectionResolver
             McpAuthMethod::OAuth => $this->resolveByIds(personalAccessTokenIds: [], grantIds: [$connection->id]),
         };
 
-        return $connections[ApiAlertDetectionContext::createConnectionKey($connection)] ?? null;
+        return $connections[$connection->getKey()] ?? null;
     }
 
     /**
@@ -94,7 +93,7 @@ final readonly class ApiAlertConnectionResolver
 
         $keyed = [];
         foreach ($connections as $connection) {
-            $keyed[ApiAlertDetectionContext::createConnectionKey($connection->connection)] = $connection;
+            $keyed[$connection->connection->getKey()] = $connection;
         }
 
         return $keyed;

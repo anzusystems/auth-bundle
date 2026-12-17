@@ -42,6 +42,7 @@ trait ApiAlertTestTrait
     protected const string OTHER_OPERATION = 'example_write';
     protected const string BATCH_ASN = '13335';
     protected const int FINDING_CALLS = 12;
+    protected const int HISTORY_DAYS = 30;
     protected const string EVENT_DISPATCHER_SERVICE_ID = 'event_dispatcher';
 
     /**

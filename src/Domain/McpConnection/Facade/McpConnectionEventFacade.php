@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpConnection\Facade;
 
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
-use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Event\McpConnectionRevokedEvent;
 use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
@@ -34,74 +34,20 @@ final readonly class McpConnectionEventFacade
         );
     }
 
-    public function recordRevoked(McpConnection $connection, int $userId, ?int $byUserId): void
+    public function recordRevoked(McpConnection $connection, int $userId, McpConnectionRevocationCause $cause): void
     {
-        $this->recordRevocation(
-            revocation: new McpConnectionRevocation(
-                connection: $connection,
-                userId: $userId,
-                operation: ApiLogConnectionOperation::Revoked,
-                byUserId: $byUserId,
-            ),
-            params: ['byUserId' => $byUserId],
+        $revocation = new McpConnectionRevocation(
+            connection: $connection,
+            userId: $userId,
+            operation: $cause->operation,
+            byUserId: $cause->byUserId,
+            leak: $cause->leak,
         );
-    }
-
-    public function recordReuseRevoked(McpConnection $connection, int $userId): void
-    {
-        $this->recordRevocation(
-            revocation: new McpConnectionRevocation(
-                connection: $connection,
-                userId: $userId,
-                operation: ApiLogConnectionOperation::ReuseRevoked,
-            ),
-            params: null,
-        );
-    }
-
-    public function recordLeakRevoked(McpConnection $connection, int $userId, McpTokenLeak $leak): void
-    {
-        $this->recordRevocation(
-            revocation: new McpConnectionRevocation(
-                connection: $connection,
-                userId: $userId,
-                operation: ApiLogConnectionOperation::LeakRevoked,
-                leak: $leak,
-            ),
-            params: [
-                'origin' => $leak->origin->value,
-                'source' => $leak->source,
-                'url' => $leak->url,
-                'tokenKind' => $leak->tokenKind->value,
-            ],
-        );
-    }
-
-    public function recordAutoRevoked(McpConnection $connection, int $userId, string $rule, int $alertId): void
-    {
-        $this->recordRevocation(
-            revocation: new McpConnectionRevocation(
-                connection: $connection,
-                userId: $userId,
-                operation: ApiLogConnectionOperation::AutoRevoked,
-            ),
-            params: [
-                'rule' => $rule,
-                'alertId' => $alertId,
-            ],
-        );
-    }
-
-    /**
-     * @param array<string, mixed>|null $params
-     */
-    private function recordRevocation(McpConnectionRevocation $revocation, ?array $params): void
-    {
         $this->apiLogCollector->recordConnectionEvent(
-            connection: $revocation->connection,
-            userId: $revocation->userId,
-            operation: $revocation->operation,
-            params: $params,
+            connection: $connection,
+            userId: $userId,
+            operation: $cause->operation,
+            params: $cause->toApiLogParams(),
         );
         try {
             $this->eventDispatcher->dispatch(new McpConnectionRevokedEvent($revocation));
@@ -109,8 +55,8 @@ final readonly class McpConnectionEventFacade
             // The revocation is stored, so a failing listener must not make the caller report it as failed.
             $this->logger->error(self::LOG_MESSAGE_LISTENER_FAILED, [
                 'operation' => $revocation->operation->value,
-                'tokenType' => $revocation->connection->authMethod->value,
-                'tokenId' => $revocation->connection->id,
+                'credentialType' => $revocation->connection->authMethod->value,
+                'credentialId' => $revocation->connection->id,
                 'userId' => $revocation->userId,
                 'exception' => $exception,
             ]);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\McpOAuth\Facade;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
@@ -70,7 +71,7 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         $revokedAt = new DateTimeImmutable('-1 year');
         $grant->setRevokedAt($revokedAt);
 
-        $revokedGrant = $this->getFacade()->revoke($grant);
+        $revokedGrant = $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createByUser());
 
         self::assertSame($revokedAt, $revokedGrant->getRevokedAt());
     }
@@ -86,7 +87,7 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
             criteria: ['id' => $grantId],
         );
 
-        $this->getFacade()->revoke($grant);
+        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createByUser());
 
         $this->getEntityManager()->clear();
         $storedGrant = $this->getRepository()->find($grantId);
@@ -99,8 +100,8 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
     {
         $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
 
-        $this->getFacade()->revokeAutomatically(grant: $grant, rule: self::RULE, alertId: self::ALERT_ID);
-        $this->getFacade()->revokeAutomatically(grant: $grant, rule: self::RULE, alertId: self::ALERT_ID);
+        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID));
+        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID));
 
         $this->assertConnectionRecordedOnce(
             grant: $grant,
@@ -114,8 +115,8 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
         $leak = new McpTokenLeak(origin: McpLeakedTokenOrigin::Public, tokenKind: McpTokenKind::RefreshToken, source: self::SOURCE, url: self::URL);
 
-        $this->getFacade()->revokeLeaked(grant: $grant, leak: $leak);
-        $this->getFacade()->revokeLeaked(grant: $grant, leak: $leak);
+        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createLeak($leak));
+        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createLeak($leak));
 
         $this->assertConnectionRecordedOnce(
             grant: $grant,

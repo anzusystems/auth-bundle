@@ -11,16 +11,15 @@ use AnzuSystems\AuthBundle\DependencyInjection\Compiler\ApiAlertCompilerPass;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
-use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Finder\ApiUsageHourlyFinder;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -212,9 +211,14 @@ final class ApiAlertCompilerPassTest extends TestCase
                 );
             }
 
-            public function evaluate(ApiAlertDetectionContext|McpConnectionRevocation $context, ApiAlertRuleConfig $config): never
+            public function evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): never
             {
                 throw new LogicException('Never evaluated.');
+            }
+
+            public function getOperation(): ApiLogConnectionOperation
+            {
+                return ApiLogConnectionOperation::ReuseRevoked;
             }
         };
     }
@@ -236,9 +240,9 @@ final class ApiAlertCompilerPassTest extends TestCase
                 );
             }
 
-            public function evaluate(McpConnectionRevocation $revocation, ApiAlertRuleConfig $config): ?ApiAlertFinding
+            public function getOperation(): ApiLogConnectionOperation
             {
-                return null;
+                return ApiLogConnectionOperation::ReuseRevoked;
             }
         };
     }

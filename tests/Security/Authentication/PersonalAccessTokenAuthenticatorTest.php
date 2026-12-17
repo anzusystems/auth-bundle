@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Security\Authentication;
 
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
@@ -13,6 +15,7 @@ use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthentica
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
+use AnzuSystems\CommonBundle\Log\RateLimiter\ApiLogRecordLimiter;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
@@ -84,13 +87,18 @@ final class PersonalAccessTokenAuthenticatorTest extends TestCase
         $manager->setEntityManager($this->createStub(EntityManagerInterface::class));
         $manager->setCurrentAnzuUserProvider($this->createStub(CurrentAnzuUserProvider::class));
 
+        $tokenUtil = new McpTokenUtil(new McpTokenConfiguration(
+            configuredTokenHashKey: self::TOKEN_HASH_KEY,
+            configuredTokenFormat: McpTokenFormat::New->value,
+        ));
         $this->authenticator = new PersonalAccessTokenAuthenticator(
-            personalAccessTokenRepo: new PersonalAccessTokenRepository($registry, PersonalAccessToken::class),
+            credentialResolver: new McpTokenCredentialResolver(
+                personalAccessTokenRepository: new PersonalAccessTokenRepository($registry, PersonalAccessToken::class),
+                tokenUtil: $tokenUtil,
+            ),
             personalAccessTokenManager: $manager,
-            tokenUtil: new McpTokenUtil(new McpTokenConfiguration(
-                configuredTokenHashKey: self::TOKEN_HASH_KEY,
-                configuredTokenFormat: McpTokenFormat::New->value,
-            )),
+            tokenUtil: $tokenUtil,
+            failureLogChecker: new McpTokenFailureLogChecker(new ApiLogRecordLimiter()),
             logger: new NullLogger(),
         );
         $this->storedToken = null;

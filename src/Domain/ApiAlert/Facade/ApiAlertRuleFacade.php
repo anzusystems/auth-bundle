@@ -23,7 +23,6 @@ use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
 use AnzuSystems\AuthBundle\Event\ApiAlertRuleSettingChangedEvent;
 use AnzuSystems\CommonBundle\ApiFilter\ApiResponseList;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
-use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Validator\Validator;
 use AnzuSystems\Contracts\AnzuApp;
@@ -59,12 +58,12 @@ final readonly class ApiAlertRuleFacade
         $configs = $this->ruleConfigFactory->createAll(rules: $rules, settings: $settings);
         $counts = $this->findRuleCounts($channel);
         $dtos = array_map(
-            fn (ApiAlertRuleInterface $rule): ApiAlertRuleDto => $this->ruleDtoFactory->create(
+            fn (ApiAlertRuleInterface $rule): ApiAlertRuleDto => $this->createRuleDto(
                 channel: $channel,
                 rule: $rule,
                 config: $configs[$rule::getCode()],
-                setting: $this->findSetting(settings: $settings, code: $rule::getCode()),
-                counts: $counts->get($rule::getCode()) ?? new ApiAlertRuleCountsDto(),
+                setting: $settings->get($rule::getCode()),
+                counts: $counts,
             ),
             $rules,
         );
@@ -93,12 +92,12 @@ final readonly class ApiAlertRuleFacade
         );
         $changes = $oldConfig->listChanges($newConfig);
         if (empty($changes)) {
-            return $this->createRuleDto(channel: $channel, rule: $rule, config: $oldConfig, setting: $setting);
+            return $this->createRuleDto(channel: $channel, rule: $rule, config: $oldConfig, setting: $setting, counts: $this->findRuleCounts($channel));
         }
         $setting = $this->store(channel: $channel, rule: $rule, setting: $setting, config: $newConfig, lockingVersion: $dto->lockingVersion);
         $this->eventDispatcher->dispatch(new ApiAlertRuleSettingChangedEvent(setting: $setting, changes: $changes, changedBy: $by));
 
-        return $this->createRuleDto(channel: $channel, rule: $rule, config: $newConfig, setting: $setting);
+        return $this->createRuleDto(channel: $channel, rule: $rule, config: $newConfig, setting: $setting, counts: $this->findRuleCounts($channel));
     }
 
     /**
@@ -176,18 +175,22 @@ final readonly class ApiAlertRuleFacade
         return $params;
     }
 
+    /**
+     * @param Collection<string, ApiAlertRuleCountsDto> $counts by rule code
+     */
     private function createRuleDto(
         ApiLogChannel $channel,
         ApiAlertRuleInterface $rule,
         ApiAlertRuleConfig $config,
         ?AbstractApiAlertRuleSetting $setting,
+        Collection $counts,
     ): ApiAlertRuleDto {
         return $this->ruleDtoFactory->create(
             channel: $channel,
             rule: $rule,
             config: $config,
             setting: $setting,
-            counts: $this->findRuleCounts($channel)->get($rule::getCode()) ?? new ApiAlertRuleCountsDto(),
+            counts: $counts->get($rule::getCode()) ?? new ApiAlertRuleCountsDto(),
         );
     }
 
@@ -199,16 +202,6 @@ final readonly class ApiAlertRuleFacade
         return $this->alertRepository->findRuleCountsSince(
             channel: $channel,
             since: AnzuApp::date()->modify(sprintf('-%d days', AbstractApiAlert::RULE_COUNTS_DAYS)),
-        );
-    }
-
-    /**
-     * @param Collection<int, AbstractApiAlertRuleSetting> $settings
-     */
-    private function findSetting(Collection $settings, string $code): ?AbstractApiAlertRuleSetting
-    {
-        return $settings->findFirst(
-            static fn (int $key, AbstractApiAlertRuleSetting $setting): bool => StringHelper::isSame($setting->getRule(), $code),
         );
     }
 

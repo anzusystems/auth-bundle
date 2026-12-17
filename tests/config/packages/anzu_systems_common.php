@@ -9,6 +9,7 @@ use AnzuSystems\AuthBundle\Command\ListPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\UpdatePersonalAccessTokenToolsCommand;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiUsageHourly;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\User;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\CommonBundle\Command\GenerateFixturesCommand;
 use Doctrine\ORM\Tools\Console\Command\SchemaTool\CreateCommand;
 
@@ -32,6 +33,7 @@ return [
         'api_log' => [
             'enabled' => true,
             'usage_hourly_entity_class' => ApiUsageHourly::class,
+            'rejected_request_rate_limiter' => McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMITER_SERVICE_ID,
         ],
         // No MongoDB runs next to the tests: the clients connect lazily and the log messages stay in the in-memory transport.
         'logs' => [

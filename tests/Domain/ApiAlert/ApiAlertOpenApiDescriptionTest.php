@@ -22,6 +22,7 @@ use AnzuSystems\SerializerBundle\OpenApi\SerializerModelDescriber;
 use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
 use Nelmio\ApiDocBundle\Model\Model;
+use OpenApi\Annotations\Items;
 use OpenApi\Annotations\Property;
 use OpenApi\Annotations\Schema;
 use OpenApi\Generator;
@@ -109,6 +110,39 @@ final class ApiAlertOpenApiDescriptionTest extends AbstractKernelTestCase
             'expectedType' => TypeIdentifier::OBJECT->value,
             'expectedNullable' => false,
         ];
+    }
+
+    /**
+     * swagger-php validates a oneOf of arrays only when the whole document is generated, and in debug mode its warning
+     * fails the generation, so the test checks the objects.
+     *
+     * @param non-empty-list<string> $path
+     */
+    #[DataProvider('comparisonValueDataProvider')]
+    public function testComparisonValueIsDescribedAsOneOfSchemas(array $path): void
+    {
+        $property = $this->describeProperty(className: ApiAlert::class, path: $path);
+
+        self::assertTrue($property->nullable);
+        self::assertIsArray($property->oneOf);
+        self::assertContainsOnlyInstancesOf(Schema::class, $property->oneOf);
+        self::assertSame(
+            ['number', TypeIdentifier::STRING->value, TypeIdentifier::ARRAY->value],
+            array_map(static fn (Schema $schema): string => (string) $schema->type, $property->oneOf),
+        );
+        $items = $property->oneOf[2]->items;
+        self::assertInstanceOf(Items::class, $items);
+        self::assertSame(TypeIdentifier::STRING->value, $items->type);
+        self::assertTrue($items->nullable);
+    }
+
+    /**
+     * @return iterable<string, array{path: non-empty-list<string>}>
+     */
+    public static function comparisonValueDataProvider(): iterable
+    {
+        yield 'observed' => ['path' => ['evidence', 'comparisons', 'observed']];
+        yield 'baseline' => ['path' => ['evidence', 'comparisons', 'baseline']];
     }
 
     /**

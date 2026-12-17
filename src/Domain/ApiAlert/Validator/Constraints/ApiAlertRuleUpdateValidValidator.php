@@ -6,9 +6,9 @@ namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleConfigFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertRuleUpdate;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertParamDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleSwitch;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use Symfony\Component\Validator\Constraint;
 use Symfony\Component\Validator\ConstraintValidator;
@@ -32,35 +32,33 @@ final class ApiAlertRuleUpdateValidValidator extends ConstraintValidator
         }
         $rule = $value->rule;
         $update = $value->update;
-        $definitions = $rule->getParamDefinitions();
-        $ownerNotify = $rule->getOwnerNotify();
-        $autoDisconnect = $rule->getAutoDisconnect();
-        if (empty($definitions) && false === $ownerNotify->editable && false === $autoDisconnect->editable) {
+        $definition = $rule->getDefinition();
+        if (false === $definition->isEditable()) {
             $this->addViolation(path: self::PATH_RULE, message: self::ERROR_RULE_NOT_EDITABLE);
 
             return;
         }
-        $this->validateSwitch(switch: $ownerNotify, value: $update->ownerNotify, path: ApiAlertRuleConfig::CHANGE_OWNER_NOTIFY);
-        $this->validateSwitch(switch: $autoDisconnect, value: $update->autoDisconnect, path: ApiAlertRuleConfig::CHANGE_AUTO_DISCONNECT);
+        $this->validateSwitch(switch: $definition->ownerNotify, value: $update->ownerNotify, path: ApiAlertRuleConfig::CHANGE_OWNER_NOTIFY);
+        $this->validateSwitch(switch: $definition->autoDisconnect, value: $update->autoDisconnect, path: ApiAlertRuleConfig::CHANGE_AUTO_DISCONNECT);
         $definitionsByName = [];
-        foreach ($definitions as $definition) {
-            $definitionsByName[$definition->name] = $definition;
+        foreach ($definition->params as $paramDefinition) {
+            $definitionsByName[$paramDefinition->name] = $paramDefinition;
         }
         $config = $this->configFactory->create(rule: $rule, params: $update->params, ownerNotify: null, autoDisconnect: null);
         foreach ($update->params as $name => $paramValue) {
-            $definition = $definitionsByName[$name] ?? null;
-            if (null === $definition || false === is_int($paramValue)) {
+            $paramDefinition = $definitionsByName[$name] ?? null;
+            if (null === $paramDefinition || false === is_int($paramValue)) {
                 $this->addViolation(path: sprintf(self::PATH_PARAMS, $name), message: ValidationException::ERROR_FIELD_INVALID);
 
                 continue;
             }
-            $this->validateParam(definition: $definition, value: $paramValue, config: $config);
+            $this->validateParam(definition: $paramDefinition, value: $paramValue, config: $config);
         }
     }
 
     private function validateSwitch(ApiAlertRuleSwitch $switch, bool $value, string $path): void
     {
-        if ($switch->editable || $value === $switch->default) {
+        if ($switch->isEditable() || $value === $switch->isOnByDefault()) {
             return;
         }
         $this->addViolation(path: $path, message: ValidationException::ERROR_FIELD_INVALID);

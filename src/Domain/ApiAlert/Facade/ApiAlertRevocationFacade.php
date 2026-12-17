@@ -17,6 +17,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Event\ApiAlertEscalatedEvent;
 use AnzuSystems\AuthBundle\Event\ApiAlertOwnerNotifiedEvent;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use Doctrine\ORM\EntityManagerInterface;
@@ -28,6 +29,7 @@ final readonly class ApiAlertRevocationFacade
 {
     public const string LOG_MESSAGE_REVOCATION_RULE_FAILED = 'API alert revocation rule failed.';
     public const string LOG_MESSAGE_CLOSING_FAILED = 'Closing the API alerts of a revoked connection failed.';
+    private const ApiLogChannel CHANNEL = ApiLogChannel::Mcp;
 
     /**
      * @param class-string<AnzuUser> $userEntityClass
@@ -48,7 +50,7 @@ final readonly class ApiAlertRevocationFacade
 
     public function process(McpConnectionRevocation $revocation): void
     {
-        foreach ($this->ruleProvider->provideRevocationRules() as $rule) {
+        foreach ($this->ruleProvider->provideRevocationRules(self::CHANNEL) as $rule) {
             try {
                 $this->applyRevocationRule(rule: $rule, revocation: $revocation);
             } catch (Throwable $exception) {
@@ -74,7 +76,7 @@ final readonly class ApiAlertRevocationFacade
 
     private function applyRevocationRule(ApiAlertRevocationRuleInterface $rule, McpConnectionRevocation $revocation): void
     {
-        $config = $this->ruleConfigProvider->provideConfig($rule);
+        $config = $this->ruleConfigProvider->provideConfig(channel: self::CHANNEL, rule: $rule);
         $finding = $rule->evaluate($revocation, $config);
         if (null === $finding || $this->alertRepository->existsByRuleAndConnection($rule::getCode(), $revocation->connection)) {
             return;
@@ -82,6 +84,7 @@ final readonly class ApiAlertRevocationFacade
         $connection = $this->connectionResolver->resolveConnection($revocation->connection)
             ?? throw new LogicException(sprintf('The revoked connection "%s:%d" does not exist.', $revocation->connection->authMethod->value, $revocation->connection->id));
         $alert = $this->alertManager->create($this->alertFactory->createFromRevocationFinding(
+            channel: self::CHANNEL,
             rule: $rule,
             config: $config,
             finding: $finding,

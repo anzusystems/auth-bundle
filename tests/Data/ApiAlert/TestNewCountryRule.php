@@ -4,17 +4,20 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Data\ApiAlert;
 
+use AnzuSystems\AuthBundle\Attributes\AsApiAlertRule;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertWindowRuleInterface;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertParamUnit;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertComparison;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertParamDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleSwitch;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 
+#[AsApiAlertRule(channel: ApiLogChannel::Mcp)]
 final class TestNewCountryRule implements ApiAlertWindowRuleInterface
 {
     public const string CODE = 'TEST_NEW_COUNTRY';
@@ -26,34 +29,14 @@ final class TestNewCountryRule implements ApiAlertWindowRuleInterface
         return self::CODE;
     }
 
-    public function getChannel(): ApiLogChannel
+    public function getDefinition(): ApiAlertRuleDefinition
     {
-        return ApiLogChannel::Mcp;
-    }
-
-    public function getBaseSeverity(): ApiAlertSeverity
-    {
-        return ApiAlertSeverity::Low;
-    }
-
-    public function getParamDefinitions(): array
-    {
-        return [new ApiAlertParamDefinition(name: self::PARAM_MIN_NEW_COUNTRIES, default: 1, min: 1, max: 5, unit: ApiAlertParamUnit::Count)];
-    }
-
-    public function getOwnerNotify(): ApiAlertRuleSwitch
-    {
-        return new ApiAlertRuleSwitch(default: false, editable: false);
-    }
-
-    public function getAutoDisconnect(): ApiAlertRuleSwitch
-    {
-        return new ApiAlertRuleSwitch(default: false, editable: false);
-    }
-
-    public function getHistoryOperations(): array
-    {
-        return [];
+        return new ApiAlertRuleDefinition(
+            baseSeverity: ApiAlertSeverity::Low,
+            ownerNotify: ApiAlertRuleSwitch::Off,
+            autoDisconnect: ApiAlertRuleSwitch::Off,
+            params: [new ApiAlertParamDefinition(name: self::PARAM_MIN_NEW_COUNTRIES, default: 1, min: 1, max: 5, unit: ApiAlertParamUnit::Count)],
+        );
     }
 
     public function evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): iterable

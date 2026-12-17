@@ -675,20 +675,24 @@ Generate the migration with the Doctrine diff command.
 
 ### Rules
 
-A rule is a service of the host application. It implements one of two interfaces and is tagged by autoconfiguration:
+A rule is a service of the host application with the attribute `#[AsApiAlertRule(channel: ApiLogChannel::Mcp)]`. The
+attribute is repeatable: a rule with several attributes belongs to each of their channels and has a separate setting
+in each. The rule implements one of two interfaces; the interface and the attribute are autoconfigured:
 
 * `ApiAlertWindowRuleInterface`: `evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config)` yields
-  `ApiAlertFinding`s for the recomputed hours; `getHistoryOperations()` names the tools whose calls the rule reads in
-  the history hours.
+  `ApiAlertFinding`s for the recomputed hours.
 * `ApiAlertRevocationRuleInterface`: `evaluate(McpConnectionRevocation $revocation, ApiAlertRuleConfig $config)`
-  returns a finding or null when a connection is revoked.
+  returns a finding or null when an MCP connection is revoked. The engine evaluates the rules of the `mcp` channel.
 
-Both define a code (`getCode()`, at most 32 characters, unique), the channel, the base severity, the parameters
+Both define a code (`getCode()`, at most 32 characters, unique in a channel) and an `ApiAlertRuleDefinition`
+(`getDefinition()`): the base severity, the switches `ownerNotify` and `autoDisconnect`, the parameters
 (`ApiAlertParamDefinition`: name, default, min, max, unit and an optional parameter the value must be greater than)
-and two switches, `getOwnerNotify()` and `getAutoDisconnect()` (`ApiAlertRuleSwitch`: default and whether an admin may
-change it). `ApiAlertRuleConfig` holds the values in force: the stored setting of the rule, or the defaults.
+and, for a window rule, the tools whose calls it reads in the history hours (`historyOperations`). A switch
+(`ApiAlertRuleSwitch`) is `On` or `Off`, which an admin cannot change, or `Optional`, which is off until an admin turns
+it on. `ApiAlertRuleConfig` holds the values in force: the stored setting of the rule, or the defaults.
 
 ```php
+#[AsApiAlertRule(channel: ApiLogChannel::Mcp)]
 final class CallVolumeRule implements ApiAlertWindowRuleInterface
 {
     public static function getCode(): string
@@ -696,34 +700,14 @@ final class CallVolumeRule implements ApiAlertWindowRuleInterface
         return 'CALL_VOLUME';
     }
 
-    public function getChannel(): ApiLogChannel
+    public function getDefinition(): ApiAlertRuleDefinition
     {
-        return ApiLogChannel::Mcp;
-    }
-
-    public function getBaseSeverity(): ApiAlertSeverity
-    {
-        return ApiAlertSeverity::Medium;
-    }
-
-    public function getParamDefinitions(): array
-    {
-        return [new ApiAlertParamDefinition(name: 'minCalls', default: 500, min: 1, max: 10_000, unit: ApiAlertParamUnit::Count)];
-    }
-
-    public function getOwnerNotify(): ApiAlertRuleSwitch
-    {
-        return new ApiAlertRuleSwitch(default: true, editable: true);
-    }
-
-    public function getAutoDisconnect(): ApiAlertRuleSwitch
-    {
-        return new ApiAlertRuleSwitch(default: false, editable: true);
-    }
-
-    public function getHistoryOperations(): array
-    {
-        return [];
+        return new ApiAlertRuleDefinition(
+            baseSeverity: ApiAlertSeverity::Medium,
+            ownerNotify: ApiAlertRuleSwitch::Optional,
+            autoDisconnect: ApiAlertRuleSwitch::Optional,
+            params: [new ApiAlertParamDefinition(name: 'minCalls', default: 500, min: 1, max: 10_000, unit: ApiAlertParamUnit::Count)],
+        );
     }
 
     public function evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): iterable
@@ -745,20 +729,22 @@ final class CallVolumeRule implements ApiAlertWindowRuleInterface
 }
 ```
 
-The container build fails when `api_alert` is enabled without the hourly usage summary, or when a tagged rule
-implements none or both rule types, repeats a code or has a code longer than 32 characters.
+The container build fails when `api_alert` is enabled without the hourly usage summary, or when a rule implements none
+or both rule types, has no `AsApiAlertRule` attribute, repeats the code of another rule in the same channel or has a
+code longer than 32 characters.
 
-The rule input and output (context, finding, comparison, configuration) are in `Domain\ApiAlert\Model\Rule`, the
-bodies and results of the admin API in `Domain\ApiAlert\Model\DataObject`, and the enums in `Domain\ApiAlert\Model\Enum`.
+The rule input and output (definition, context, finding, comparison, configuration) are in
+`Domain\ApiAlert\Model\Rule`, the bodies and results of the admin API in `Domain\ApiAlert\Model\DataObject`, and the enums
+in `Domain\ApiAlert\Model\Enum`. The attribute is `AnzuSystems\AuthBundle\Attributes\AsApiAlertRule`.
 
 ### Context and evidence
 
 `ApiAlertDetectionContext` covers one batch of `ApiAlertDetectionFacade::BATCH_SIZE` (200) connections of a channel:
 the window (`windowFrom`, `windowUntil`), the start of the history and, in `connections`, an
-`ApiAlertConnectionActivity` per connection: owner, whether the owner is protected, connection type (`local` for a
+`ApiAlertConnectionActivity` per connection: whether the owner is protected, connection type (`local` for a
 personal access token or a loopback redirect URI, `hosted` for another one, null when unknown), the first hour of the connection, whether
-it is still learning (younger than `learning_days`), its window hours, its history hours and the countries, networks
-and user agent families it used before the window. Other connections of the same client count only through
+it is still learning (younger than `learning_days`), its window hours, its history hours (`ApiUsageConnectionHour` of
+common-bundle) and the countries, networks and user agent families it used before the window. Other connections of the same client count only through
 `countClientConnectionsByAsn()`. The history is cached per connection in `history_cache_pool`; after each batch the
 engine renews the lock of the usage processing of common-bundle and stops the channel when another process took it over.
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\DependencyInjection;
 
+use AnzuSystems\AuthBundle\Attributes\AsApiAlertRule;
 use AnzuSystems\AuthBundle\Command\ChangeApiTokenCommand;
 use AnzuSystems\AuthBundle\Command\CreatePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\ListPersonalAccessTokensCommand;
@@ -113,6 +114,7 @@ use Exception;
 use InvalidArgumentException;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Config\FileLocator;
+use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Extension\Extension;
@@ -595,6 +597,12 @@ final class AnzuSystemsAuthExtension extends Extension
             ->registerForAutoconfiguration(ApiAlertRuleInterface::class)
             ->addTag(ApiAlertRuleProvider::RULE_TAG)
         ;
+        $container->registerAttributeForAutoconfiguration(
+            AsApiAlertRule::class,
+            static function (ChildDefinition $definition, AsApiAlertRule $attribute): void {
+                $definition->addTag(ApiAlertRuleProvider::RULE_TAG, [ApiAlertRuleProvider::RULE_TAG_CHANNEL => $attribute->channel->value]);
+            },
+        );
 
         $container
             ->register(ApiAlertRepository::class)

@@ -13,12 +13,13 @@ use Symfony\Component\DependencyInjection\ServiceLocator;
 final readonly class ApiAlertRuleProvider
 {
     public const string RULE_TAG = 'anzu_systems_auth.api_alert_rule';
+    public const string RULE_TAG_CHANNEL = 'channel';
 
     /**
-     * @param ServiceLocator<ApiAlertRuleInterface> $rules
+     * @param array<string, ServiceLocator<ApiAlertRuleInterface>> $rules by the channel value, each by the rule code
      */
     public function __construct(
-        private ServiceLocator $rules,
+        private array $rules,
     ) {
     }
 
@@ -36,10 +37,10 @@ final readonly class ApiAlertRuleProvider
     /**
      * @return list<ApiAlertRevocationRuleInterface>
      */
-    public function provideRevocationRules(): array
+    public function provideRevocationRules(ApiLogChannel $channel): array
     {
         return array_filter(
-            $this->provideAllRules(),
+            $this->provideRules($channel),
             static fn (ApiAlertRuleInterface $rule): bool => $rule instanceof ApiAlertRevocationRuleInterface,
         ) |> array_values(...);
     }
@@ -49,10 +50,16 @@ final readonly class ApiAlertRuleProvider
      */
     public function provideRules(ApiLogChannel $channel): array
     {
-        $rules = array_filter(
-            $this->provideAllRules(),
-            static fn (ApiAlertRuleInterface $rule): bool => $rule->getChannel()->is($channel),
-        );
+        $locator = $this->findLocator($channel);
+        if (null === $locator) {
+            return [];
+        }
+        $rules = [];
+        foreach (array_keys($locator->getProvidedServices()) as $code) {
+            if ($locator->has($code)) {
+                $rules[] = $locator->get($code);
+            }
+        }
         usort($rules, static fn (ApiAlertRuleInterface $first, ApiAlertRuleInterface $second): int => strnatcmp($first::getCode(), $second::getCode()));
 
         return $rules;
@@ -60,29 +67,19 @@ final readonly class ApiAlertRuleProvider
 
     public function provideRule(ApiLogChannel $channel, string $code): ?ApiAlertRuleInterface
     {
-        if (false === $this->rules->has($code)) {
-            return null;
-        }
-        $rule = $this->rules->get($code);
-        if ($rule->getChannel()->isNot($channel)) {
+        $locator = $this->findLocator($channel);
+        if (null === $locator || false === $locator->has($code)) {
             return null;
         }
 
-        return $rule;
+        return $locator->get($code);
     }
 
     /**
-     * @return list<ApiAlertRuleInterface>
+     * @return ServiceLocator<ApiAlertRuleInterface>|null null for a channel without rules
      */
-    private function provideAllRules(): array
+    private function findLocator(ApiLogChannel $channel): ?ServiceLocator
     {
-        $rules = [];
-        foreach (array_keys($this->rules->getProvidedServices()) as $code) {
-            if ($this->rules->has($code)) {
-                $rules[] = $this->rules->get($code);
-            }
-        }
-
-        return $rules;
+        return $this->rules[$channel->value] ?? null;
     }
 }

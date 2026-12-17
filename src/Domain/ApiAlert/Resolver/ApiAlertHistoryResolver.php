@@ -6,10 +6,8 @@ namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver;
 
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Finder\ApiUsageHourlyFinder;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHistory;
-use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHour;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
-use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
@@ -18,8 +16,6 @@ use Psr\Cache\CacheItemPoolInterface;
 
 /**
  * The history ends at the start of the window and does not change later, so the runs of one window share it.
- *
- * @phpstan-type CachedHistory array{credentialType: string, credentialId: int, hours: list<array{hour: int, calls: int, limited: int, operationCalls: array<string, int>}>, countries: list<string|null>, asns: list<int|null>, userAgentFamilies: list<string>}
  */
 final readonly class ApiAlertHistoryResolver
 {
@@ -67,9 +63,8 @@ final readonly class ApiAlertHistoryResolver
         foreach ($credentials as $credential) {
             $item = $items[$cacheKeys[$credential->getKey()]];
             $cached = $item->isHit() ? $item->get() : null;
-            if (is_array($cached)) {
-                /** @var CachedHistory $cached */
-                $histories->set($credential->getKey(), $this->createHistoryFromCache($cached));
+            if ($cached instanceof ApiUsageConnectionHistory) {
+                $histories->set($credential->getKey(), $cached);
 
                 continue;
             }
@@ -88,7 +83,7 @@ final readonly class ApiAlertHistoryResolver
         foreach ($found as $key => $history) {
             $histories->set($key, $history);
             $item = $items[$cacheKeys[$key]];
-            $item->set($this->createCacheValue($history));
+            $item->set($history);
             $item->expiresAfter(self::HISTORY_CACHE_TTL_SECONDS);
             $this->cache->saveDeferred($item);
         }
@@ -105,52 +100,6 @@ final readonly class ApiAlertHistoryResolver
             $windowFrom->getTimestamp(),
             $credential->type->value,
             $credential->id,
-        );
-    }
-
-    /**
-     * @return CachedHistory
-     */
-    private function createCacheValue(ApiUsageConnectionHistory $history): array
-    {
-        return [
-            'credentialType' => $history->credentialType->value,
-            'credentialId' => $history->credentialId,
-            'hours' => array_map(
-                static fn (ApiUsageConnectionHour $hour): array => [
-                    'hour' => $hour->hour->getTimestamp(),
-                    'calls' => $hour->calls,
-                    'limited' => $hour->limited,
-                    'operationCalls' => $hour->operationCalls,
-                ],
-                $history->hours,
-            ),
-            'countries' => $history->countries,
-            'asns' => $history->asns,
-            'userAgentFamilies' => $history->userAgentFamilies,
-        ];
-    }
-
-    /**
-     * @param CachedHistory $cached
-     */
-    private function createHistoryFromCache(array $cached): ApiUsageConnectionHistory
-    {
-        return new ApiUsageConnectionHistory(
-            credentialType: McpAuthMethod::from($cached['credentialType']),
-            credentialId: $cached['credentialId'],
-            hours: array_map(
-                static fn (array $hour): ApiUsageConnectionHour => new ApiUsageConnectionHour(
-                    hour: DateTimeImmutable::createFromTimestamp($hour['hour']),
-                    calls: $hour['calls'],
-                    operationCalls: $hour['operationCalls'],
-                    limited: $hour['limited'],
-                ),
-                $cached['hours'],
-            ),
-            countries: $cached['countries'],
-            asns: $cached['asns'],
-            userAgentFamilies: $cached['userAgentFamilies'],
         );
     }
 }

@@ -187,7 +187,7 @@ final readonly class ApiAlertDetectionFacade
     private function collectHistoryOperations(array $rules): array
     {
         $operations = array_merge(...array_map(
-            static fn (ApiAlertWindowRuleInterface $rule): array => $rule->getHistoryOperations(),
+            static fn (ApiAlertWindowRuleInterface $rule): array => $rule->getDefinition()->historyOperations,
             $rules,
         )) |> array_unique(...);
         sort($operations);
@@ -237,7 +237,8 @@ final readonly class ApiAlertDetectionFacade
         array $connections,
         ApiAlertDetectionBatch $batch,
     ): array {
-        $findings = [];
+        $findingsByCode = [];
+        $codesByHour = [];
         foreach ($rules as $rule) {
             $code = $rule::getCode();
             $config = $configs[$code] ?? throw new LogicException(sprintf('API alert rule "%s" has no config.', $code));
@@ -251,30 +252,28 @@ final readonly class ApiAlertDetectionFacade
                 if ($connection->revoked || $batch->isMuted($code, $finding->connection)) {
                     continue;
                 }
-                $findings[] = new ApiAlertDetectedFinding(rule: $rule, config: $config, finding: $finding, relatedRules: []);
+                $findingsByCode[$code][] = $finding;
+                $codesByHour[$this->createHourKey($finding)][$code] = $code;
             }
         }
-        $codesByHour = [];
-        foreach ($findings as $detected) {
-            $codesByHour[$this->createHourKey($detected->finding)][] = $detected->rule::getCode();
+        $detected = [];
+        foreach ($rules as $rule) {
+            $code = $rule::getCode();
+            foreach ($findingsByCode[$code] ?? [] as $finding) {
+                $detected[] = new ApiAlertDetectedFinding(
+                    rule: $rule,
+                    config: $configs[$code],
+                    finding: $finding,
+                    relatedRules: $this->collectRelatedRules(code: $code, hourCodes: $codesByHour[$this->createHourKey($finding)]),
+                );
+            }
         }
 
-        return array_map(
-            fn (ApiAlertDetectedFinding $detected): ApiAlertDetectedFinding => new ApiAlertDetectedFinding(
-                rule: $detected->rule,
-                config: $detected->config,
-                finding: $detected->finding,
-                relatedRules: $this->collectRelatedRules(
-                    code: $detected->rule::getCode(),
-                    hourCodes: $codesByHour[$this->createHourKey($detected->finding)],
-                ),
-            ),
-            $findings,
-        );
+        return $detected;
     }
 
     /**
-     * @param list<string> $hourCodes
+     * @param array<string, string> $hourCodes
      *
      * @return list<string>
      */
@@ -283,7 +282,7 @@ final readonly class ApiAlertDetectionFacade
         $related = array_filter(
             $hourCodes,
             static fn (string $hourCode): bool => StringHelper::isNotSame($hourCode, $code),
-        ) |> array_unique(...);
+        ) |> array_values(...);
         sort($related);
 
         return $related;
@@ -308,7 +307,13 @@ final readonly class ApiAlertDetectionFacade
         $hour = $context->findWindowHour($finding)
             ?? throw new LogicException(sprintf('API alert rule "%s" returned a finding outside the window hours.', $code));
         $activity = $context->connections[ApiAlertDetectionContext::createConnectionKey($finding->connection)];
-        $found = $this->alertFactory->createFromWindowFinding(detected: $detected, connection: $connection, hour: $hour, activity: $activity);
+        $found = $this->alertFactory->createFromWindowFinding(
+            channel: $context->channel,
+            detected: $detected,
+            connection: $connection,
+            hour: $hour,
+            activity: $activity,
+        );
         $openAlert = $batch->findOpenAlert($code, $finding->connection);
         $wasHigh = $openAlert?->getSeverity()->is(ApiAlertSeverity::High) ?? false;
         $alert = $openAlert instanceof AbstractApiAlert

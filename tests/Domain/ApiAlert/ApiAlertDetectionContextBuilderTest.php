@@ -9,8 +9,8 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertHistoryHour;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
@@ -18,6 +18,8 @@ use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHistory;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHour;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
@@ -27,6 +29,7 @@ use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Cache\CacheItemPoolInterface;
 
 final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
 {
@@ -145,8 +148,8 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
 
         self::assertEquals(
             [
-                new ApiAlertHistoryHour(hour: $limitedHour, calls: 0, operationCalls: [], limited: 2),
-                new ApiAlertHistoryHour(hour: $historyHour, calls: 7, operationCalls: [self::READ_OPERATION => 3], limited: 0),
+                new ApiUsageConnectionHour(hour: $limitedHour, calls: 0, operationCalls: [], limited: 2),
+                new ApiUsageConnectionHour(hour: $historyHour, calls: 7, operationCalls: [self::READ_OPERATION => 3], limited: 0),
             ],
             $activity->historyHours,
         );
@@ -163,6 +166,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         $firstHistoryHour = $windowFrom->modify('-2 days');
         $this->insertHourly($this->createGroup(connection: $connection, hour: $firstHistoryHour));
         $first = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
+        $cached = $this->getHistoryCache()->getItem($this->createHistoryCacheKey(connection: $connection, windowFrom: $windowFrom))->get();
 
         $newHistoryHour = $windowFrom->modify('-1 day');
         $olderHour = $windowFrom->modify('-40 days');
@@ -173,13 +177,34 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         $second = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
         $later = $this->buildActivity(connection: $connection, windowFrom: $windowFrom->modify('+1 hour'));
 
+        self::assertInstanceOf(ApiUsageConnectionHistory::class, $cached);
+        self::assertEquals($first->historyHours, $cached->hours);
         self::assertEquals($first->historyHours, $second->historyHours);
         self::assertEquals($firstHistoryHour, $first->firstHour);
         self::assertEquals($olderHour, $second->firstHour);
         self::assertEquals(
             [$firstHistoryHour, $newHistoryHour],
-            array_map(static fn (ApiAlertHistoryHour $hour): DateTimeImmutable => $hour->hour, $later->historyHours),
+            array_map(static fn (ApiUsageConnectionHour $hour): DateTimeImmutable => $hour->hour, $later->historyHours),
         );
+    }
+
+    public function testCachedValueOfAnotherTypeIsAMiss(): void
+    {
+        $connection = $this->createPersonalAccessTokenConnection();
+        $windowFrom = $this->createWindowHour();
+        $historyHour = $windowFrom->modify('-2 days');
+        $this->insertHourly($this->createGroup(connection: $connection, hour: $historyHour));
+        $cache = $this->getHistoryCache();
+        $item = $cache->getItem($this->createHistoryCacheKey(connection: $connection, windowFrom: $windowFrom));
+        $cache->save($item->set(['hours' => [], 'countries' => [], 'asns' => [], 'userAgentFamilies' => []]));
+
+        $activity = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
+
+        self::assertEquals(
+            [$historyHour],
+            array_map(static fn (ApiUsageConnectionHour $hour): DateTimeImmutable => $hour->hour, $activity->historyHours),
+        );
+        self::assertInstanceOf(ApiUsageConnectionHistory::class, $cache->getItem($item->getKey())->get());
     }
 
     public function testClientConnectionsByAsn(): void
@@ -259,11 +284,13 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         $connection = $this->createConnection(authMethod: $authMethod, userId: $userId, redirectUriLoopback: $redirectUriLoopback, isRevoked: $isRevoked);
 
         $activity = $this->buildActivity(connection: $connection, windowFrom: $this->createWindowHour());
+        $alertConnection = $this->getConnectionResolver()->resolveConnection($connection);
 
         self::assertSame($expectedType, $activity->connectionType);
         self::assertSame($expectedProtected, $activity->ownerProtected);
-        self::assertSame($isRevoked, $activity->revoked);
-        self::assertSame($userId, $activity->ownerId);
+        self::assertNotNull($alertConnection);
+        self::assertSame($isRevoked, $alertConnection->revoked);
+        self::assertSame($userId, $alertConnection->ownerId);
     }
 
     /**
@@ -420,6 +447,22 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     private function getConnectionResolver(): ApiAlertConnectionResolver
     {
         return self::getContainer()->get(ApiAlertConnectionResolver::class);
+    }
+
+    private function createHistoryCacheKey(McpConnection $connection, DateTimeImmutable $windowFrom): string
+    {
+        return sprintf(
+            ApiAlertHistoryResolver::CACHE_KEY_FORMAT,
+            ApiLogChannel::Mcp->value,
+            $windowFrom->getTimestamp(),
+            $connection->authMethod->value,
+            $connection->id,
+        );
+    }
+
+    private function getHistoryCache(): CacheItemPoolInterface
+    {
+        return self::getContainer()->get(McpOAuthTestConfiguration::API_ALERT_HISTORY_CACHE_POOL);
     }
 
     private function getDbalConnection(): Connection

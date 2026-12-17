@@ -8,11 +8,12 @@ use AnzuSystems\AuthBundle\Contracts\ApiAlertRevocationRuleInterface;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRuleInterface;
 use AnzuSystems\AuthBundle\Contracts\ApiAlertWindowRuleInterface;
 use AnzuSystems\AuthBundle\DependencyInjection\Compiler\ApiAlertCompilerPass;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleSwitch;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
@@ -29,35 +30,59 @@ use Symfony\Component\DependencyInjection\Reference;
 
 final class ApiAlertCompilerPassTest extends TestCase
 {
+    private const string MCP = ApiLogChannel::Mcp->value;
+    private const string OTHER_CHANNEL = 'otherChannel';
+
     /**
-     * @param list<class-string> $ruleClasses
+     * @param list<array{class: class-string, channels: list<string>}> $rules
      */
     #[DataProvider('invalidRuleDataProvider')]
-    public function testInvalidRuleStopsTheBuild(array $ruleClasses): void
+    public function testInvalidRuleStopsTheBuild(array $rules, string $expectedMessage): void
     {
-        $container = $this->createContainer(isUsageSummaryEnabled: true, ruleClasses: $ruleClasses);
+        $container = $this->createContainer(isUsageSummaryEnabled: true, rules: $rules);
 
         $this->expectException(LogicException::class);
+        $this->expectExceptionMessage($expectedMessage);
 
         new ApiAlertCompilerPass()->process($container);
     }
 
     /**
-     * @return iterable<string, array{ruleClasses: list<class-string>}>
+     * @return iterable<string, array{rules: list<array{class: class-string, channels: list<string>}>, expectedMessage: string}>
      */
     public static function invalidRuleDataProvider(): iterable
     {
         yield 'only the rule interface' => [
-            'ruleClasses' => [self::createRuleWithoutType()::class],
+            'rules' => [['class' => self::createRuleWithoutType()::class, 'channels' => [self::MCP]]],
+            'expectedMessage' => 'must implement exactly one of',
         ];
-        yield 'both rule types' => ['ruleClasses' => [self::createRuleOfBothTypes()::class]];
-        yield 'two rules with the same code' => ['ruleClasses' => [TestCallVolumeRule::class, TestCallVolumeRule::class]];
-        yield 'a code longer than 32 characters' => ['ruleClasses' => [self::createRuleWithALongCode()::class]];
+        yield 'both rule types' => [
+            'rules' => [['class' => self::createRuleOfBothTypes()::class, 'channels' => [self::MCP]]],
+            'expectedMessage' => 'must implement exactly one of',
+        ];
+        yield 'a rule without the attribute' => [
+            'rules' => [['class' => TestCallVolumeRule::class, 'channels' => []]],
+            'expectedMessage' => 'needs the attribute',
+        ];
+        yield 'two rules with the same code in one channel' => [
+            'rules' => [
+                ['class' => TestCallVolumeRule::class, 'channels' => [self::MCP]],
+                ['class' => TestCallVolumeRule::class, 'channels' => [self::MCP]],
+            ],
+            'expectedMessage' => sprintf('have the same code "%s" in the channel "%s"', TestCallVolumeRule::CODE, self::MCP),
+        ];
+        yield 'a code longer than 32 characters' => [
+            'rules' => [['class' => self::createRuleWithALongCode()::class, 'channels' => [self::MCP]]],
+            'expectedMessage' => 'is longer than 32 characters',
+        ];
     }
 
     public function testMissingUsageSummaryStopsTheBuild(): void
     {
-        $container = $this->createContainer(isUsageSummaryEnabled: false, ruleClasses: [TestCallVolumeRule::class]);
+        $container = $this->createContainer(
+            isUsageSummaryEnabled: false,
+            rules: [['class' => TestCallVolumeRule::class, 'channels' => [self::MCP]]],
+        );
 
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('anzu_systems_common.api_log.usage_hourly_entity_class');
@@ -69,37 +94,83 @@ final class ApiAlertCompilerPassTest extends TestCase
     {
         $container = $this->createContainer(
             isUsageSummaryEnabled: true,
-            ruleClasses: [TestCallVolumeRule::class, TestNewCountryRule::class, TestRevocationRule::class],
+            rules: [
+                ['class' => TestCallVolumeRule::class, 'channels' => [self::MCP]],
+                ['class' => TestNewCountryRule::class, 'channels' => [self::MCP]],
+                ['class' => TestRevocationRule::class, 'channels' => [self::MCP]],
+            ],
         );
 
         new ApiAlertCompilerPass()->process($container);
 
-        $rules = $container->getDefinition(ApiAlertRuleProvider::class)->getArgument('$rules');
-        self::assertInstanceOf(ServiceLocatorArgument::class, $rules);
         self::assertSame(
             [
-                TestCallVolumeRule::CODE => 'rule.0',
-                TestNewCountryRule::CODE => 'rule.1',
-                TestRevocationRule::CODE => 'rule.2',
+                self::MCP => [
+                    TestCallVolumeRule::CODE => 'rule.0',
+                    TestNewCountryRule::CODE => 'rule.1',
+                    TestRevocationRule::CODE => 'rule.2',
+                ],
             ],
-            array_map(static fn (Reference $reference): string => (string) $reference, $rules->getValues()),
+            $this->getServiceIdsByChannel($container),
+        );
+    }
+
+    public function testOneRuleInTwoChannels(): void
+    {
+        $container = $this->createContainer(
+            isUsageSummaryEnabled: true,
+            rules: [
+                ['class' => TestCallVolumeRule::class, 'channels' => [self::MCP, self::OTHER_CHANNEL]],
+                ['class' => TestRevocationRule::class, 'channels' => [self::OTHER_CHANNEL]],
+            ],
+        );
+
+        new ApiAlertCompilerPass()->process($container);
+
+        self::assertSame(
+            [
+                self::MCP => [TestCallVolumeRule::CODE => 'rule.0'],
+                self::OTHER_CHANNEL => [TestCallVolumeRule::CODE => 'rule.0', TestRevocationRule::CODE => 'rule.1'],
+            ],
+            $this->getServiceIdsByChannel($container),
         );
     }
 
     /**
-     * @param list<class-string> $ruleClasses
+     * @return array<string, array<string, string>>
      */
-    private function createContainer(bool $isUsageSummaryEnabled, array $ruleClasses): ContainerBuilder
+    private function getServiceIdsByChannel(ContainerBuilder $container): array
+    {
+        $locators = $container->getDefinition(ApiAlertRuleProvider::class)->getArgument('$rules');
+        self::assertIsArray($locators);
+        $serviceIdsByChannel = [];
+        foreach ($locators as $channel => $locator) {
+            self::assertInstanceOf(ServiceLocatorArgument::class, $locator);
+            $serviceIdsByChannel[$channel] = array_map(static fn (Reference $reference): string => (string) $reference, $locator->getValues());
+        }
+
+        return $serviceIdsByChannel;
+    }
+
+    /**
+     * The interface tag comes from the autoconfiguration of the rule interface, the channel tags from the attributes.
+     *
+     * @param list<array{class: class-string, channels: list<string>}> $rules
+     */
+    private function createContainer(bool $isUsageSummaryEnabled, array $rules): ContainerBuilder
     {
         $container = new ContainerBuilder();
         $container->register(ApiAlertRuleProvider::class);
         if ($isUsageSummaryEnabled) {
             $container->register(ApiUsageHourlyFinder::class);
         }
-        foreach ($ruleClasses as $index => $ruleClass) {
-            $container->register('rule.' . $index, $ruleClass)
+        foreach ($rules as $index => $rule) {
+            $definition = $container->register('rule.' . $index, $rule['class'])
                 ->addTag(ApiAlertRuleProvider::RULE_TAG)
             ;
+            foreach ($rule['channels'] as $channel) {
+                $definition->addTag(ApiAlertRuleProvider::RULE_TAG, [ApiAlertRuleProvider::RULE_TAG_CHANNEL => $channel]);
+            }
         }
 
         return $container;
@@ -113,29 +184,13 @@ final class ApiAlertCompilerPassTest extends TestCase
                 return 'TEST_WITHOUT_TYPE';
             }
 
-            public function getChannel(): ApiLogChannel
+            public function getDefinition(): ApiAlertRuleDefinition
             {
-                return ApiLogChannel::Mcp;
-            }
-
-            public function getBaseSeverity(): ApiAlertSeverity
-            {
-                return ApiAlertSeverity::Low;
-            }
-
-            public function getParamDefinitions(): array
-            {
-                return [];
-            }
-
-            public function getOwnerNotify(): ApiAlertRuleSwitch
-            {
-                return new ApiAlertRuleSwitch(default: false, editable: false);
-            }
-
-            public function getAutoDisconnect(): ApiAlertRuleSwitch
-            {
-                return new ApiAlertRuleSwitch(default: false, editable: false);
+                return new ApiAlertRuleDefinition(
+                    baseSeverity: ApiAlertSeverity::Low,
+                    ownerNotify: ApiAlertRuleSwitch::Off,
+                    autoDisconnect: ApiAlertRuleSwitch::Off,
+                );
             }
         };
     }
@@ -148,34 +203,13 @@ final class ApiAlertCompilerPassTest extends TestCase
                 return 'TEST_BOTH_TYPES';
             }
 
-            public function getChannel(): ApiLogChannel
+            public function getDefinition(): ApiAlertRuleDefinition
             {
-                return ApiLogChannel::Mcp;
-            }
-
-            public function getBaseSeverity(): ApiAlertSeverity
-            {
-                return ApiAlertSeverity::Low;
-            }
-
-            public function getParamDefinitions(): array
-            {
-                return [];
-            }
-
-            public function getOwnerNotify(): ApiAlertRuleSwitch
-            {
-                return new ApiAlertRuleSwitch(default: false, editable: false);
-            }
-
-            public function getAutoDisconnect(): ApiAlertRuleSwitch
-            {
-                return new ApiAlertRuleSwitch(default: false, editable: false);
-            }
-
-            public function getHistoryOperations(): array
-            {
-                return [];
+                return new ApiAlertRuleDefinition(
+                    baseSeverity: ApiAlertSeverity::Low,
+                    ownerNotify: ApiAlertRuleSwitch::Off,
+                    autoDisconnect: ApiAlertRuleSwitch::Off,
+                );
             }
 
             public function evaluate(ApiAlertDetectionContext|McpConnectionRevocation $context, ApiAlertRuleConfig $config): never
@@ -193,29 +227,13 @@ final class ApiAlertCompilerPassTest extends TestCase
                 return 'TEST_CODE_LONGER_THAN_THE_COLUMN_';
             }
 
-            public function getChannel(): ApiLogChannel
+            public function getDefinition(): ApiAlertRuleDefinition
             {
-                return ApiLogChannel::Mcp;
-            }
-
-            public function getBaseSeverity(): ApiAlertSeverity
-            {
-                return ApiAlertSeverity::Low;
-            }
-
-            public function getParamDefinitions(): array
-            {
-                return [];
-            }
-
-            public function getOwnerNotify(): ApiAlertRuleSwitch
-            {
-                return new ApiAlertRuleSwitch(default: false, editable: false);
-            }
-
-            public function getAutoDisconnect(): ApiAlertRuleSwitch
-            {
-                return new ApiAlertRuleSwitch(default: false, editable: false);
+                return new ApiAlertRuleDefinition(
+                    baseSeverity: ApiAlertSeverity::Low,
+                    ownerNotify: ApiAlertRuleSwitch::Off,
+                    autoDisconnect: ApiAlertRuleSwitch::Off,
+                );
             }
 
             public function evaluate(McpConnectionRevocation $revocation, ApiAlertRuleConfig $config): ?ApiAlertFinding

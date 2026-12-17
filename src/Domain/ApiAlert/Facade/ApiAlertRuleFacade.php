@@ -60,6 +60,7 @@ final readonly class ApiAlertRuleFacade
         $counts = $this->findRuleCounts($channel);
         $dtos = array_map(
             fn (ApiAlertRuleInterface $rule): ApiAlertRuleDto => $this->ruleDtoFactory->create(
+                channel: $channel,
                 rule: $rule,
                 config: $configs[$rule::getCode()],
                 setting: $this->findSetting(settings: $settings, code: $rule::getCode()),
@@ -83,7 +84,7 @@ final readonly class ApiAlertRuleFacade
         $rule = $this->ruleProvider->provideRule($channel, $code) ?? throw new NotFoundHttpException();
         $this->validator->validate(new ApiAlertRuleUpdate(rule: $rule, update: $dto));
         $setting = $this->settingRepository->findOneByChannelAndRule($channel, $code);
-        $oldConfig = $this->ruleConfigProvider->provideConfig($rule);
+        $oldConfig = $this->ruleConfigProvider->provideConfig(channel: $channel, rule: $rule);
         $newConfig = $this->ruleConfigFactory->create(
             rule: $rule,
             params: $dto->params,
@@ -92,18 +93,19 @@ final readonly class ApiAlertRuleFacade
         );
         $changes = $oldConfig->listChanges($newConfig);
         if (empty($changes)) {
-            return $this->createRuleDto(rule: $rule, config: $oldConfig, setting: $setting);
+            return $this->createRuleDto(channel: $channel, rule: $rule, config: $oldConfig, setting: $setting);
         }
-        $setting = $this->store(rule: $rule, setting: $setting, config: $newConfig, lockingVersion: $dto->lockingVersion);
+        $setting = $this->store(channel: $channel, rule: $rule, setting: $setting, config: $newConfig, lockingVersion: $dto->lockingVersion);
         $this->eventDispatcher->dispatch(new ApiAlertRuleSettingChangedEvent(setting: $setting, changes: $changes, changedBy: $by));
 
-        return $this->createRuleDto(rule: $rule, config: $newConfig, setting: $setting);
+        return $this->createRuleDto(channel: $channel, rule: $rule, config: $newConfig, setting: $setting);
     }
 
     /**
      * @throws ValidationException
      */
     private function store(
+        ApiLogChannel $channel,
         ApiAlertRuleInterface $rule,
         ?AbstractApiAlertRuleSetting $setting,
         ApiAlertRuleConfig $config,
@@ -111,7 +113,7 @@ final readonly class ApiAlertRuleFacade
     ): AbstractApiAlertRuleSetting {
         $params = $this->collectChangedParams(rule: $rule, config: $config);
         if (null === $setting) {
-            return $this->createSetting(rule: $rule, config: $config, params: $params, lockingVersion: $lockingVersion);
+            return $this->createSetting(channel: $channel, rule: $rule, config: $config, params: $params, lockingVersion: $lockingVersion);
         }
         if (null === $lockingVersion) {
             throw $this->createEntityChangedException();
@@ -135,14 +137,19 @@ final readonly class ApiAlertRuleFacade
      *
      * @throws ValidationException
      */
-    private function createSetting(ApiAlertRuleInterface $rule, ApiAlertRuleConfig $config, array $params, ?int $lockingVersion): AbstractApiAlertRuleSetting
-    {
+    private function createSetting(
+        ApiLogChannel $channel,
+        ApiAlertRuleInterface $rule,
+        ApiAlertRuleConfig $config,
+        array $params,
+        ?int $lockingVersion,
+    ): AbstractApiAlertRuleSetting {
         if (null !== $lockingVersion) {
             throw $this->createEntityChangedException();
         }
         try {
             return $this->settingManager->create(
-                channel: $rule->getChannel(),
+                channel: $channel,
                 rule: $rule::getCode(),
                 params: $params,
                 ownerNotify: $config->ownerNotify,
@@ -159,7 +166,7 @@ final readonly class ApiAlertRuleFacade
     private function collectChangedParams(ApiAlertRuleInterface $rule, ApiAlertRuleConfig $config): array
     {
         $params = [];
-        foreach ($rule->getParamDefinitions() as $definition) {
+        foreach ($rule->getDefinition()->params as $definition) {
             $value = $config->getParam($definition->name);
             if ($value !== $definition->default) {
                 $params[$definition->name] = $value;
@@ -169,13 +176,18 @@ final readonly class ApiAlertRuleFacade
         return $params;
     }
 
-    private function createRuleDto(ApiAlertRuleInterface $rule, ApiAlertRuleConfig $config, ?AbstractApiAlertRuleSetting $setting): ApiAlertRuleDto
-    {
+    private function createRuleDto(
+        ApiLogChannel $channel,
+        ApiAlertRuleInterface $rule,
+        ApiAlertRuleConfig $config,
+        ?AbstractApiAlertRuleSetting $setting,
+    ): ApiAlertRuleDto {
         return $this->ruleDtoFactory->create(
+            channel: $channel,
             rule: $rule,
             config: $config,
             setting: $setting,
-            counts: $this->findRuleCounts($rule->getChannel())->get($rule::getCode()) ?? new ApiAlertRuleCountsDto(),
+            counts: $this->findRuleCounts($channel)->get($rule::getCode()) ?? new ApiAlertRuleCountsDto(),
         );
     }
 

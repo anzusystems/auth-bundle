@@ -16,6 +16,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertWindowHour;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Traits\SerializerAwareTrait;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -43,6 +44,7 @@ final class ApiAlertFactory
      * @throws ORMException
      */
     public function createFromWindowFinding(
+        ApiLogChannel $channel,
         ApiAlertDetectedFinding $detected,
         ApiAlertConnection $connection,
         ApiAlertWindowHour $hour,
@@ -70,7 +72,7 @@ final class ApiAlertFactory
             credentialClientId: $hour->credentialClientId,
         )
             ->setStatus(ApiAlertStatus::Open)
-            ->setChannel($detected->rule->getChannel())
+            ->setChannel($channel)
             ->setFirstSeenAt($hour->lastAt)
             ->setLastSeenAt($hour->lastAt)
         ;
@@ -81,6 +83,7 @@ final class ApiAlertFactory
      * @throws ORMException
      */
     public function createFromRevocationFinding(
+        ApiLogChannel $channel,
         ApiAlertRevocationRuleInterface $rule,
         ApiAlertRuleConfig $config,
         ApiAlertFinding $finding,
@@ -106,7 +109,7 @@ final class ApiAlertFactory
         )
             ->setStatus(ApiAlertStatus::Resolved)
             ->setResolution(ApiAlertResolution::AutoDisconnected)
-            ->setChannel($rule->getChannel())
+            ->setChannel($channel)
             ->setResolvedAt($now)
             ->setFirstSeenAt($now)
             ->setLastSeenAt($now)

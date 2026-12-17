@@ -33,11 +33,11 @@ final readonly class ApiAlertRuleConfigProvider
         );
     }
 
-    public function provideConfig(ApiAlertRuleInterface $rule): ApiAlertRuleConfig
+    public function provideConfig(ApiLogChannel $channel, ApiAlertRuleInterface $rule): ApiAlertRuleConfig
     {
         return $this->configFactory->createFromSetting(
             rule: $rule,
-            setting: $this->settingRepository->findOneByChannelAndRule($rule->getChannel(), $rule::getCode()),
+            setting: $this->settingRepository->findOneByChannelAndRule($channel, $rule::getCode()),
         );
     }
 }

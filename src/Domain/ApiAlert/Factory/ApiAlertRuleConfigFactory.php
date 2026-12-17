@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Factory;
 
 use AnzuSystems\AuthBundle\Contracts\ApiAlertRuleInterface;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertParamDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use Doctrine\Common\Collections\Collection;
@@ -23,16 +23,17 @@ final readonly class ApiAlertRuleConfigFactory
      */
     public function create(ApiAlertRuleInterface $rule, array $params, ?bool $ownerNotify, ?bool $autoDisconnect): ApiAlertRuleConfig
     {
+        $definition = $rule->getDefinition();
         $values = [];
-        foreach ($rule->getParamDefinitions() as $definition) {
-            $values[$definition->name] = $this->resolveParam(definition: $definition, value: $params[$definition->name] ?? null);
+        foreach ($definition->params as $paramDefinition) {
+            $values[$paramDefinition->name] = $this->resolveParam(definition: $paramDefinition, value: $params[$paramDefinition->name] ?? null);
         }
 
         return new ApiAlertRuleConfig(
             code: $rule::getCode(),
             params: $values,
-            ownerNotify: $this->resolveSwitch(switch: $rule->getOwnerNotify(), value: $ownerNotify),
-            autoDisconnect: $this->resolveSwitch(switch: $rule->getAutoDisconnect(), value: $autoDisconnect),
+            ownerNotify: $this->resolveSwitch(switch: $definition->ownerNotify, value: $ownerNotify),
+            autoDisconnect: $this->resolveSwitch(switch: $definition->autoDisconnect, value: $autoDisconnect),
         );
     }
 
@@ -77,10 +78,10 @@ final readonly class ApiAlertRuleConfigFactory
 
     private function resolveSwitch(ApiAlertRuleSwitch $switch, ?bool $value): bool
     {
-        if ($switch->editable && is_bool($value)) {
+        if ($switch->isEditable() && is_bool($value)) {
             return $value;
         }
 
-        return $switch->default;
+        return $switch->isOnByDefault();
     }
 }

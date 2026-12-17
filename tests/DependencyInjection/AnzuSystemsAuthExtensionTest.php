@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\DependencyInjection;
 
+use AnzuSystems\AuthBundle\Attributes\AsApiAlertRule;
 use AnzuSystems\AuthBundle\Command\CreatePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\ListPersonalAccessTokensCommand;
 use AnzuSystems\AuthBundle\Command\NotifyExpiringPersonalAccessTokensCommand;
@@ -77,10 +78,12 @@ use AnzuSystems\AuthBundle\Tests\Data\Entity\McpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScopeProviderInterface;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
@@ -376,6 +379,14 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
             [ApiAlertRuleProvider::RULE_TAG => [[]]],
             $this->configuration->getAutoconfiguredInstanceof()[ApiAlertRuleInterface::class]->getTags(),
         );
+        $ruleDefinition = new ChildDefinition('');
+        foreach ($this->configuration->getAttributeAutoconfigurators()[AsApiAlertRule::class] ?? [] as $configurator) {
+            $configurator($ruleDefinition, new AsApiAlertRule(channel: ApiLogChannel::Mcp));
+        }
+        self::assertSame(
+            [ApiAlertRuleProvider::RULE_TAG => [[ApiAlertRuleProvider::RULE_TAG_CHANNEL => ApiLogChannel::Mcp->value]]],
+            $ruleDefinition->getTags(),
+        );
     }
 
     /**
@@ -407,6 +418,7 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
             $this->assertNotHasDefinition($serviceId);
         }
         self::assertArrayNotHasKey(ApiAlertRuleInterface::class, $this->configuration->getAutoconfiguredInstanceof());
+        self::assertArrayNotHasKey(AsApiAlertRule::class, $this->configuration->getAttributeAutoconfigurators());
     }
 
     /**

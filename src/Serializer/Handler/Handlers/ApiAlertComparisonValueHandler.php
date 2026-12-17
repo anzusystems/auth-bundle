@@ -8,6 +8,7 @@ use AnzuSystems\SerializerBundle\Context\SerializationContext;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use AnzuSystems\SerializerBundle\Handler\Handlers\AbstractHandler;
 use AnzuSystems\SerializerBundle\Metadata\Metadata;
+use OpenApi\Attributes as OA;
 use Symfony\Component\TypeInfo\TypeIdentifier;
 
 /**
@@ -37,12 +38,12 @@ final class ApiAlertComparisonValueHandler extends AbstractHandler
             'property' => $property,
             'nullable' => true,
             'oneOf' => [
-                ['type' => 'number'],
-                ['type' => TypeIdentifier::STRING->value],
-                [
-                    'type' => TypeIdentifier::ARRAY->value,
-                    'items' => ['type' => TypeIdentifier::STRING->value, 'nullable' => true],
-                ],
+                new OA\Schema(type: 'number'),
+                new OA\Schema(type: TypeIdentifier::STRING->value),
+                new OA\Schema(
+                    type: TypeIdentifier::ARRAY->value,
+                    items: new OA\Items(type: TypeIdentifier::STRING->value, nullable: true),
+                ),
             ],
         ];
     }

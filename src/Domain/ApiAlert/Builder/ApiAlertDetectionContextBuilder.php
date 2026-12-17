@@ -9,12 +9,10 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertHistoryHour;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertWindowHour;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Finder\ApiUsageHourlyFinder;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHistory;
-use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHour;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
@@ -141,22 +139,12 @@ final readonly class ApiAlertDetectionContextBuilder
     ): ApiAlertConnectionActivity {
         return new ApiAlertConnectionActivity(
             connection: $connection->connection,
-            ownerId: $connection->ownerId,
             ownerProtected: $connection->ownerProtected,
-            revoked: $connection->revoked,
             connectionType: $connection->connectionType,
             firstHour: $firstHour,
             learning: $learning,
             windowHours: $windowHours,
-            historyHours: array_map(
-                static fn (ApiUsageConnectionHour $hour): ApiAlertHistoryHour => new ApiAlertHistoryHour(
-                    hour: $hour->hour,
-                    calls: $hour->calls,
-                    operationCalls: $hour->operationCalls,
-                    limited: $hour->limited,
-                ),
-                $history->hours ?? [],
-            ),
+            historyHours: $history->hours ?? [],
             knownCountries: $history->countries ?? [],
             knownAsns: $history->asns ?? [],
             knownUserAgentFamilies: $history->userAgentFamilies ?? [],

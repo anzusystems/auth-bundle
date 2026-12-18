@@ -50,42 +50,50 @@ final class McpTokenFailureLogCheckerTest extends TestCase
     public static function sharedKeyDataProvider(): iterable
     {
         yield 'one connection from two addresses' => [
-            'first' => self::createConnectionFailure(McpTokenFailureReason::InvalidSecret, McpAuthMethod::OAuth, self::CONNECTION_ID),
+            'first' => self::createConnectionFailure(reason: McpTokenFailureReason::InvalidSecret, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
             'firstIp' => self::IPV4_FIRST,
-            'second' => self::createConnectionFailure(McpTokenFailureReason::InvalidSecret, McpAuthMethod::OAuth, self::CONNECTION_ID),
+            'second' => self::createConnectionFailure(reason: McpTokenFailureReason::InvalidSecret, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
             'secondIp' => self::IPV4_SECOND,
             'isShared' => true,
         ];
         yield 'two connections from one address' => [
-            'first' => self::createConnectionFailure(McpTokenFailureReason::InvalidSecret, McpAuthMethod::OAuth, self::CONNECTION_ID),
+            'first' => self::createConnectionFailure(reason: McpTokenFailureReason::InvalidSecret, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
             'firstIp' => self::IPV4_FIRST,
-            'second' => self::createConnectionFailure(McpTokenFailureReason::InvalidSecret, McpAuthMethod::OAuth, self::OTHER_CONNECTION_ID),
+            'second' => self::createConnectionFailure(reason: McpTokenFailureReason::InvalidSecret, authMethod: McpAuthMethod::OAuth, connectionId: self::OTHER_CONNECTION_ID),
             'secondIp' => self::IPV4_FIRST,
             'isShared' => false,
         ];
         yield 'one id of two credential types' => [
-            'first' => self::createConnectionFailure(McpTokenFailureReason::InvalidSecret, McpAuthMethod::OAuth, self::CONNECTION_ID),
+            'first' => self::createConnectionFailure(reason: McpTokenFailureReason::InvalidSecret, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
             'firstIp' => self::IPV4_FIRST,
-            'second' => self::createConnectionFailure(McpTokenFailureReason::InvalidSecret, McpAuthMethod::PersonalAccessToken, self::CONNECTION_ID),
+            'second' => self::createConnectionFailure(
+                reason: McpTokenFailureReason::InvalidSecret,
+                authMethod: McpAuthMethod::PersonalAccessToken,
+                connectionId: self::CONNECTION_ID,
+            ),
             'secondIp' => self::IPV4_FIRST,
             'isShared' => false,
         ];
         yield 'revoked connections from one address' => [
-            'first' => self::createConnectionFailure(McpTokenFailureReason::Revoked, McpAuthMethod::OAuth, self::CONNECTION_ID),
+            'first' => self::createConnectionFailure(reason: McpTokenFailureReason::Revoked, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
             'firstIp' => self::IPV4_FIRST,
-            'second' => self::createConnectionFailure(McpTokenFailureReason::Revoked, McpAuthMethod::OAuth, self::OTHER_CONNECTION_ID),
+            'second' => self::createConnectionFailure(reason: McpTokenFailureReason::Revoked, authMethod: McpAuthMethod::OAuth, connectionId: self::OTHER_CONNECTION_ID),
             'secondIp' => self::IPV4_FIRST,
             'isShared' => true,
         ];
         yield 'revoked connection from two addresses' => [
-            'first' => self::createConnectionFailure(McpTokenFailureReason::Revoked, McpAuthMethod::OAuth, self::CONNECTION_ID),
+            'first' => self::createConnectionFailure(reason: McpTokenFailureReason::Revoked, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
             'firstIp' => self::IPV4_FIRST,
-            'second' => self::createConnectionFailure(McpTokenFailureReason::Revoked, McpAuthMethod::OAuth, self::CONNECTION_ID),
+            'second' => self::createConnectionFailure(reason: McpTokenFailureReason::Revoked, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
             'secondIp' => self::IPV4_SECOND,
             'isShared' => false,
         ];
         yield 'expired connection and unknown token from one address' => [
-            'first' => self::createConnectionFailure(McpTokenFailureReason::Expired, McpAuthMethod::PersonalAccessToken, self::CONNECTION_ID),
+            'first' => self::createConnectionFailure(
+                reason: McpTokenFailureReason::Expired,
+                authMethod: McpAuthMethod::PersonalAccessToken,
+                connectionId: self::CONNECTION_ID,
+            ),
             'firstIp' => self::IPV4_FIRST,
             'second' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::UnknownToken, kind: McpTokenKind::AccessToken),
             'secondIp' => self::IPV4_FIRST,

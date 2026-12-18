@@ -18,6 +18,7 @@ final readonly class ApiAlertEvidence
     public const int ASNS_LIMIT = 10;
     public const int USER_AGENT_FAMILIES_LIMIT = 5;
     public const int CONTEXT_IDS_LIMIT = 5;
+    public const int COMPARISON_VALUES_LIMIT = 10;
 
     /**
      * @param list<ApiAlertComparison> $comparisons
@@ -76,11 +77,11 @@ final readonly class ApiAlertEvidence
             comparisons: $comparisons,
             params: $params,
             historyDays: $historyDays,
-            ips: array_slice($hour->ips, 0, self::IPS_LIMIT),
-            countries: array_slice($hour->countries, 0, self::COUNTRIES_LIMIT),
-            asns: array_slice($hour->asns, 0, self::ASNS_LIMIT),
-            userAgentFamilies: array_slice($hour->userAgentFamilies, 0, self::USER_AGENT_FAMILIES_LIMIT),
-            contextIds: array_slice($hour->contextIds, 0, self::CONTEXT_IDS_LIMIT),
+            ips: array_slice(array: $hour->ips, offset: 0, length: self::IPS_LIMIT),
+            countries: array_slice(array: $hour->countries, offset: 0, length: self::COUNTRIES_LIMIT),
+            asns: array_slice(array: $hour->asns, offset: 0, length: self::ASNS_LIMIT),
+            userAgentFamilies: array_slice(array: $hour->userAgentFamilies, offset: 0, length: self::USER_AGENT_FAMILIES_LIMIT),
+            contextIds: array_slice(array: $hour->contextIds, offset: 0, length: self::CONTEXT_IDS_LIMIT),
             relatedRules: $relatedRules,
         );
     }

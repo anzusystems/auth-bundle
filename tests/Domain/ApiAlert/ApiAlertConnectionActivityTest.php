@@ -69,7 +69,10 @@ final class ApiAlertConnectionActivityTest extends TestCase
     {
         $activity = $this->createActivity(windowHours: [], historyHours: [], learning: $learning);
 
-        self::assertEquals($expectedBaseline, $activity->resolveBaseline(historyValues: $historyValues, min: self::MIN, multiplier: self::MULTIPLIER));
+        $baseline = $activity->resolveBaseline(historyValues: $historyValues, min: self::MIN, multiplier: self::MULTIPLIER);
+
+        self::assertSame($expectedBaseline->p95, $baseline->p95);
+        self::assertSame($expectedBaseline->threshold, $baseline->threshold);
     }
 
     /**
@@ -89,7 +92,7 @@ final class ApiAlertConnectionActivityTest extends TestCase
         ];
         yield 'multiple of the p95 above the minimum' => [
             'learning' => false,
-            'historyValues' => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
+            'historyValues' => [...array_fill(start_index: 0, count: 100, value: 0), ...range(1, 21)],
             'expectedBaseline' => new ApiAlertBaseline(p95: 20, threshold: 60),
         ];
         yield 'minimum above the multiple of the p95' => [

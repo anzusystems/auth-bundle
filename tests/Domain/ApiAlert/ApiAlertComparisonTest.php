@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertComparison;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestApiAlertMetric;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -54,6 +55,19 @@ final class ApiAlertComparisonTest extends TestCase
         yield 'new numbers become texts' => [
             'comparison' => ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: [13_335, null], known: [15_169]),
             'expected' => ['metric' => 'newCountries', 'observed' => ['13335', null], 'baseline' => ['15169'], 'threshold' => null],
+        ];
+        yield 'new values over the limit' => [
+            'comparison' => ApiAlertComparison::createNewValues(
+                metric: TestApiAlertMetric::NewCountries,
+                new: range(1, ApiAlertEvidence::COMPARISON_VALUES_LIMIT + 1),
+                known: range(101, 101 + ApiAlertEvidence::COMPARISON_VALUES_LIMIT),
+            ),
+            'expected' => [
+                'metric' => 'newCountries',
+                'observed' => ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+                'baseline' => ['101', '102', '103', '104', '105', '106', '107', '108', '109', '110'],
+                'threshold' => null,
+            ],
         ];
     }
 }

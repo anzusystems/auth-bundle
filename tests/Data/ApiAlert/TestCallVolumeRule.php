@@ -16,7 +16,9 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
+use AnzuSystems\Contracts\AnzuApp;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Types\Types;
 use Symfony\Contracts\Service\ResetInterface;
 
 #[AsApiAlertRule(channel: ApiLogChannel::Mcp)]
@@ -27,6 +29,8 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
 
     private ?McpConnection $foreignConnection = null;
     private ?McpConnection $removedConnection = null;
+    private ?McpConnection $revokedConnection = null;
+    private ?McpConnection $hourlessConnection = null;
 
     public function __construct(
         private readonly Connection $connection,
@@ -54,6 +58,18 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         if ($this->removedConnection instanceof McpConnection) {
             $this->connection->delete(McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE, ['id' => $this->removedConnection->id]);
             $this->removedConnection = null;
+        }
+        if ($this->revokedConnection instanceof McpConnection) {
+            $this->connection->update(
+                table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
+                data: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => AnzuApp::date()],
+                criteria: ['id' => $this->revokedConnection->id],
+                types: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => Types::DATETIME_IMMUTABLE],
+            );
+            $this->revokedConnection = null;
+        }
+        if ($this->hourlessConnection instanceof McpConnection) {
+            yield new ApiAlertFinding(connection: $this->hourlessConnection, windowHour: null, comparisons: []);
         }
         $minCalls = $config->getParam(TestCallVolumeParam::MinCalls);
         $highFromCalls = $config->getParam(TestCallVolumeParam::HighFromCalls);
@@ -86,9 +102,21 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         $this->removedConnection = $connection;
     }
 
+    public function revokeConnectionOnEvaluate(McpConnection $connection): void
+    {
+        $this->revokedConnection = $connection;
+    }
+
+    public function addFindingWithoutHour(McpConnection $connection): void
+    {
+        $this->hourlessConnection = $connection;
+    }
+
     public function reset(): void
     {
         $this->foreignConnection = null;
         $this->removedConnection = null;
+        $this->revokedConnection = null;
+        $this->hourlessConnection = null;
     }
 }

@@ -16,7 +16,7 @@ enum ApiAlertConnectionType: string implements EnumInterface
 
     public const Default = self::Local;
 
-    public static function fromRedirectUriLoopback(?bool $loopback): ?self
+    public static function createFromRedirectUriLoopback(?bool $loopback): ?self
     {
         return match ($loopback) {
             true => self::Local,

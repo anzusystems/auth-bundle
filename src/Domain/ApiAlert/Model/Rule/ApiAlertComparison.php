@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertComparisonThresholdHandler;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertComparisonValueHandler;
 use AnzuSystems\SerializerBundle\Attributes\Serialize;
@@ -40,7 +41,8 @@ final readonly class ApiAlertComparison
     }
 
     /**
-     * Numbers such as networks become texts: a list of a comparison holds only texts and null.
+     * Numbers such as networks become texts: a list of a comparison holds only texts and null. Each list keeps its first
+     * ApiAlertEvidence::COMPARISON_VALUES_LIMIT values, because a client picks its User-Agents itself and could fill the evidence.
      *
      * @param list<int|string|null> $new
      * @param list<int|string|null> $known
@@ -64,7 +66,7 @@ final readonly class ApiAlertComparison
     {
         return array_map(
             static fn (int|string|null $value): ?string => null === $value ? null : (string) $value,
-            $values,
+            array_slice(array: $values, offset: 0, length: ApiAlertEvidence::COMPARISON_VALUES_LIMIT),
         );
     }
 }

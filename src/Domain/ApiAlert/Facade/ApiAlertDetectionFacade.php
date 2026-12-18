@@ -12,6 +12,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertDetectedFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertDetectionBatch;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
@@ -266,6 +267,11 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         if ($batch->isDisconnected($finding->connection)) {
             return;
         }
+        if ($this->isRevokedMeanwhile($finding->connection)) {
+            $batch->markDisconnected($finding->connection);
+
+            return;
+        }
         $code = $detected->rule::getCode();
         $hour = $finding->windowHour
             ?? throw new LogicException(sprintf('API alert rule "%s" returned a finding without a window hour.', $code));
@@ -326,9 +332,10 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     private function disconnect(AbstractApiAlert $alert, ApiAlertDetectedFinding $detected, ApiAlertDetectionBatch $batch): bool
     {
         $finding = $detected->finding;
+        $connection = $detected->connection->connection;
         try {
             $isRevoked = $this->connectionFacade->revoke(
-                connection: $detected->connection->connection,
+                connection: $connection,
                 cause: McpConnectionRevocationCause::createAuto(rule: $alert->getRule(), alertId: (int) $alert->getId()),
             );
         } catch (Throwable $exception) {
@@ -336,15 +343,29 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
 
             return false;
         }
-        if (false === $isRevoked) {
-            $this->logAutoDisconnectFailed(alert: $alert, finding: $finding, exception: null);
+        if ($isRevoked) {
+            $batch->markDisconnected($connection);
+            $this->notificationFacade->notifyAutoDisconnected($alert);
 
-            return false;
+            return true;
         }
-        $batch->markDisconnected($detected->connection->connection);
-        $this->notificationFacade->notifyAutoDisconnected($alert);
+        if ($this->isRevokedMeanwhile($connection)) {
+            $batch->markDisconnected($connection);
+            $this->alertManager->resolveAllOpenByConnection(connection: $connection, resolution: ApiAlertResolution::Disconnected, by: null);
 
-        return true;
+            return true;
+        }
+        $this->logAutoDisconnectFailed(alert: $alert, finding: $finding, exception: null);
+
+        return false;
+    }
+
+    /**
+     * A deleted connection is not revoked, so its failed automatic disconnect still reaches the admin.
+     */
+    private function isRevokedMeanwhile(McpConnection $connection): bool
+    {
+        return $this->connectionResolver->resolveConnection($connection)->revoked ?? false;
     }
 
     private function logAutoDisconnectFailed(AbstractApiAlert $alert, ApiAlertFinding $finding, ?Throwable $exception): void

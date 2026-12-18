@@ -35,6 +35,7 @@ use AnzuSystems\CommonBundle\Util\ResourceLocker;
 use AnzuSystems\Contracts\AnzuApp;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Order;
 
 trait ApiAlertTestTrait
 {
@@ -230,7 +231,7 @@ trait ApiAlertTestTrait
 
         return array_values(self::getContainer()->get(ApiAlertRepository::class)->findBy(
             criteria: ['credentialType' => $connection->authMethod, 'credentialId' => $connection->id],
-            orderBy: ['id' => 'ASC'],
+            orderBy: ['id' => Order::Ascending->value],
         ));
     }
 

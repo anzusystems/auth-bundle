@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
-use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -13,7 +12,6 @@ use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
-use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use Doctrine\DBAL\Types\Types;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -197,20 +195,9 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
      */
     private function getRevokedRecords(): array
     {
-        return array_values(array_filter(
+        return array_filter(
             $this->getSentApiLogRecords(ApiLogEvent::Connection),
             static fn (array $record): bool => ApiLogConnectionOperation::Revoked->value === $record[ApiLog::FIELD_OPERATION],
-        ));
-    }
-
-    private function grantManagePermission(int $userId): void
-    {
-        if (UserFixtures::SUPER_ADMIN_ID === $userId) {
-            return;
-        }
-        $this->replaceOwnPermissions($userId, [
-            McpPermission::MCP_CONNECT => Grant::ALLOW,
-            McpPermission::MCP_MANAGE_CONNECTIONS => Grant::ALLOW,
-        ]);
+        ) |> array_values(...);
     }
 }

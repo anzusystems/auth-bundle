@@ -15,13 +15,14 @@ use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCau
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestApiAlertMetric;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeParam;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
+use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
+use AnzuSystems\AuthBundle\Tests\Data\Event\PersonalAccessTokenLoadListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
@@ -38,6 +39,8 @@ use AnzuSystems\CommonBundle\Util\ResourceLocker;
 use AnzuSystems\Contracts\AnzuApp;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Types\Types;
+use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Lock\LockFactory;
@@ -94,7 +97,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame(self::DETECTED_NAME, $alert->getCredentialName());
         self::assertSame(AnzuApp::getUserIdConsole(), $alert->getCreatedBy()->getId());
         $evidence = $alert->getEvidence();
-        self::assertNotNull($evidence['hour']);
+        self::assertSame($hour->format('Y-m-d\TH:i:s.u\Z'), $evidence['hour']);
         self::assertSame(self::HISTORY_DAYS, $evidence['historyDays']);
         self::assertSame('local', $evidence['connectionType']);
         self::assertEquals(
@@ -142,7 +145,11 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame($expectedSeverity, $alert->getSeverity());
         self::assertSame($expectedOccurrences, $alert->getOccurrences());
         self::assertCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, $this->getAlertNotifier()->escalatedAlertIds);
-        $this->assertLoggedMessageCount($expectedFirstRunEscalations + $expectedSecondRunEscalations, Level::Warning, ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED);
+        $this->assertLoggedMessageCount(
+            expectedCount: $expectedFirstRunEscalations + $expectedSecondRunEscalations,
+            level: Level::Warning,
+            message: ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED,
+        );
         if ($expectedWrite) {
             self::assertGreaterThan($first->getLockingVersion(), $alert->getLockingVersion());
             self::assertEquals($secondLastAt, $alert->getLastSeenAt());
@@ -258,6 +265,49 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         ];
     }
 
+    #[DataProvider('expiredConnectionDataProvider')]
+    public function testExpiredConnectionIsSkipped(McpAuthMethod $authMethod, string $expiredColumn, int $expectedAlerts): void
+    {
+        $connection = $this->createConnection($authMethod);
+        $this->getDbalConnection()->update(
+            table: $authMethod->is(McpAuthMethod::OAuth) ? McpOAuthTestConfiguration::GRANT_TABLE : McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
+            data: [$expiredColumn => AnzuApp::date()->modify(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
+            criteria: ['id' => $connection->id],
+            types: [$expiredColumn => Types::DATETIME_IMMUTABLE],
+        );
+
+        $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour()));
+
+        self::assertCount($expectedAlerts, $this->findAlerts($connection));
+    }
+
+    /**
+     * @return iterable<string, array{authMethod: McpAuthMethod, expiredColumn: string, expectedAlerts: int}>
+     */
+    public static function expiredConnectionDataProvider(): iterable
+    {
+        yield 'expired personal access token' => [
+            'authMethod' => McpAuthMethod::PersonalAccessToken,
+            'expiredColumn' => McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT,
+            'expectedAlerts' => 0,
+        ];
+        yield 'expired grant' => [
+            'authMethod' => McpAuthMethod::OAuth,
+            'expiredColumn' => McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT,
+            'expectedAlerts' => 0,
+        ];
+        yield 'grant with an expired refresh token' => [
+            'authMethod' => McpAuthMethod::OAuth,
+            'expiredColumn' => McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT,
+            'expectedAlerts' => 0,
+        ];
+        yield 'grant with an expired access token only' => [
+            'authMethod' => McpAuthMethod::OAuth,
+            'expiredColumn' => McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT,
+            'expectedAlerts' => 1,
+        ];
+    }
+
     public function testRelatedRules(): void
     {
         $hour = $this->createWindowHour();
@@ -351,7 +401,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECTED,
             $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::High),
         );
-        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED);
+        $this->assertLoggedMessageCount(expectedCount: 0, level: Level::Warning, message: ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED);
     }
 
     /**
@@ -386,14 +436,75 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $alert = $this->findAlert($connection);
         self::assertSame(ApiAlertStatus::Open, $alert->getStatus());
         self::assertSame(ApiAlertSeverity::Medium, $alert->getSeverity());
-        $this->assertLoggedMessageCount(1, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED);
+        $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Warning, message: ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED);
         self::assertSame([$alert->getId()], $this->getAlertNotifier()->escalatedAlertIds);
         $this->assertWarningLoggedOnce(
             ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED,
             $this->createAlertLogContext(alertId: $alert->getId(), connection: $connection, severity: ApiAlertSeverity::Medium),
         );
-        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECTED);
+        $this->assertLoggedMessageCount(expectedCount: 0, level: Level::Warning, message: ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECTED);
         self::assertSame([], $this->getConnectionRecords(ApiLogConnectionOperation::AutoRevoked));
+    }
+
+    public function testFailedRevocationEscalatesAndTheRunContinues(): void
+    {
+        $connection = $this->createConnection();
+        $nextConnection = $this->createConnection();
+        $this->createRuleSetting(autoDisconnect: true);
+        self::getContainer()->get(PersonalAccessTokenLoadListener::class)->failOnLoad();
+
+        $this->detectBothConnections($connection, $nextConnection);
+
+        $alert = $this->findAlert($connection);
+        self::assertSame(ApiAlertStatus::Open, $alert->getStatus());
+        self::assertNull($this->getStoredToken($connection->id)->getRevokedAt());
+        $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Warning, message: ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED);
+        self::assertSame([$alert->getId()], $this->getAlertNotifier()->escalatedAlertIds);
+        $nextAlert = $this->findAlert($nextConnection);
+        self::assertSame(ApiAlertResolution::AutoDisconnected, $nextAlert->getResolution());
+        self::assertSame([$nextAlert->getId()], $this->getAlertNotifier()->autoDisconnectedAlertIds);
+    }
+
+    public function testClosedEntityManagerStopsTheChannel(): void
+    {
+        $connection = $this->createConnection();
+        $nextConnection = $this->createConnection();
+        $alert = $this->createAlert(connection: $connection, lastSeenAt: $this->createWindowHour()->modify('-1 hour'));
+        self::getContainer()->get(FailingFlushListener::class)->arm();
+
+        $this->detectBothConnections($connection, $nextConnection);
+
+        self::getContainer()->get(ManagerRegistry::class)->resetManager();
+        $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Error, message: ApiAlertDetectionFacade::LOG_MESSAGE_FINDING_FAILED);
+        self::assertSame($alert->getLockingVersion(), $this->findAlert($connection)->getLockingVersion());
+        self::assertSame([], $this->findAlerts($nextConnection));
+    }
+
+    public function testConnectionRevokedDuringTheRunGetsNoAlert(): void
+    {
+        $connection = $this->createConnection();
+        $this->createRuleSetting(autoDisconnect: true);
+        self::getContainer()->get(TestCallVolumeRule::class)->revokeConnectionOnEvaluate($connection);
+
+        $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour()));
+
+        self::assertSame([], $this->findAlerts($connection));
+        $this->assertNoAutoDisconnect();
+    }
+
+    public function testConnectionRevokedDuringItsAutoDisconnectClosesTheAlert(): void
+    {
+        $connection = $this->createConnection();
+        $this->createRuleSetting(autoDisconnect: true);
+        self::getContainer()->get(PersonalAccessTokenLoadListener::class)->revokeOnLoad();
+
+        $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour()));
+
+        $alert = $this->findAlert($connection);
+        self::assertSame(ApiAlertResolution::Disconnected, $alert->getResolution());
+        self::assertNull($alert->getResolvedBy());
+        self::assertSame([], $this->getAlertNotifier()->escalatedAlertIds);
+        $this->assertNoAutoDisconnect();
     }
 
     public function testOwnerNotify(): void
@@ -415,7 +526,9 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     {
         $connection = $this->createConnection();
         $foreignConnection = $this->createConnection();
-        self::getContainer()->get(TestCallVolumeRule::class)->addForeignFinding($foreignConnection);
+        $rule = self::getContainer()->get(TestCallVolumeRule::class);
+        $rule->addFindingWithoutHour($connection);
+        $rule->addForeignFinding($foreignConnection);
 
         $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour()));
 
@@ -428,6 +541,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
                 'credentialId' => $foreignConnection->id,
             ],
         );
+        $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Error, message: ApiAlertDetectionFacade::LOG_MESSAGE_FINDING_FAILED);
         self::assertSame(ApiAlertStatus::Open, $this->findAlert($connection)->getStatus());
         self::assertSame([], $this->findAlerts($foreignConnection));
     }
@@ -449,7 +563,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             clientName: $lastCredential->name,
         );
         self::assertSame(AnzuApp::getUserIdConsole(), $this->findAlert($lastConnection)->getCreatedBy()->getId());
-        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertDetectionFacade::LOG_MESSAGE_LOCK_LOST);
+        $this->assertLoggedMessageCount(expectedCount: 0, level: Level::Warning, message: ApiAlertDetectionFacade::LOG_MESSAGE_LOCK_LOST);
     }
 
     public function testLostLockStopsTheChannel(): void
@@ -525,13 +639,13 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $this->detectProcessedHours($from, $until, ...$groups);
     }
 
-    private function detectBothConnections(McpConnection $personalAccessToken, McpConnection $grant): void
+    private function detectBothConnections(McpConnection $first, McpConnection $second): void
     {
         $hour = $this->createWindowHour();
 
         $this->detect(
-            $this->createGroup(connection: $personalAccessToken, hour: $hour),
-            $this->createGroup(connection: $grant, hour: $hour),
+            $this->createGroup(connection: $first, hour: $hour),
+            $this->createGroup(connection: $second, hour: $hour),
         );
     }
 
@@ -602,14 +716,15 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $revokable = $connection->authMethod->is(McpAuthMethod::OAuth)
             ? self::getContainer()->get(McpOAuthGrantRepository::class)->find($connection->id)
             : $this->getStoredToken($connection->id);
-        if ($revokable instanceof AbstractMcpOAuthGrant) {
-            self::assertNotNull($revokable->getRevokedAt());
-            self::assertSame(AnzuApp::getUserIdConsole(), $revokable->getModifiedBy()->getId());
-
-            return;
-        }
         self::assertNotNull($revokable?->getRevokedAt());
         self::assertSame(AnzuApp::getUserIdConsole(), $revokable?->getModifiedBy()->getId());
+    }
+
+    private function assertNoAutoDisconnect(): void
+    {
+        $this->assertLoggedMessageCount(expectedCount: 0, level: Level::Warning, message: ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED);
+        self::assertSame([], $this->getAlertNotifier()->autoDisconnectedAlertIds);
+        self::assertSame([], $this->getConnectionRecords(ApiLogConnectionOperation::AutoRevoked));
     }
 
     /**
@@ -617,10 +732,10 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
      */
     private function getConnectionRecords(ApiLogConnectionOperation $operation): array
     {
-        return array_values(array_filter(
+        return array_filter(
             $this->getSentApiLogRecords(ApiLogEvent::Connection),
             static fn (array $record): bool => $operation->value === $record[ApiLog::FIELD_OPERATION],
-        ));
+        ) |> array_values(...);
     }
 
     /**

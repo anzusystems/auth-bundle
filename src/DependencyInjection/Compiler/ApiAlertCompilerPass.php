@@ -55,11 +55,11 @@ final class ApiAlertCompilerPass implements CompilerPassInterface
     private function resolveCode(ContainerBuilder $container, string $serviceId): string
     {
         $class = $container->getParameterBag()->resolveValue($container->findDefinition($serviceId)->getClass() ?? $serviceId);
-        if (false === is_string($class) || false === is_a($class, ApiAlertRuleInterface::class, true)) {
+        if (false === is_string($class) || false === is_a(object_or_class: $class, class: ApiAlertRuleInterface::class, allow_string: true)) {
             throw new LogicException(sprintf('API alert rule "%s" must implement "%s".', $serviceId, ApiAlertRuleInterface::class));
         }
-        $isWindowRule = is_a($class, ApiAlertWindowRuleInterface::class, true);
-        $isRevocationRule = is_a($class, ApiAlertRevocationRuleInterface::class, true);
+        $isWindowRule = is_a(object_or_class: $class, class: ApiAlertWindowRuleInterface::class, allow_string: true);
+        $isRevocationRule = is_a(object_or_class: $class, class: ApiAlertRevocationRuleInterface::class, allow_string: true);
         if ($isWindowRule === $isRevocationRule) {
             throw new LogicException(sprintf(
                 'API alert rule "%s" must implement exactly one of "%s" and "%s".',

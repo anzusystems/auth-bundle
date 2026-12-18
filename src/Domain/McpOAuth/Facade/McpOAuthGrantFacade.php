@@ -69,10 +69,9 @@ final readonly class McpOAuthGrantFacade
 
     public function revoke(AbstractMcpOAuthGrant $grant, McpConnectionRevocationCause $cause): AbstractMcpOAuthGrant
     {
-        if ($grant->isRevoked()) {
+        if ($grant->isRevoked() || false === $this->manager->revoke($grant)) {
             return $grant;
         }
-        $this->manager->revoke($grant);
         $this->connectionEventFacade->recordRevoked(
             connection: $grant->getMcpConnection(),
             userId: (int) $grant->getUser()->getId(),

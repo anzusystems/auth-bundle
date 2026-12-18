@@ -87,7 +87,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         self::getContainer()->get(ApiAlertRevocationFacade::class)->process(new McpConnectionRevocation(connection: $connection, cause: $cause));
 
         self::assertSame([], $this->findAlerts($connection));
-        $this->assertLoggedMessageCount(0, Level::Warning, ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED);
+        $this->assertLoggedMessageCount(expectedCount: 0, level: Level::Warning, message: ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED);
     }
 
     /**
@@ -240,7 +240,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
             [[TestCallVolumeRule::CODE, ApiAlertResolution::AutoDisconnected]],
             array_map(static fn (AbstractApiAlert $alert): array => [$alert->getRule(), $alert->getResolution()], $alerts),
         );
-        $this->assertLoggedMessageCount(1, Level::Error, ApiAlertRevocationFacade::LOG_MESSAGE_REVOCATION_RULE_FAILED);
+        $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Error, message: ApiAlertRevocationFacade::LOG_MESSAGE_REVOCATION_RULE_FAILED);
     }
 
     #[DataProvider('failingRevocationRuleDataProvider')]
@@ -276,7 +276,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         ));
         $otherAlert = array_find($this->findAlerts($connection), static fn (AbstractApiAlert $alert): bool => $otherAlertId === $alert->getId());
         self::assertSame(ApiAlertStatus::Resolved, $otherAlert?->getStatus());
-        $this->assertLoggedMessageCount(1, Level::Error, ApiAlertRevocationFacade::LOG_MESSAGE_REVOCATION_RULE_FAILED);
+        $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Error, message: ApiAlertRevocationFacade::LOG_MESSAGE_REVOCATION_RULE_FAILED);
         self::assertSame([], $this->getAlertNotifier()->escalatedAlertIds);
     }
 
@@ -331,9 +331,9 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
      */
     private function findAlertsOfRule(McpConnection $connection, string $rule): array
     {
-        return array_values(array_filter(
+        return array_filter(
             $this->findAlerts($connection),
-            static fn (AbstractApiAlert $alert): bool => $rule === $alert->getRule(),
-        ));
+            static fn (AbstractApiAlert $alert): bool => StringHelper::isSame($rule, $alert->getRule()),
+        ) |> array_values(...);
     }
 }

@@ -80,14 +80,25 @@ final readonly class McpLeakedTokenReportFactory
 
         return new McpLeakedTokenReport(
             token: $token,
-            source: $this->createText(value: $item[McpLeakedTokenReport::FIELD_SOURCE] ?? null, maxLength: McpLeakedTokenReport::SOURCE_MAX_LENGTH),
-            url: $this->createUrl($item[McpLeakedTokenReport::FIELD_URL] ?? null),
+            source: $this->createText(
+                value: $item[McpLeakedTokenReport::FIELD_SOURCE] ?? null,
+                token: $token,
+                maxLength: McpLeakedTokenReport::SOURCE_MAX_LENGTH,
+            ),
+            url: $this->createUrl(value: $item[McpLeakedTokenReport::FIELD_URL] ?? null, token: $token),
         );
     }
 
-    private function createText(mixed $value, int $maxLength): ?string
+    /**
+     * Null also for a text with the reported token: the source and the URL go to the logs and to the evidence of an alert.
+     */
+    private function createText(mixed $value, string $token, int $maxLength): ?string
     {
-        if (false === is_string($value) || StringHelper::isEmpty($value)) {
+        if (false === is_string($value)
+            || StringHelper::isEmpty($value)
+            || str_contains($value, $token)
+            || str_contains(rawurldecode($value), $token)
+        ) {
             return null;
         }
 
@@ -97,9 +108,9 @@ final readonly class McpLeakedTokenReportFactory
     /**
      * The URL is shown as a link, so only a web address is kept.
      */
-    private function createUrl(mixed $value): ?string
+    private function createUrl(mixed $value, string $token): ?string
     {
-        $url = $this->createText(value: $value, maxLength: McpLeakedTokenReport::URL_MAX_LENGTH);
+        $url = $this->createText(value: $value, token: $token, maxLength: McpLeakedTokenReport::URL_MAX_LENGTH);
         if (null === $url) {
             return null;
         }

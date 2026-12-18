@@ -116,15 +116,15 @@ final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
      */
     public static function unknownParametersDataProvider(): iterable
     {
-        yield 'removed status filter' => [
+        yield 'status' => [
             'filterClass' => ApiAlertFilterDto::class,
             'query' => ['status' => 'closed'],
         ];
-        yield 'removed owner confirmation filter' => [
+        yield 'ownerConfirmed' => [
             'filterClass' => ApiAlertFilterDto::class,
             'query' => ['ownerConfirmed' => 'true'],
         ];
-        yield 'removed state filter' => [
+        yield 'state and note' => [
             'filterClass' => ApiAlertFilterDto::class,
             'query' => ['state' => 'closed', 'note' => 'example'],
         ];

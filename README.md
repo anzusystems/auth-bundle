@@ -77,7 +77,8 @@ key, with optional expiration, revocation and expiry notifications. A token has 
 (`anzu_pat_` and a SHA-256 hash in the database) is still accepted until a later release removes it. Disabled by default — a project that does not enable it needs no schema or
 configuration changes after a bundle upgrade.
 
-Tokens are issued and managed only with the `anzu:personal-access-token:*` commands. They are meant for systems and
+Tokens are issued and changed only with the `anzu:personal-access-token:*` commands; with `mcp_oauth` enabled,
+`PersonalAccessTokenController` (*Routes* below) lists and revokes them as well. They are meant for systems and
 clients without OAuth; people connect MCP clients through the `mcp_oauth` section (*OAuth for MCP clients* below).
 
 Enable it by subclassing the mapped superclass and pointing the config to it:
@@ -328,9 +329,9 @@ be one of `redirect_uris` and use `https`, or `http` on a loopback host, where i
 
 ### Rate limit
 
-`/oauth/authorize`, `/oauth/authorize/complete`, `/oauth/token` and `/oauth/register` take one token per request from the limiter of
-`rate_limiter`, keyed by the client IP (`Request::getClientIp()`, so behind a proxy configure the trusted proxies). The
-option is required and takes the id of any `RateLimiterFactoryInterface` service, usually one from the framework
+`/oauth/authorize`, `/oauth/authorize/complete`, `/oauth/token`, `/oauth/register` and `/api/mcp/leaked-tokens` take one
+token per request from the limiter of `rate_limiter`, keyed by the client IP (`Request::getClientIp()`, so behind a
+proxy configure the trusted proxies). The option is required and takes the id of any `RateLimiterFactoryInterface` service, usually one from the framework
 config (it requires `symfony/rate-limiter`):
 
 ```yaml
@@ -408,7 +409,7 @@ $routes->import(resource: McpLeakedTokenController::class, type: 'attribute');
 `McpOAuthServerController` is imported without a prefix: the well-known paths must be at the root of the host. Its
 routes carry `McpHostRouteListener::ALLOWED_ON_MCP_HOST` and answer 404 on any other host than the MCP one.
 `/oauth/register` answers 404 when the registration is disabled. `McpLeakedTokenController` is imported without a
-prefix and its routes also answer only on the MCP host. `PersonalAccessTokenController` serves the admin:
+prefix and its routes answer on every host, the MCP one included. `PersonalAccessTokenController` serves the admin:
 `GET personal-access-token/user/{userId}` lists the active personal access tokens of a user (latest use first) and
 `PATCH personal-access-token/{id}/revoke` revokes one.
 
@@ -417,9 +418,9 @@ prefix and its routes also answer only on the MCP host. `PersonalAccessTokenCont
 Anyone who finds a token can report it, and the bundle revokes its connection. A report revokes only a current token:
 a personal access token, or the refresh token or latest access token of a connection, in either format, that is not
 revoked, not expired and verifies with its secret. The latest access token still counts after it expired, while its
-connection is active. A previous refresh token, an unknown or foreign token and a token of a revoked connection change
-nothing, and the answer is the same, so a report tells nothing about a token. A revoked connection is recorded as
-`leakRevoked` (see *Logs and monitoring*) and, with `api_alert` enabled, goes with the leak to the alert engine.
+connection is active. An access token of the old format counts only with `token_format: old` and until it expires.
+A previous refresh token, an unknown or foreign token and a token of a revoked connection change nothing, and the
+answer is the same, so a report tells nothing about a token. A revoked connection is recorded as `leakRevoked` (see *Logs and monitoring*) and, with `api_alert` enabled, goes with the leak to the alert engine.
 
 `POST /api/mcp/leaked-tokens` takes a JSON object of at most `McpLeakedTokenReport::PUBLIC_CONTENT_MAX_BYTES`
 (8 192) bytes:
@@ -429,7 +430,8 @@ nothing, and the answer is the same, so a report tells nothing about a token. A 
 ```
 
 `token` is a non-empty string of at most 512 characters. `source` (cut to 64 characters) and `url` (cut to 2 048
-characters, kept only with the `http` or `https` scheme) are optional. The answer is 202 `{}` for every well-formed
+characters, kept only with the `http` or `https` scheme) are optional, and one that contains the reported token is
+dropped. The answer is 202 `{}` for every well-formed
 body, 400 `{"error":"invalid_request"}` for another body, and 429 with `Retry-After` over the limit of
 `mcp_oauth.rate_limiter`.
 
@@ -625,6 +627,7 @@ and can revoke the connection.
 Requirements:
 
 * the `personal_access_token` section;
+* the API log of common-bundle (`anzu_systems_common.api_log.enabled: true`), the source of the summary;
 * the hourly API usage summary of common-bundle (`anzu_systems_common.api_log.usage_hourly_entity_class`) and its
   command `anzu:api-usage:process` in the cron of the host. `ApiAlertDetectionFacade` is the
   `ApiUsageAnomalyDetectorInterface` of common-bundle, so the engine runs after every recompute of the last hours.
@@ -775,7 +778,7 @@ final class LeakedTokenRule implements ApiAlertRevocationRuleInterface
         return new ApiAlertRuleDefinition(
             baseSeverity: ApiAlertSeverity::High,
             ownerNotify: ApiAlertRuleSwitch::On,
-            autoDisconnect: ApiAlertRuleSwitch::Off,
+            autoDisconnect: ApiAlertRuleSwitch::On,
         );
     }
 
@@ -811,14 +814,15 @@ evidence stores the value of the case:
   of the connection when the threshold comes from it.
 * `ApiAlertComparison::createNewValues(BackedEnum $metric, list<int|string|null> $new, list<int|string|null> $known)`:
   values the connection had not used before (`observed`) and the values it used (`baseline`), without a threshold.
-  Numbers such as networks become texts, so a list in a comparison holds only texts and null.
+  Numbers such as networks become texts, so a list in a comparison holds only texts and null. Each of the two lists
+  keeps its first `ApiAlertEvidence::COMPARISON_VALUES_LIMIT` (10) values.
 
 ### Context and evidence
 
 `ApiAlertDetectionContext` covers one batch of `ApiAlertDetectionFacade::BATCH_SIZE` (200) connections of a channel.
-Its `connections` hold an `ApiAlertConnectionActivity` per connection that is not revoked: whether the owner is
-protected, connection type (`local` for a personal access token or a loopback redirect URI, `hosted` for another one,
-null when unknown), whether it is still learning (its first hour in the summary is less than `learning_days` before
+Its `connections` hold an `ApiAlertConnectionActivity` per connection that is neither revoked nor expired: whether the
+owner is protected, connection type (`local` for a personal access token or a loopback redirect URI, `hosted` for
+another one, null when unknown), whether it is still learning (its first hour in the summary is less than `learning_days` before
 the window), its window hours, its history hours (`ApiUsageConnectionHour` of
 common-bundle) and the countries, networks and user agent families it used before the window. Other connections of the same client count only through
 `countClientConnectionsByAsn()`. The history is cached per connection in `history_cache_pool`; after each batch the
@@ -845,7 +849,7 @@ finding in the same hour (`relatedRules`) and, for a leak, the leak.
 
 * A connection has at most one open alert per rule. A finding of a newer hour raises its occurrences; a finding of the
   same hour rewrites it only with a higher severity, and the severity never goes down.
-* A revoked connection is skipped. A rule resolved as `ok` for a connection is muted for it for
+* A revoked or expired connection is skipped. A rule resolved as `ok` for a connection is muted for it for
   `AbstractApiAlert::MUTE_DAYS` (30) days.
 * With `autoDisconnect` the engine revokes the connection (`autoRevoked`) and resolves the alert as
   `autoDisconnected`, unless the owner has one of `protected_roles`. A failed disconnect leaves the alert open,
@@ -853,8 +857,9 @@ finding in the same hour (`relatedRules`) and, for a leak, the leak.
 * A revocation of a connection resolves its open alerts: as `disconnected` by the user who revoked it, as
   `autoDisconnected` after another kind of revocation. A revocation rule creates its alert once per connection,
   already resolved as `autoDisconnected`.
-* An admin resolves an alert as `ok` or `disconnected`; `disconnected` revokes the connection first. The owner confirms
-  an alert they were notified about.
+* An admin resolves an alert as `ok` or `disconnected`; `disconnected` stores the resolution and revokes the connection
+  in one transaction, so a failed revocation leaves the alert open. The owner confirms an alert they were notified
+  about.
 
 The read-only field `state` (`ApiAlertState`) sums this up for the admin: `ok`, `disconnected` or `autoDisconnected`
 for a resolved alert (its resolution), `ownerConfirmed` for an open alert the owner confirmed, and `open` for another
@@ -867,7 +872,7 @@ alert or the rule setting is stored:
 
 | Method | When |
 |---|---|
-| `notifyEscalated($alert)` | an alert becomes `high`, or its automatic disconnect failed |
+| `notifyEscalated($alert)` | an alert becomes `high` and the engine does not disconnect its connection in the same run, or its automatic disconnect failed |
 | `notifyAutoDisconnected($alert)` | the engine revoked the connection of an alert |
 | `notifyConnectionRevoked($alert)` | the owner is to be told that the connection was revoked: an automatic disconnect, or an alert of a revocation rule with `ownerNotify` |
 | `notifyOwnerWarning($alert)` | the owner is to be told about an open alert of a window rule with `ownerNotify`, once per alert |
@@ -876,9 +881,10 @@ alert or the rule setting is stored:
 `$changes` is a list of `ApiAlertRuleChange` with `name` (a parameter, `ownerNotify` or `autoDisconnect`), `old` and
 `new` (`int` for a parameter, `bool` for a switch), only for the values that changed.
 
-Each method is called at most once per change, and the engine does not repeat a lost call. The implementation must not
-throw: the engine logs an exception as a failed finding or revocation rule, and `ApiAlertRuleFacade::update()` passes
-it to its caller after the setting is stored.
+Each method is called at most once per change, and the engine does not repeat a lost call. Only `notifyEscalated()` is
+called again in every run in which the automatic disconnect fails again, so it must be idempotent per alert. The
+implementation must not throw: the engine logs an exception as a failed finding or revocation rule, and
+`ApiAlertRuleFacade::update()` passes it to its caller after the setting is stored.
 
 `ApiAlertNotificationFacade` logs a warning before every `notifyEscalated()`, `API alert escalated.`
 (`ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED`), and before every `notifyAutoDisconnected()`,
@@ -895,7 +901,7 @@ they check no permissions, and the acting user is an argument.
 | Service | Method | Errors |
 |---|---|---|
 | `ApiAlertRepository` | `findByFilter($filter)` with an `ApiAlertFilterDto`: a page of alerts with `totalCount` | |
-| `ApiAlertRepository` | `findAllVisibleToOwner($owner, $filter)` with an `ApiAlertMyFilterDto`: up to 20 alerts the owner was notified about in 30 days, the latest seen first | |
+| `ApiAlertRepository` | `findAllVisibleToOwner($owner, $filter)` with an `ApiAlertMyFilterDto`: up to 20 alerts the owner was notified about and that were last seen in the last 30 days, the latest seen first | |
 | `ApiAlertRepository` | `countOpenBySeverity($channel)` | |
 | `ApiAlertFacade` | `resolve($alert, $dto, $by)` | 422 `api_alert_not_open` (`status`), `entity_changed_meantime` (`lockingVersion`); 503 when the connection cannot be revoked |
 | `ApiAlertFacade` | `confirmByOwner($alert, $dto, $user)` | 404 when the user is not the notified owner; 422 as above |

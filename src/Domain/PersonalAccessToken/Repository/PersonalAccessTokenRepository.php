@@ -60,7 +60,14 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
     /**
      * @param list<int> $ids
      *
-     * @return list<array{id: int, name: string, userId: int, roles: list<string>, revokedAt: DateTimeImmutable|null}>
+     * @return list<array{
+     *     id: int,
+     *     name: string,
+     *     userId: int,
+     *     roles: list<string>,
+     *     revokedAt: DateTimeImmutable|null,
+     *     expiresAt: DateTimeImmutable|null,
+     * }>
      */
     public function findConnectionRowsByIds(array $ids): array
     {
@@ -75,11 +82,13 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
                 'userId' => (int) $row['userId'],
                 'roles' => array_values($row['roles'] ?? []),
                 'revokedAt' => $row['revokedAt'],
+                'expiresAt' => $row['expiresAt'],
             ],
             $this->createQueryBuilder('personalAccessToken')
                 ->select('personalAccessToken.id AS id')
                 ->addSelect('personalAccessToken.name AS name')
                 ->addSelect('personalAccessToken.revokedAt AS revokedAt')
+                ->addSelect('personalAccessToken.expiresAt AS expiresAt')
                 ->addSelect('IDENTITY(personalAccessToken.user) AS userId')
                 ->addSelect('user.roles AS roles')
                 ->join('personalAccessToken.user', 'user')

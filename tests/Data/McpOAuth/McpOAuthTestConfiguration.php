@@ -55,6 +55,8 @@ final class McpOAuthTestConfiguration
     public const string ONE_HOUR_AGO = '-1 hour';
     public const string GRANT_TABLE = 'mcp_oauth_grant';
     public const string PERSONAL_ACCESS_TOKEN_TABLE = 'personal_access_token';
+    public const string PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT = 'expires_at';
+    public const string PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT = 'revoked_at';
     public const string GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT = 'access_token_expires_at';
     public const string GRANT_COLUMN_ACCESS_TOKEN_HASH = 'access_token_hash';
     public const string GRANT_COLUMN_EXPIRES_AT = 'expires_at';

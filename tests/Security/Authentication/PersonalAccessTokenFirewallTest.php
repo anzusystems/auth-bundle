@@ -22,7 +22,6 @@ use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use DateTimeImmutable;
 use LogicException;
 use Monolog\Level;
-use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -220,7 +219,7 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         $recorded = 0;
         for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
             self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($token->token)->getStatusCode());
-            $logged += $this->countRevokedLogs();
+            $logged += $this->countRefusalLogs(McpTokenFailureReason::Revoked);
             $recorded += count($this->getSentAuthFailureRecords());
         }
 
@@ -239,16 +238,6 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
             ApiLog::FIELD_CREDENTIAL => null === $connection ? null : $this->createCredentialRecord($connection),
             ApiLog::FIELD_USER_ID => $userId,
         ];
-    }
-
-    private function countRevokedLogs(): int
-    {
-        return array_filter(
-            $this->getLogHandler()->getRecords(),
-            static fn (LogRecord $record): bool => Level::Info === $record->level
-                && McpTokenFailure::LOG_MESSAGE === $record->message
-                && McpTokenFailureReason::Revoked->value === ($record->context['reason'] ?? null),
-        ) |> count(...);
     }
 
     private function createLegacyToken(string $legacyToken): AbstractPersonalAccessToken

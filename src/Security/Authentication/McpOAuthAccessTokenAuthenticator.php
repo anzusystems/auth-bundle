@@ -13,7 +13,6 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvid
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Exception\McpTokenAuthenticationException;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
-use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
@@ -112,7 +111,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
 
     private function findGrant(Request $request, McpPlainToken $accessToken, DateTimeImmutable $now): AbstractMcpOAuthGrant
     {
-        if ($accessToken->isLegacy() && $this->tokenConfiguration->tokenFormat->is(McpTokenFormat::New)) {
+        if ($this->tokenConfiguration->isRefusedLegacyAccessToken($accessToken)) {
             throw $this->reject(request: $request, reason: McpTokenFailureReason::LegacyTokenRejected);
         }
         try {

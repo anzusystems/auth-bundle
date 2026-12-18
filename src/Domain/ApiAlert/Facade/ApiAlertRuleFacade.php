@@ -115,17 +115,17 @@ final readonly class ApiAlertRuleFacade
             throw $this->createEntityChangedException();
         }
         try {
-            $this->settingManager->getEntityManager()->lock($setting, LockMode::OPTIMISTIC, $lockingVersion);
+            $this->settingManager->getEntityManager()->lock(entity: $setting, lockMode: LockMode::OPTIMISTIC, lockVersion: $lockingVersion);
+
+            return $this->settingManager->update(
+                setting: $setting,
+                params: $params,
+                ownerNotify: $config->ownerNotify,
+                autoDisconnect: $config->autoDisconnect,
+            );
         } catch (OptimisticLockException) {
             throw $this->createEntityChangedException();
         }
-
-        return $this->settingManager->update(
-            setting: $setting,
-            params: $params,
-            ownerNotify: $config->ownerNotify,
-            autoDisconnect: $config->autoDisconnect,
-        );
     }
 
     /**

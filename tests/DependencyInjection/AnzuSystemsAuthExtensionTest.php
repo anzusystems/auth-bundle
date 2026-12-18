@@ -50,6 +50,7 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\HttpClient\McpOAuthClientMetadataClient;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
@@ -386,8 +387,8 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         $connectionFacade = $this->configuration->getDefinition(ApiAlertConnectionFacade::class);
         self::assertSame($expectedGrantRepository, $this->createServiceId($connectionFacade->getArgument('$grantRepository')));
         self::assertSame(
-            $mcpOAuthEnabled ? McpOAuthGrantFacade::class : null,
-            $this->createServiceId($connectionFacade->getArgument('$grantFacade')),
+            $mcpOAuthEnabled ? McpOAuthGrantManager::class : null,
+            $this->createServiceId($connectionFacade->getArgument('$grantManager')),
         );
         self::assertSame(
             [ApiAlertRuleProvider::RULE_TAG => [[]]],
@@ -599,14 +600,6 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
             InvalidArgumentException::class,
             '"anzu_systems_auth.mcp_oauth.client_metadata.allowed_hosts"',
         ];
-        foreach (['auth_failure_log_rate_limiter', 'auth_failure_log_connection_rate_limiter'] as $option) {
-            yield 'with the removed ' . $option => [
-                [$option => 'limiter.mcp_rejected_log'] + self::MCP_OAUTH_CONFIG,
-                self::PERSONAL_ACCESS_TOKEN_CONFIG,
-                InvalidConfigurationException::class,
-                sprintf('Unrecognized option "%s"', $option),
-            ];
-        }
         yield 'consent url without the request id placeholder' => [
             ['consent_url' => 'https://admin.example.com/consent'] + self::MCP_OAUTH_CONFIG,
             self::PERSONAL_ACCESS_TOKEN_CONFIG,

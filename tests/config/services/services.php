@@ -14,6 +14,7 @@ use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Controller\McpEndpointController;
 use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
+use AnzuSystems\AuthBundle\Tests\Data\Event\PersonalAccessTokenLoadListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\GithubSecretScanningMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
@@ -118,6 +119,7 @@ return static function (ContainerConfigurator $configurator): void {
         TestRevocationRule::class,
         TestLeakRevocationRule::class,
         FailingFlushListener::class,
+        PersonalAccessTokenLoadListener::class,
     ] as $serviceClass) {
         $services->set($serviceClass)
             ->autowire()

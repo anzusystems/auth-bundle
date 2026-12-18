@@ -14,8 +14,10 @@ services:
       - "./tests/coverage:/opt/phpstorm-coverage:cached"
     hostname: auth-bundle
     depends_on:
-      - mysql
-      - redis
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
   mysql:
     image: mysql:8.0

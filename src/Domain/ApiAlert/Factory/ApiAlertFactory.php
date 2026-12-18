@@ -16,6 +16,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertWindowHour;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Traits\SerializerAwareTrait;
 use AnzuSystems\Contracts\AnzuApp;
@@ -134,8 +135,8 @@ final class ApiAlertFactory
             ->setUser($this->entityManager->getReference($this->userEntityClass, $connection->ownerId))
             ->setCredentialType($connection->connection->authMethod)
             ->setCredentialId($connection->connection->id)
-            ->setCredentialName(mb_substr($credentialName, 0, AbstractApiAlert::CREDENTIAL_NAME_MAX_LENGTH))
-            ->setCredentialClientId(null === $credentialClientId ? null : mb_substr($credentialClientId, 0, AbstractApiAlert::CREDENTIAL_NAME_MAX_LENGTH))
+            ->setCredentialName(mb_substr(string: $credentialName, start: 0, length: AbstractApiAlert::CREDENTIAL_NAME_MAX_LENGTH))
+            ->setCredentialClientId(null === $credentialClientId ? null : mb_substr(string: $credentialClientId, start: 0, length: AbstractMcpOAuthGrant::CLIENT_ID_MAX_LENGTH))
             ->setEvidence($evidenceData)
         ;
     }

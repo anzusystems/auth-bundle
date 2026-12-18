@@ -65,6 +65,13 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     private const string IGNORED_REVOKED = 'revoked';
     private const string IGNORED_EXPIRED = 'expired';
     private const string IGNORED_REVOKED_GRANT = 'revokedGrant';
+    private const string IGNORED_ACCESS_LEGACY = 'accessTokenLegacy';
+    private const array IGNORED_OF_A_GRANT = [
+        self::IGNORED_WRONG_GRANT_SECRET,
+        self::IGNORED_PREVIOUS_REFRESH,
+        self::IGNORED_REVOKED_GRANT,
+        self::IGNORED_ACCESS_LEGACY,
+    ];
     private const string SECRET_PATTERN = '~[0-9a-f]{64}\z~';
     private const int SECRET_LENGTH = 64;
     private const string ROTATED_LONG_AGO = '-6 minutes';
@@ -143,6 +150,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         yield 'revoked personal access token' => ['tokenSetup' => self::IGNORED_REVOKED];
         yield 'expired personal access token' => ['tokenSetup' => self::IGNORED_EXPIRED];
         yield 'access token of a revoked grant' => ['tokenSetup' => self::IGNORED_REVOKED_GRANT];
+        yield 'access token of the old format' => ['tokenSetup' => self::IGNORED_ACCESS_LEGACY];
     }
 
     #[DataProvider('invalidRequestDataProvider')]
@@ -191,7 +199,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         self::assertCount(1, $records);
         self::assertSame($expectedSource, $records[0][ApiLog::FIELD_PARAMS]['source']);
         self::assertSame(
-            null === $expectedUrl ? null : mb_substr($expectedUrl, 0, ApiLog::PARAMS_TEXT_MAX_LENGTH),
+            null === $expectedUrl ? null : mb_substr(string: $expectedUrl, start: 0, length: ApiLog::PARAMS_TEXT_MAX_LENGTH),
             $records[0][ApiLog::FIELD_PARAMS]['url'],
         );
         $leak = $this->findRevocationAlert($result->personalAccessToken->getMcpConnection())->getEvidence()['leak'];
@@ -210,13 +218,39 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
             'source' => str_repeat('s', McpLeakedTokenReport::SOURCE_MAX_LENGTH + 1),
             'url' => $longUrl,
             'expectedSource' => str_repeat('s', McpLeakedTokenReport::SOURCE_MAX_LENGTH),
-            'expectedUrl' => substr($longUrl, 0, McpLeakedTokenReport::URL_MAX_LENGTH),
+            'expectedUrl' => substr(string: $longUrl, offset: 0, length: McpLeakedTokenReport::URL_MAX_LENGTH),
         ];
         yield 'empty URL' => ['source' => self::SOURCE, 'url' => '', 'expectedSource' => self::SOURCE, 'expectedUrl' => null];
         yield 'upper case scheme' => ['source' => self::SOURCE, 'url' => 'HTTP://PASTE.EXAMPLE.COM/1', 'expectedSource' => self::SOURCE, 'expectedUrl' => 'HTTP://PASTE.EXAMPLE.COM/1'];
         yield 'script URL' => ['source' => self::SOURCE, 'url' => 'javascript:alert(1)', 'expectedSource' => self::SOURCE, 'expectedUrl' => null];
         yield 'FTP URL' => ['source' => self::SOURCE, 'url' => 'ftp://paste.example.com/1', 'expectedSource' => self::SOURCE, 'expectedUrl' => null];
         yield 'URL without a scheme' => ['source' => self::SOURCE, 'url' => 'paste.example.com/1', 'expectedSource' => self::SOURCE, 'expectedUrl' => null];
+    }
+
+    #[DataProvider('tokenInTextsDataProvider')]
+    public function testSourceAndUrlWithTheTokenAreNotStored(bool $isPercentEncoded): void
+    {
+        $result = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
+        $text = $isPercentEncoded ? '%' . implode('%', str_split(bin2hex($result->token), 2)) : $result->token;
+
+        $this->report(['token' => $result->token, 'source' => 'paste ' . $text, 'url' => self::URL . '?token=' . $text]);
+
+        $records = $this->getLeakRecords();
+        self::assertCount(1, $records);
+        self::assertNull($records[0][ApiLog::FIELD_PARAMS]['source']);
+        self::assertNull($records[0][ApiLog::FIELD_PARAMS]['url']);
+        $leak = $this->findRevocationAlert($result->personalAccessToken->getMcpConnection())->getEvidence()['leak'];
+        self::assertNull($leak['source']);
+        self::assertNull($leak['url']);
+    }
+
+    /**
+     * @return iterable<string, array{isPercentEncoded: bool}>
+     */
+    public static function tokenInTextsDataProvider(): iterable
+    {
+        yield 'plain token' => ['isPercentEncoded' => false];
+        yield 'percent-encoded token' => ['isPercentEncoded' => true];
     }
 
     public function testRateLimit(): void
@@ -432,7 +466,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         if (self::IGNORED_FOREIGN === $tokenSetup) {
             return [self::FOREIGN_TOKEN, null];
         }
-        if (in_array($tokenSetup, [self::IGNORED_WRONG_GRANT_SECRET, self::IGNORED_PREVIOUS_REFRESH, self::IGNORED_REVOKED_GRANT], true)) {
+        if (in_array(needle: $tokenSetup, haystack: self::IGNORED_OF_A_GRANT, strict: true)) {
             $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
             $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
             if (self::IGNORED_PREVIOUS_REFRESH === $tokenSetup) {
@@ -445,6 +479,9 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
                 $this->stampGrant((int) $grant->getId(), [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')]);
 
                 return [$tokens->accessToken, $grant->getMcpConnection()];
+            }
+            if (self::IGNORED_ACCESS_LEGACY === $tokenSetup) {
+                return [$this->createLegacyTokens((int) $grant->getId())->accessToken, $grant->getMcpConnection()];
             }
 
             return [$this->replaceSecret($tokens->refreshToken), $grant->getMcpConnection()];
@@ -475,7 +512,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
     private function replaceSecret(string $token): string
     {
-        return (string) preg_replace(self::SECRET_PATTERN, str_repeat('0', self::SECRET_LENGTH), $token);
+        return (string) preg_replace(pattern: self::SECRET_PATTERN, replacement: str_repeat('0', self::SECRET_LENGTH), subject: $token);
     }
 
     private function findRevokedAt(?McpConnection $connection): ?DateTimeImmutable
@@ -509,10 +546,10 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
             return [];
         }
 
-        return array_values(array_filter(
+        return array_filter(
             $this->findAlerts($connection),
             static fn (AbstractApiAlert $alert): bool => TestLeakRevocationRule::CODE === $alert->getRule(),
-        ));
+        ) |> array_values(...);
     }
 
     private function findRevocationAlert(McpConnection $connection): AbstractApiAlert
@@ -528,10 +565,10 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
      */
     private function getLeakRecords(): array
     {
-        return array_values(array_filter(
+        return array_filter(
             $this->getSentApiLogRecords(ApiLogEvent::Connection),
             static fn (array $record): bool => ApiLogConnectionOperation::LeakRevoked->value === $record[ApiLog::FIELD_OPERATION],
-        ));
+        ) |> array_values(...);
     }
 
     /**
@@ -593,7 +630,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
     private static function createServerKey(string $header): string
     {
-        return 'HTTP_' . strtoupper(str_replace('-', '_', $header));
+        return 'HTTP_' . strtoupper(str_replace(search: '-', replace: '_', subject: $header));
     }
 
     private static function padJson(string $json, int $bytes): string

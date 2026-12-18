@@ -587,7 +587,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         $recorded = 0;
         for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
             $this->assertTokenError($this->createRefreshFields($refreshToken) |> $this->requestToken(...), McpOAuthException::ERROR_INVALID_GRANT);
-            $this->assertLoggedMessageCount(1, Level::Info, McpTokenFailure::LOG_MESSAGE);
+            $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Info, message: McpTokenFailure::LOG_MESSAGE);
             $recorded += count($this->getSentAuthFailureRecords());
         }
 

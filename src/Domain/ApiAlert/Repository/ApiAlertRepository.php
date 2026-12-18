@@ -66,6 +66,9 @@ final class ApiAlertRepository extends AbstractAnzuRepository
                 Order::from(strtoupper($direction))->value,
             );
         }
+        if (false === array_key_exists(ApiAlertOrder::Id->value, $filter->order)) {
+            $queryBuilder->addOrderBy($this->getOrderField(ApiAlertOrder::Id), Order::Descending->value);
+        }
         $data = $queryBuilder
             ->setFirstResult($filter->offset)
             ->setMaxResults($filter->limit)
@@ -343,7 +346,7 @@ final class ApiAlertRepository extends AbstractAnzuRepository
             $conditions[] = sprintf('(apiAlert.credentialType = :type%1$d AND apiAlert.credentialId IN (:ids%1$d))', $index);
             $queryBuilder
                 ->setParameter('type' . $index, $type)
-                ->setParameter('ids' . $index, array_values(array_unique($ids)))
+                ->setParameter('ids' . $index, $ids)
             ;
         }
 

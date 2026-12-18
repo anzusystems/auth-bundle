@@ -35,6 +35,6 @@ final readonly class GithubSecretScanningSignatureChecker
             return false;
         }
 
-        return 1 === openssl_verify($content, $derSignature, $publicKey, OPENSSL_ALGO_SHA256);
+        return 1 === openssl_verify(data: $content, signature: $derSignature, public_key: $publicKey, algorithm: OPENSSL_ALGO_SHA256);
     }
 }

@@ -14,6 +14,7 @@ final readonly class ApiAlertConnection
         public int $ownerId,
         public bool $ownerProtected,
         public bool $revoked,
+        public bool $expired,
         public ?ApiAlertConnectionType $connectionType,
     ) {
     }

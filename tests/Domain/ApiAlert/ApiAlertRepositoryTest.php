@@ -122,6 +122,10 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             'query' => ['order' => ['severity' => 'desc', 'id' => 'asc']],
             'expectedAlerts' => [self::ALERT_THIRD, self::ALERT_FOURTH, self::ALERT_FIRST, self::ALERT_SECOND],
         ];
+        yield 'severity only, the same severity with the newest id first' => [
+            'query' => ['order' => ['severity' => 'desc']],
+            'expectedAlerts' => [self::ALERT_FOURTH, self::ALERT_THIRD, self::ALERT_FIRST, self::ALERT_SECOND],
+        ];
         yield 'severity, low first in upper case' => [
             'query' => ['order' => ['severity' => 'ASC', 'id' => 'ASC']],
             'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_FIRST, self::ALERT_THIRD, self::ALERT_FOURTH],
@@ -184,13 +188,26 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             $visibleIds[] = (int) $this->createNotifiedAlert($connection, sprintf('-%d hours', $hours))->getId();
         }
         $this->createAlert(connection: $connection, lastSeenAt: AnzuApp::date());
-        $this->createNotifiedAlert($connection, sprintf('-%d days', AbstractApiAlert::OWNER_VISIBLE_DAYS + 1));
-        $this->createNotifiedAlert(connection: $otherConnection, lastSeenAtOffset: '-1 minute', userId: UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
+        $otherVisibleId = (int) $this->createNotifiedAlert(
+            connection: $otherConnection,
+            lastSeenAtOffset: '-1 minute',
+            userId: UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID,
+        )->getId();
+        $this->createNotifiedAlert(
+            connection: $otherConnection,
+            lastSeenAtOffset: sprintf('-%d days', AbstractApiAlert::OWNER_VISIBLE_DAYS + 1),
+            userId: UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID,
+        );
 
         $list = $this->getRepository()->findAllVisibleToOwner(owner: $this->getUser(UserFixtures::TOKEN_MANAGER_ID), filter: new ApiAlertMyFilterDto());
+        $otherList = $this->getRepository()->findAllVisibleToOwner(
+            owner: $this->getUser(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID),
+            filter: new ApiAlertMyFilterDto(),
+        );
 
         self::assertSame(array_slice($visibleIds, 0, AbstractApiAlert::OWNER_LIST_LIMIT), CollectionHelper::traversableToIds(new ArrayCollection($list->getData())));
         self::assertSame(AbstractApiAlert::OWNER_LIST_LIMIT, $list->getTotalCount());
+        self::assertSame([$otherVisibleId], CollectionHelper::traversableToIds(new ArrayCollection($otherList->getData())));
     }
 
     /**

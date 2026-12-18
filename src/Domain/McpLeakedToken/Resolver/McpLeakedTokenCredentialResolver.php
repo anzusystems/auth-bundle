@@ -8,8 +8,6 @@ use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
-use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
-use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use AnzuSystems\Contracts\AnzuApp;
 use RedisException;
@@ -35,22 +33,19 @@ final readonly class McpLeakedTokenCredentialResolver
         ) {
             return null;
         }
+
         return $personalAccessToken;
     }
 
     /**
      * The last access token stays valid after its expiry while the grant lives: its leak means a leak of the storage
-     * of the client, which holds the refresh token too. An old access token is valid only with the old token format;
-     * with the new one the authenticator refuses it.
+     * of the client, which holds the refresh token too.
      *
      * @throws RedisException
      */
     public function resolveGrant(McpPlainToken $token): ?AbstractMcpOAuthGrant
     {
-        if ($token->isLegacy()
-            && $token->kind->is(McpTokenKind::AccessToken)
-            && $this->tokenConfiguration->tokenFormat->is(McpTokenFormat::New)
-        ) {
+        if ($this->tokenConfiguration->isRefusedLegacyAccessToken($token)) {
             return null;
         }
         $grant = $this->credentialResolver->resolveGrant($token);

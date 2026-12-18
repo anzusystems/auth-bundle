@@ -15,9 +15,12 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
+use AnzuSystems\AuthBundle\Security\McpPermission;
+use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
@@ -309,6 +312,17 @@ trait McpOAuthTestTrait
     {
         $this->getUser($userId)->setPermissions($permissions);
         $this->getEntityManager()->flush();
+    }
+
+    protected function grantManagePermission(int $userId): void
+    {
+        if (UserFixtures::SUPER_ADMIN_ID === $userId) {
+            return;
+        }
+        $this->replaceOwnPermissions($userId, [
+            McpPermission::MCP_CONNECT => Grant::ALLOW,
+            McpPermission::MCP_MANAGE_CONNECTIONS => Grant::ALLOW,
+        ]);
     }
 
     protected function getMcpOAuthRedis(): Redis

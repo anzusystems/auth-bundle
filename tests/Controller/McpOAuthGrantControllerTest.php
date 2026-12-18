@@ -518,17 +518,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         );
     }
 
-    private function grantManagePermission(int $userId): void
-    {
-        if (UserFixtures::SUPER_ADMIN_ID === $userId) {
-            return;
-        }
-        $this->replaceOwnPermissions($userId, [
-            McpPermission::MCP_CONNECT => Grant::ALLOW,
-            McpPermission::MCP_MANAGE_CONNECTIONS => Grant::ALLOW,
-        ]);
-    }
-
     /**
      * @param array{readTools: list<string>|null, explicitReadTools: list<string>, writeTools: list<string>} $tools
      */

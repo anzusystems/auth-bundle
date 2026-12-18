@@ -25,7 +25,6 @@ use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use Monolog\Level;
-use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -387,15 +386,5 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             self::TOKEN_OTHER_SECRET => sprintf('%s%s_%s', AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX, $selector, McpOAuthTestConfiguration::UNKNOWN_SECRET),
             default => $accessToken,
         };
-    }
-
-    private function countRefusalLogs(McpTokenFailureReason $reason): int
-    {
-        return array_filter(
-            $this->getLogHandler()->getRecords(),
-            static fn (LogRecord $record): bool => Level::Info === $record->level
-                && McpTokenFailure::LOG_MESSAGE === $record->message
-                && $reason->value === ($record->context['reason'] ?? null),
-        ) |> count(...);
     }
 }

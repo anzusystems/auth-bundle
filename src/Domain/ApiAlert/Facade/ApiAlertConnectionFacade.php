@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Facade;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
-use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
@@ -20,46 +21,73 @@ final readonly class ApiAlertConnectionFacade
     private const string MESSAGE_OAUTH_DISABLED = 'An OAuth connection exists only with the "mcp_oauth" config section enabled.';
 
     public function __construct(
-        private PersonalAccessTokenFacade $personalAccessTokenFacade,
+        private PersonalAccessTokenManager $personalAccessTokenManager,
         private PersonalAccessTokenRepository $personalAccessTokenRepository,
-        private ?McpOAuthGrantFacade $grantFacade,
+        private ?McpOAuthGrantManager $grantManager,
         private ?McpOAuthGrantRepository $grantRepository,
+        private McpConnectionEventFacade $connectionEventFacade,
     ) {
     }
 
     /**
-     * False when the connection was deleted meanwhile, so nothing is left to revoke.
+     * False when the connection was deleted or revoked meanwhile, so nothing was left to revoke.
      */
     public function revoke(McpConnection $connection, McpConnectionRevocationCause $cause): bool
     {
+        $credential = $this->storeRevocation($connection);
+        if (null === $credential) {
+            return false;
+        }
+        $this->recordRevocation(credential: $credential, cause: $cause);
+
+        return true;
+    }
+
+    /**
+     * Only writes the database, so a caller with its own transaction can still roll it back. The caller passes the returned
+     * credential to recordRevocation() after the commit, because a sent record or notification cannot be taken back.
+     *
+     * @return AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null null when the connection was deleted or revoked meanwhile
+     */
+    public function storeRevocation(McpConnection $connection): AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null
+    {
         return match ($connection->authMethod) {
-            McpAuthMethod::PersonalAccessToken => $this->revokePersonalAccessToken(connection: $connection, cause: $cause),
-            McpAuthMethod::OAuth => $this->revokeGrant(connection: $connection, cause: $cause),
+            McpAuthMethod::PersonalAccessToken => $this->storePersonalAccessTokenRevocation($connection),
+            McpAuthMethod::OAuth => $this->storeGrantRevocation($connection),
         };
     }
 
-    private function revokePersonalAccessToken(McpConnection $connection, McpConnectionRevocationCause $cause): bool
+    public function recordRevocation(AbstractPersonalAccessToken|AbstractMcpOAuthGrant $credential, McpConnectionRevocationCause $cause): void
     {
-        $personalAccessToken = $this->personalAccessTokenRepository->find($connection->id);
-        if (false === $personalAccessToken instanceof AbstractPersonalAccessToken) {
-            return false;
-        }
-        $this->personalAccessTokenFacade->revoke(personalAccessToken: $personalAccessToken, cause: $cause);
-
-        return true;
+        $this->connectionEventFacade->recordRevoked(
+            connection: $credential->getMcpConnection(),
+            userId: (int) $credential->getUser()->getId(),
+            cause: $cause,
+        );
     }
 
-    private function revokeGrant(McpConnection $connection, McpConnectionRevocationCause $cause): bool
+    private function storePersonalAccessTokenRevocation(McpConnection $connection): ?AbstractPersonalAccessToken
     {
-        if (null === $this->grantRepository || null === $this->grantFacade) {
+        $personalAccessToken = $this->personalAccessTokenRepository->find($connection->id);
+        if (false === $personalAccessToken instanceof AbstractPersonalAccessToken
+            || false === $this->personalAccessTokenManager->revoke($personalAccessToken)
+        ) {
+            return null;
+        }
+
+        return $personalAccessToken;
+    }
+
+    private function storeGrantRevocation(McpConnection $connection): ?AbstractMcpOAuthGrant
+    {
+        if (null === $this->grantRepository || null === $this->grantManager) {
             throw new LogicException(self::MESSAGE_OAUTH_DISABLED);
         }
         $grant = $this->grantRepository->find($connection->id);
-        if (false === $grant instanceof AbstractMcpOAuthGrant) {
-            return false;
+        if (false === $grant instanceof AbstractMcpOAuthGrant || false === $this->grantManager->revoke($grant)) {
+            return null;
         }
-        $this->grantFacade->revoke(grant: $grant, cause: $cause);
 
-        return true;
+        return $grant;
     }
 }

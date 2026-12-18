@@ -71,7 +71,17 @@ final class McpOAuthGrantRepository extends AbstractAnzuRepository
     /**
      * @param list<int> $ids
      *
-     * @return list<array{id: int, clientId: string, clientName: string, userId: int, roles: list<string>, revokedAt: DateTimeImmutable|null, redirectUriLoopback: bool|null}>
+     * @return list<array{
+     *     id: int,
+     *     clientId: string,
+     *     clientName: string,
+     *     userId: int,
+     *     roles: list<string>,
+     *     revokedAt: DateTimeImmutable|null,
+     *     expiresAt: DateTimeImmutable,
+     *     refreshTokenExpiresAt: DateTimeImmutable,
+     *     redirectUriLoopback: bool|null,
+     * }>
      */
     public function findConnectionRowsByIds(array $ids): array
     {
@@ -87,6 +97,8 @@ final class McpOAuthGrantRepository extends AbstractAnzuRepository
                 'userId' => (int) $row['userId'],
                 'roles' => array_values($row['roles'] ?? []),
                 'revokedAt' => $row['revokedAt'],
+                'expiresAt' => $row['expiresAt'],
+                'refreshTokenExpiresAt' => $row['refreshTokenExpiresAt'],
                 'redirectUriLoopback' => $row['redirectUriLoopback'],
             ],
             $this->createQueryBuilder('mcpOAuthGrant')
@@ -94,6 +106,8 @@ final class McpOAuthGrantRepository extends AbstractAnzuRepository
                 ->addSelect('mcpOAuthGrant.clientId AS clientId')
                 ->addSelect('mcpOAuthGrant.clientName AS clientName')
                 ->addSelect('mcpOAuthGrant.revokedAt AS revokedAt')
+                ->addSelect('mcpOAuthGrant.expiresAt AS expiresAt')
+                ->addSelect('mcpOAuthGrant.refreshTokenExpiresAt AS refreshTokenExpiresAt')
                 ->addSelect('mcpOAuthGrant.redirectUriLoopback AS redirectUriLoopback')
                 ->addSelect('IDENTITY(mcpOAuthGrant.user) AS userId')
                 ->addSelect('user.roles AS roles')

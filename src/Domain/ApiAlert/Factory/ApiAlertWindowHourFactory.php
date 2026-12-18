@@ -97,11 +97,12 @@ final readonly class ApiAlertWindowHourFactory
      * @param list<ApiLogHourlyGroup> $groups
      * @param callable(ApiLogHourlyGroup): list<ApiLogValueCount> $getValueCounts
      *
-     * @return list<string|null> the distinct values, the highest summed count first
+     * @return list<string|null> the distinct values, the highest summed count first, the same counts by the value
      */
     private function collectValues(array $groups, callable $getValueCounts): array
     {
         $counts = $this->sumByValue($groups, $getValueCounts);
+        ksort($counts, SORT_STRING);
         arsort($counts);
 
         return array_map(

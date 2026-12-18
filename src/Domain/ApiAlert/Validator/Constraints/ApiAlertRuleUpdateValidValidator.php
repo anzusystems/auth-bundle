@@ -45,14 +45,15 @@ final class ApiAlertRuleUpdateValidValidator extends ConstraintValidator
             $paramsByName[$param->value] = $param;
         }
         $config = $this->configFactory->create(rule: $rule, params: $update->params, ownerNotify: null, autoDisconnect: null);
+        $errors = [];
         foreach ($update->params as $name => $paramValue) {
-            $param = $paramsByName[$name] ?? null;
-            if (null === $param || false === is_int($paramValue)) {
-                $this->addViolation(path: sprintf(self::PATH_PARAMS, $name), message: ValidationException::ERROR_FIELD_INVALID);
-
-                continue;
-            }
-            $this->validateParam(param: $param, value: $paramValue, config: $config);
+            $errors[$name] = $this->findValueError(param: $paramsByName[$name] ?? null, value: $paramValue);
+        }
+        foreach ($paramsByName as $name => $param) {
+            $errors[$name] ??= $this->findOrderError(param: $param, config: $config);
+        }
+        foreach (array_filter($errors) as $name => $error) {
+            $this->addViolation(path: sprintf(self::PATH_PARAMS, $name), message: $error);
         }
     }
 
@@ -64,24 +65,33 @@ final class ApiAlertRuleUpdateValidValidator extends ConstraintValidator
         $this->addViolation(path: $path, message: ValidationException::ERROR_FIELD_INVALID);
     }
 
-    private function validateParam(ApiAlertParamInterface $param, int $value, ApiAlertRuleConfig $config): void
+    private function findValueError(?ApiAlertParamInterface $param, mixed $value): ?string
     {
+        if (null === $param || false === is_int($value)) {
+            return ValidationException::ERROR_FIELD_INVALID;
+        }
         $definition = $param->getDefinition();
-        $path = sprintf(self::PATH_PARAMS, $param->value);
         if ($value < $definition->min) {
-            $this->addViolation(path: $path, message: ValidationException::ERROR_FIELD_RANGE_MIN);
-
-            return;
+            return ValidationException::ERROR_FIELD_RANGE_MIN;
         }
         if ($value > $definition->max) {
-            $this->addViolation(path: $path, message: ValidationException::ERROR_FIELD_RANGE_MAX);
+            return ValidationException::ERROR_FIELD_RANGE_MAX;
+        }
 
-            return;
+        return null;
+    }
+
+    /**
+     * A parameter left out of the update gets its default, which can be at or below the sent value of the lower one.
+     */
+    private function findOrderError(ApiAlertParamInterface $param, ApiAlertRuleConfig $config): ?string
+    {
+        $lowerParam = $param->getDefinition()->greaterThan;
+        if ($lowerParam instanceof ApiAlertParamInterface && $config->getParam($param) <= $config->getParam($lowerParam)) {
+            return ValidationException::ERROR_FIELD_RANGE_MIN;
         }
-        $lowerParam = $definition->greaterThan;
-        if ($lowerParam instanceof ApiAlertParamInterface && $value <= $config->getParam($lowerParam)) {
-            $this->addViolation(path: $path, message: ValidationException::ERROR_FIELD_RANGE_MIN);
-        }
+
+        return null;
     }
 
     private function addViolation(string $path, string $message): void

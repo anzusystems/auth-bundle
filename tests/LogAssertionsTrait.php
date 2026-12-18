@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests;
 
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
+use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Messenger\Message\ApiLogMessage;
@@ -46,6 +48,16 @@ trait LogAssertionsTrait
         );
 
         self::assertCount($expectedCount, $records);
+    }
+
+    protected function countRefusalLogs(McpTokenFailureReason $reason): int
+    {
+        return array_filter(
+            $this->getLogHandler()->getRecords(),
+            static fn (LogRecord $record): bool => Level::Info === $record->level
+                && McpTokenFailure::LOG_MESSAGE === $record->message
+                && $reason->value === ($record->context['reason'] ?? null),
+        ) |> count(...);
     }
 
     protected function assertNotLogged(string $secret, Level $expectedLevel = Level::Error): void

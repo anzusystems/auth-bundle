@@ -74,6 +74,22 @@ final class ApiAlertManager extends AbstractManager
     }
 
     /**
+     * Puts an open alert back after its resolve() was rolled back. It is also detached, because the EntityManager still holds
+     * the rolled back values; a reload would fail on a closed one.
+     */
+    public function revertResolution(AbstractApiAlert $alert): void
+    {
+        $alert
+            ->setStatus(ApiAlertStatus::Open)
+            ->setResolution(null)
+            ->setResolvedAt(null)
+            ->setResolvedBy(null)
+            ->setNote(null)
+        ;
+        $this->entityManager->detach($alert);
+    }
+
+    /**
      * @return Collection<int, AbstractApiAlert>
      */
     public function resolveAllOpenByConnection(McpConnection $connection, ApiAlertResolution $resolution, ?AnzuUser $by): Collection
@@ -109,5 +125,14 @@ final class ApiAlertManager extends AbstractManager
         $this->flush($flush);
 
         return $alert;
+    }
+
+    /**
+     * Puts the alert back after its confirmByOwner() was rolled back, see revertResolution().
+     */
+    public function revertOwnerConfirmation(AbstractApiAlert $alert): void
+    {
+        $alert->setOwnerConfirmedAt(null);
+        $this->entityManager->detach($alert);
     }
 }

@@ -106,10 +106,9 @@ final readonly class PersonalAccessTokenFacade
 
     public function revoke(AbstractPersonalAccessToken $personalAccessToken, McpConnectionRevocationCause $cause): AbstractPersonalAccessToken
     {
-        if ($personalAccessToken->isRevoked()) {
+        if ($personalAccessToken->isRevoked() || false === $this->manager->revoke($personalAccessToken)) {
             return $personalAccessToken;
         }
-        $this->manager->revoke($personalAccessToken);
         $this->connectionEventFacade->recordRevoked(
             connection: $personalAccessToken->getMcpConnection(),
             userId: (int) $personalAccessToken->getUser()->getId(),

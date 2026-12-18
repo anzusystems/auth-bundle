@@ -28,6 +28,7 @@ use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Types\Types;
 
 final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
 {
@@ -37,6 +38,7 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
     private const int ALERT_ID = 7;
     private const string SOURCE = 'example-paste';
     private const string URL = 'https://paste.example.com/1';
+    private const string REVOKED_MEANWHILE_AT = '2026-06-15 12:00:00';
 
     protected function setUp(): void
     {
@@ -94,6 +96,22 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         self::assertSame($rotatedVersion + 1, $storedGrant->getLockingVersion());
     }
 
+    public function testGrantRevokedMeanwhileIsNotRecordedAgain(): void
+    {
+        $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
+        $this->getDbalConnection()->update(
+            table: McpOAuthTestConfiguration::GRANT_TABLE,
+            data: [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(self::REVOKED_MEANWHILE_AT)],
+            criteria: ['id' => $grant->getId()],
+            types: [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => Types::DATETIME_IMMUTABLE],
+        );
+
+        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createByUser());
+
+        self::assertSame(self::REVOKED_MEANWHILE_AT, $grant->getRevokedAt()?->format('Y-m-d H:i:s'));
+        self::assertSame([], $this->getRevocationRecords());
+    }
+
     public function testRevokeAutomatically(): void
     {
         $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
@@ -134,17 +152,24 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
     private function assertConnectionRecordedOnce(AbstractMcpOAuthGrant $grant, ApiLogConnectionOperation $operation, array $params): void
     {
         self::assertNotNull($grant->getRevokedAt());
-        $records = array_values(array_filter(
-            $this->getSentApiLogRecords(ApiLogEvent::Connection),
-            static fn (array $record): bool => ApiLogConnectionOperation::Created->value !== $record[ApiLog::FIELD_OPERATION],
-        ));
         self::assertSame(
             [[$operation->value, $params, $this->createCredentialRecord($grant->getMcpConnection())]],
             array_map(
                 static fn (array $record): array => [$record[ApiLog::FIELD_OPERATION], $record[ApiLog::FIELD_PARAMS], $record[ApiLog::FIELD_CREDENTIAL]],
-                $records,
+                $this->getRevocationRecords(),
             ),
         );
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function getRevocationRecords(): array
+    {
+        return array_filter(
+            $this->getSentApiLogRecords(ApiLogEvent::Connection),
+            static fn (array $record): bool => ApiLogConnectionOperation::Created->value !== $record[ApiLog::FIELD_OPERATION],
+        ) |> array_values(...);
     }
 
     private function createGrant(int $userId): AbstractMcpOAuthGrant

@@ -671,7 +671,7 @@ final class AnzuSystemsAuthExtension extends Extension
         $container
             ->register(ApiAlertConnectionFacade::class)
             ->setAutowired(true)
-            ->setArgument('$grantFacade', $mcpOAuthEnabled ? new Reference(McpOAuthGrantFacade::class) : null)
+            ->setArgument('$grantManager', $mcpOAuthEnabled ? new Reference(McpOAuthGrantManager::class) : null)
             ->setArgument('$grantRepository', $grantRepository)
         ;
 
@@ -685,7 +685,7 @@ final class AnzuSystemsAuthExtension extends Extension
         $container
             ->register(ApiAlertHistoryResolver::class)
             ->setAutowired(true)
-            ->setArgument('$cache', $this->createOptionalReference($config['history_cache_pool']))
+            ->setArgument('$cache', is_string($config['history_cache_pool']) ? new Reference($config['history_cache_pool']) : null)
         ;
 
         $container
@@ -720,14 +720,5 @@ final class AnzuSystemsAuthExtension extends Extension
             ;
         }
         $container->setAlias(ApiUsageAnomalyDetectorInterface::class, ApiAlertDetectionFacade::class);
-    }
-
-    private function createOptionalReference(?string $serviceId): ?Reference
-    {
-        if (null === $serviceId) {
-            return null;
-        }
-
-        return new Reference($serviceId);
     }
 }

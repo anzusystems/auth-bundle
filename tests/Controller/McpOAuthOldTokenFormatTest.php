@@ -18,6 +18,7 @@ use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Kernel\AnzuKernel;
 use AnzuSystems\Contracts\AnzuApp;
+use Monolog\Level;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -161,15 +162,21 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
 
-        self::$client->request(
-            method: Request::METHOD_POST,
-            uri: self::LEAKED_TOKENS_URI,
-            server: ['CONTENT_TYPE' => 'application/json'],
-            content: json_encode(['token' => $tokens->accessToken], JSON_THROW_ON_ERROR),
-        );
+        $response = $this->reportLeakedToken($tokens->accessToken);
 
-        self::assertSame(Response::HTTP_ACCEPTED, self::$client->getResponse()->getStatusCode());
+        self::assertSame(Response::HTTP_ACCEPTED, $response->getStatusCode());
         self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
+    }
+
+    public function testFailedReportOfALeakedTokenKeepsTheTokenOutOfTheLog(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $this->connectRedisToAClosedPort();
+
+        $response = $this->reportLeakedToken($tokens->accessToken);
+
+        self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $response->getStatusCode());
+        $this->assertNotLogged(secret: $tokens->accessToken, expectedLevel: Level::Critical);
     }
 
     public function testRegisteredClientGetsTheNewFormat(): void
@@ -195,6 +202,18 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
     protected static function createKernel(array $options = []): AnzuKernel
     {
         return parent::createKernel(['environment' => AnzuTestKernel::ENVIRONMENT_OLD_TOKEN_FORMAT] + $options);
+    }
+
+    private function reportLeakedToken(string $token): Response
+    {
+        self::$client->request(
+            method: Request::METHOD_POST,
+            uri: self::LEAKED_TOKENS_URI,
+            server: ['CONTENT_TYPE' => 'application/json'],
+            content: json_encode(['token' => $token], JSON_THROW_ON_ERROR),
+        );
+
+        return self::$client->getResponse();
     }
 
     private function getAccessTokenStore(): McpOAuthAccessTokenStore

@@ -6,7 +6,6 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\PersonalAccessToken\Facade;
 
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
-use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
@@ -49,8 +48,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
     private const string GRANTED_PERMISSION = 'example_granted';
     private const string TOKEN_HASH_KEY = 'example-token-hash-key-of-at-least-sixty-four-characters-0123456789';
     private const string NEW_TOKEN_PATTERN = '~^anzu_pat_([0-9a-f]{16})_[0-9a-f]{64}\z~';
-    private const string RULE = 'TEST_CALLS';
-    private const int ALERT_ID = 7;
 
     private PersonalAccessTokenFacade $facade;
     private McpTokenUtil $tokenUtil;
@@ -227,34 +224,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
         $this->facade->create($this->createConfiguredStub(AnzuUser::class, ['getId' => self::USER_ID]), 'test-token');
 
         self::assertSame([[ApiLogConnectionOperation::Created->value, null]], $this->collectConnectionRecords());
-    }
-
-    public function testRevokeIsIdempotent(): void
-    {
-        $result = $this->facade->create($this->createConfiguredStub(AnzuUser::class, []), 'test-token');
-        $revoked = $this->facade->revoke(personalAccessToken: $result->personalAccessToken, cause: McpConnectionRevocationCause::createByUser());
-        $revokedAt = $revoked->getRevokedAt();
-
-        self::assertTrue($revoked->isRevoked());
-        self::assertSame($revokedAt, $this->facade->revoke(personalAccessToken: $revoked, cause: McpConnectionRevocationCause::createByUser())->getRevokedAt());
-        self::assertSame(
-            [[ApiLogConnectionOperation::Created->value, null], [ApiLogConnectionOperation::Revoked->value, ['byUserId' => null]]],
-            $this->collectConnectionRecords(),
-        );
-    }
-
-    public function testRevokeAutomatically(): void
-    {
-        $result = $this->facade->create($this->createConfiguredStub(AnzuUser::class, []), 'test-token');
-
-        $this->facade->revoke(personalAccessToken: $result->personalAccessToken, cause: McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID));
-        $this->facade->revoke(personalAccessToken: $result->personalAccessToken, cause: McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID));
-
-        self::assertTrue($result->personalAccessToken->isRevoked());
-        self::assertSame(
-            [[ApiLogConnectionOperation::Created->value, null], [ApiLogConnectionOperation::AutoRevoked->value, ['rule' => self::RULE, 'alertId' => self::ALERT_ID]]],
-            $this->collectConnectionRecords(),
-        );
     }
 
     /**

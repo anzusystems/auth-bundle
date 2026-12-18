@@ -10,7 +10,10 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Validator\Validator;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use DateTimeImmutable;
@@ -52,10 +55,17 @@ final readonly class ApiAlertFacade
         $this->assertOpen($alert);
         $this->lock(alert: $alert, lockingVersion: $dto->lockingVersion);
         if ($resolution->is(ApiAlertResolution::Disconnected)) {
-            $this->disconnect(alert: $alert, by: $by);
-        }
+            $this->disconnect(alert: $alert, by: $by, note: $dto->note);
 
-        return $this->alertManager->resolve(alert: $alert, resolution: $resolution, by: $by, note: $dto->note);
+            return $alert;
+        }
+        try {
+            return $this->alertManager->resolve(alert: $alert, resolution: $resolution, by: $by, note: $dto->note);
+        } catch (OptimisticLockException) {
+            $this->alertManager->revertResolution($alert);
+
+            throw $this->createEntityChangedException();
+        }
     }
 
     /**
@@ -69,16 +79,25 @@ final readonly class ApiAlertFacade
         }
         $this->assertOpen($alert);
         $this->lock(alert: $alert, lockingVersion: $dto->lockingVersion);
+        try {
+            return $this->alertManager->confirmByOwner($alert);
+        } catch (OptimisticLockException) {
+            $this->alertManager->revertOwnerConfirmation($alert);
 
-        return $this->alertManager->confirmByOwner($alert);
+            throw $this->createEntityChangedException();
+        }
     }
 
-    private function disconnect(AbstractApiAlert $alert, AnzuUser $by): void
+    private function disconnect(AbstractApiAlert $alert, AnzuUser $by, ?string $note): void
     {
         $connection = $alert->getMcpConnection();
         try {
-            $this->connectionFacade->revoke(connection: $connection, cause: McpConnectionRevocationCause::createByUser($by));
+            $revokedCredential = $this->storeDisconnect(alert: $alert, connection: $connection, by: $by, note: $note);
         } catch (Throwable $exception) {
+            $this->alertManager->revertResolution($alert);
+            if ($exception instanceof OptimisticLockException) {
+                throw $this->createEntityChangedException();
+            }
             $this->logger->error(self::LOG_MESSAGE_DISCONNECT_FAILED, [
                 'alertId' => $alert->getId(),
                 'credentialType' => $connection->authMethod->value,
@@ -88,7 +107,38 @@ final readonly class ApiAlertFacade
 
             throw new ServiceUnavailableHttpException(previous: $exception);
         }
-        $this->alertManager->resolveAllOpenByConnection(connection: $connection, resolution: ApiAlertResolution::Disconnected, by: $by);
+        if (null === $revokedCredential) {
+            return;
+        }
+        $this->connectionFacade->recordRevocation(credential: $revokedCredential, cause: McpConnectionRevocationCause::createByUser($by));
+    }
+
+    /**
+     * The alert goes first, so a change of it meanwhile is found before the connection is revoked.
+     *
+     * @return AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null the credential revoked by this call
+     *
+     * @throws Throwable
+     */
+    private function storeDisconnect(
+        AbstractApiAlert $alert,
+        McpConnection $connection,
+        AnzuUser $by,
+        ?string $note,
+    ): AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null {
+        $this->alertManager->beginTransaction();
+        try {
+            $this->alertManager->resolve(alert: $alert, resolution: ApiAlertResolution::Disconnected, by: $by, note: $note);
+            $revokedCredential = $this->connectionFacade->storeRevocation($connection);
+            $this->alertManager->resolveAllOpenByConnection(connection: $connection, resolution: ApiAlertResolution::Disconnected, by: $by);
+        } catch (Throwable $exception) {
+            $this->alertManager->rollback();
+
+            throw $exception;
+        }
+        $this->alertManager->commit();
+
+        return $revokedCredential;
     }
 
     private function assertOpen(AbstractApiAlert $alert): void
@@ -103,9 +153,14 @@ final readonly class ApiAlertFacade
     private function lock(AbstractApiAlert $alert, int $lockingVersion): void
     {
         try {
-            $this->alertManager->getEntityManager()->lock($alert, LockMode::OPTIMISTIC, $lockingVersion);
+            $this->alertManager->getEntityManager()->lock(entity: $alert, lockMode: LockMode::OPTIMISTIC, lockVersion: $lockingVersion);
         } catch (OptimisticLockException) {
-            throw new ValidationException()->addFormattedError(self::FIELD_LOCKING_VERSION, self::ERROR_ENTITY_CHANGED);
+            throw $this->createEntityChangedException();
         }
+    }
+
+    private function createEntityChangedException(): ValidationException
+    {
+        return new ValidationException()->addFormattedError(self::FIELD_LOCKING_VERSION, self::ERROR_ENTITY_CHANGED);
     }
 }

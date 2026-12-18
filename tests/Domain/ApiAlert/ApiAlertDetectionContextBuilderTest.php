@@ -59,9 +59,13 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
                 operation: self::READ_OPERATION,
                 lastAt: $hour->modify('+10 minutes'),
                 credentialName: 'Older name',
-                countries: [new ApiLogValueCount(value: 'SK', count: 2), new ApiLogValueCount(value: null, count: 1)],
+                countries: [
+                    new ApiLogValueCount(value: 'SK', count: 2),
+                    new ApiLogValueCount(value: 'HU', count: 3),
+                    new ApiLogValueCount(value: null, count: 1),
+                ],
                 asns: [new ApiLogValueCount(value: self::ASN_A, count: 2), new ApiLogValueCount(value: self::ASN_B, count: 4)],
-                ips: $this->createIps([5 => 5, 6 => 4, 7 => 3, 8 => 3, 9 => 2, 10 => 2, 11 => 1, 12 => 1]),
+                ips: $this->createIps([5 => 5, 6 => 4, 7 => 3, 8 => 3, 9 => 3, 10 => 2, 11 => 1, 12 => 1]),
                 userAgents: [new ApiLogValueCount(value: 'Mozilla/5.0 (X11; Linux x86_64)', count: 2)],
                 failureReasons: [new ApiLogValueCount(value: 'invalidSecret', count: 1)],
                 contextIds: ['context-1', 'context-2', 'context-3'],
@@ -99,7 +103,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertSame(1, $windowHour->denied);
         self::assertSame(2, $windowHour->limited);
         self::assertSame(['invalidSecret' => 3, 'revoked' => 1], $windowHour->failureReasons);
-        self::assertSame(['CZ', 'SK', null], $windowHour->countries);
+        self::assertSame(['CZ', 'HU', 'SK', null], $windowHour->countries);
         self::assertSame([13_335, 15_169, null], $windowHour->asns);
         self::assertSame(['claude-user', 'browser'], $windowHour->userAgentFamilies);
         self::assertSame(

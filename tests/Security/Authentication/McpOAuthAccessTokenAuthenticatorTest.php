@@ -20,7 +20,6 @@ use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
-use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
@@ -57,12 +56,10 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
 
         self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
         self::assertSame(self::WWW_AUTHENTICATE, self::$client->getResponse()->headers->get(self::WWW_AUTHENTICATE_HEADER));
-        self::assertSame([[
-            ApiLog::FIELD_FAILURE_REASON => $expectedReason->value,
-            ApiLog::FIELD_TOKEN_KIND => $expectedKind?->value,
-            ApiLog::FIELD_CREDENTIAL => null,
-            ApiLog::FIELD_USER_ID => null,
-        ]], $this->getSentAuthFailureRecords());
+        self::assertSame(
+            [$this->createAuthFailureRecord(reason: $expectedReason, kind: $expectedKind, connection: null, userId: null)],
+            $this->getSentAuthFailureRecords(),
+        );
     }
 
     /**
@@ -128,13 +125,15 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             'clientId' => $isGrantLogged ? McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID : null,
         ]);
         $this->assertNotLogged(secret: $accessToken, expectedLevel: Level::Info);
-        $connection = $isGrantLogged ? $this->getStoredGrant($grantId)->getMcpConnection() : null;
-        self::assertSame([[
-            ApiLog::FIELD_FAILURE_REASON => $expectedReason->value,
-            ApiLog::FIELD_TOKEN_KIND => McpTokenKind::AccessToken->value,
-            ApiLog::FIELD_CREDENTIAL => null === $connection ? null : $this->createCredentialRecord($connection),
-            ApiLog::FIELD_USER_ID => $isGrantLogged ? $this->getStoredGrant($grantId)->getUser()->getId() : null,
-        ]], $this->getSentAuthFailureRecords());
+        self::assertSame(
+            [$this->createAuthFailureRecord(
+                reason: $expectedReason,
+                kind: McpTokenKind::AccessToken,
+                connection: $isGrantLogged ? $this->getStoredGrant($grantId)->getMcpConnection() : null,
+                userId: $isGrantLogged ? $this->getStoredGrant($grantId)->getUser()->getId() : null,
+            )],
+            $this->getSentAuthFailureRecords(),
+        );
     }
 
     /**

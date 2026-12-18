@@ -430,9 +430,9 @@ answer is the same, so a report tells nothing about a token. A revoked connectio
 ```
 
 `token` is a non-empty string of at most 512 characters. `source` (cut to 64 characters) and `url` (cut to 2 048
-characters, kept only with the `http` or `https` scheme) are optional, and one that contains the reported token is
-dropped. The answer is 202 `{}` for every well-formed
-body, 400 `{"error":"invalid_request"}` for another body, and 429 with `Retry-After` over the limit of
+characters, kept only with the `http` or `https` scheme) are optional, and one that contains a token of this bundle
+(`anzu_pat_`, `anzu_mat_` or `anzu_mrt_`), not only the reported one, is dropped. The answer is 202 `{}` for every
+well-formed body, 400 `{"error":"invalid_request"}` for another body, and 429 with `Retry-After` over the limit of
 `mcp_oauth.rate_limiter`.
 
 `POST /api/mcp/leaked-tokens/github` takes the reports of the GitHub Secret Scanning Partner Program: a JSON list of
@@ -515,7 +515,8 @@ token. The classes that write these logs are `PersonalAccessTokenAuthenticator`,
 
 The bundle also writes records to the API log of common-bundle (`ApiLogCollector`):
 
-* `authFailure` for a refused token, written by `onAuthenticationFailure()` of the authenticator, with
+* `authFailure` for a refused token, written by `onAuthenticationFailure()` of the authenticator, or by
+  `McpOAuthTokenFacade` for a refresh token, with
   `failureReason`, `tokenKind`, and the connection and user when the token belongs to a known connection. The entry
   point of `McpOAuthAccessTokenAuthenticator` records a request without a bearer token (`missingToken`) and with a
   bearer token of no accepted kind (`malformedToken`).
@@ -534,7 +535,8 @@ anzu_systems_common:
 ```
 
 `McpTokenFailureLogChecker` chooses the key. A refusal of a known connection is keyed by the connection
-(`McpConnection::getKey()`), unless the connection is revoked or expired. The other refusals are keyed by the client
+(`McpConnection::getKey()`), unless its reason is `revoked` or `expired`; an expired access token of an active
+connection has the reason `expired` too. The other refusals are keyed by the client
 network: an IPv4 client by its address, an IPv6 client by its /64 network, and all requests without a client IP share
 one key. Without the option every refusal is written, and so is a refusal when the lock of the limiter cannot be
 acquired. A refused refresh token on `/oauth/token` is always logged at info level; only its record is limited.
@@ -644,7 +646,8 @@ anzu_systems_auth:
     protected_roles: [ROLE_SUPER_ADMIN]
     history_days: 30          # at least 7
     learning_days: 7          # lower than history_days
-    # Keeps the history before the detection window for one hour, shared by the runs of the command.
+    # Keeps the history before the detection window for one hour, shared by the runs of the command. It stores PHP objects,
+    # so it must be empty after every release, e.g. a pool with a prefix per release.
     history_cache_pool: cache.api_alert_history
 ```
 
@@ -688,8 +691,8 @@ A rule is a service of the host application with the attribute `#[AsApiAlertRule
 attribute is repeatable: a rule with several attributes belongs to each of their channels and has a separate setting
 in each. The rule implements one of two interfaces; the interface and the attribute are autoconfigured:
 
-* `ApiAlertWindowRuleInterface`: `evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config)` yields
-  `ApiAlertFinding`s for the recomputed hours.
+* `ApiAlertWindowRuleInterface`: `evaluate(ApiAlertConnectionActivity $activity, ApiAlertDetectionContext $context,
+  ApiAlertRuleConfig $config)` yields the `ApiAlertFinding`s of one connection for the recomputed hours.
 * `ApiAlertRevocationRuleInterface`: `getOperation()` names the revocation the rule reports
   (`ApiLogConnectionOperation`, such as `reuseRevoked` or `leakRevoked`). When an MCP connection is revoked with that
   operation, the engine creates the alert of each such rule of the `mcp` channel, once per connection.
@@ -812,8 +815,10 @@ evidence stores the value of the case:
   of the connection when the threshold comes from it.
 * `ApiAlertComparison::createNewValues(BackedEnum $metric, list<int|string|null> $new, list<int|string|null> $known)`:
   values the connection had not used before (`observed`) and the values it used (`baseline`), without a threshold.
-  Numbers such as networks become texts, so a list in a comparison holds only texts and null. Each of the two lists
-  keeps its first `ApiAlertEvidence::COMPARISON_VALUES_LIMIT` (10) values.
+  Numbers such as networks become texts, so a list in a comparison holds only texts and null.
+
+Every list of a comparison, also the one of `createThreshold()`, keeps its first
+`ApiAlertEvidence::COMPARISON_VALUES_LIMIT` (10) values.
 
 ### Context and evidence
 
@@ -821,7 +826,8 @@ evidence stores the value of the case:
 Its `connections` hold an `ApiAlertConnectionActivity` per connection that is neither revoked nor expired: whether the
 owner is protected, connection type (`local` for a personal access token or a loopback redirect URI, `hosted` for
 another one, null when unknown), whether it is still learning (its first hour in the summary is less than `learning_days` before
-the window), its window hours, its history hours (`ApiUsageConnectionHour` of
+the window, or the summary of the last `history_days` before the window has no country and no user agent family of it),
+its window hours, its history hours (`ApiUsageConnectionHour` of
 common-bundle) and the countries, networks and user agent families it used before the window. Other connections of the same client count only through
 `countClientConnectionsByAsn()`. The history is cached per connection in `history_cache_pool`; after each batch the
 engine renews the lock of the usage processing of common-bundle (`ApiUsageProcessLock::renew()`) and stops the channel

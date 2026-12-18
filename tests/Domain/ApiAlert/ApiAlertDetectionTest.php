@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertDetectionFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
@@ -40,6 +42,8 @@ use AnzuSystems\Contracts\AnzuApp;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\Event\PrePersistEventArgs;
+use Doctrine\ORM\Events;
 use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -56,6 +60,8 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     private const string KNOWN_COUNTRY = 'SK';
     private const string NEW_COUNTRY = 'CZ';
     private const string APP_REDIS_SERVICE_ID = 'TestRedis';
+    private const string ALERT_TABLE = 'api_alert';
+    private const string DATETIME_FORMAT = 'Y-m-d H:i:s';
     private const int HIGH_CALLS = 60;
 
     private ?LockInterface $foreignLock = null;
@@ -375,7 +381,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     public function testAutoDisconnect(McpAuthMethod $authMethod): void
     {
         $connection = $this->createConnection($authMethod);
-        $this->createRuleSetting(autoDisconnect: true);
+        $this->createRuleSetting(ownerNotify: true, autoDisconnect: true);
 
         $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour(), toolCalls: self::HIGH_CALLS));
 
@@ -492,19 +498,96 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $this->assertNoAutoDisconnect();
     }
 
-    public function testConnectionRevokedDuringItsAutoDisconnectClosesTheAlert(): void
+    #[DataProvider('revokedBeforeStoringDataProvider')]
+    public function testConnectionRevokedBeforeItsNewAlertIsStoredClosesTheAlert(bool $autoDisconnect): void
     {
         $connection = $this->createConnection();
-        $this->createRuleSetting(autoDisconnect: true);
-        self::getContainer()->get(PersonalAccessTokenLoadListener::class)->revokeOnLoad();
+        $this->createRuleSetting(ownerNotify: true, autoDisconnect: $autoDisconnect);
+        $this->revokeOnAlertPersist();
 
-        $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour()));
+        $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour(), toolCalls: self::HIGH_CALLS));
 
         $alert = $this->findAlert($connection);
         self::assertSame(ApiAlertResolution::Disconnected, $alert->getResolution());
         self::assertNull($alert->getResolvedBy());
         self::assertSame([], $this->getAlertNotifier()->escalatedAlertIds);
+        self::assertSame([], $this->getAlertNotifier()->ownerWarningAlertIds);
         $this->assertNoAutoDisconnect();
+    }
+
+    /**
+     * @return iterable<string, array{autoDisconnect: bool}>
+     */
+    public static function revokedBeforeStoringDataProvider(): iterable
+    {
+        yield 'rule without the automatic disconnect' => ['autoDisconnect' => false];
+        yield 'rule with the automatic disconnect' => ['autoDisconnect' => true];
+    }
+
+    public function testConnectionRevokedDuringItsAutoDisconnectLeavesTheAlertsToThatRevocation(): void
+    {
+        $connection = $this->createConnection();
+        $this->createAlert(connection: $connection, rule: TestNewCountryRule::CODE);
+        $this->createRuleSetting(autoDisconnect: true);
+        self::getContainer()->get(PersonalAccessTokenLoadListener::class)->revokeOnLoad();
+
+        $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour()));
+
+        self::assertSame(2, $this->countOpen($this->findAlerts($connection)));
+        self::assertSame([], $this->getAlertNotifier()->escalatedAlertIds);
+        $this->assertNoAutoDisconnect();
+
+        self::getContainer()->get(ApiAlertRevocationFacade::class)->process(new McpConnectionRevocation(
+            connection: $connection,
+            cause: McpConnectionRevocationCause::createByUser($this->getUser(UserFixtures::SUPER_ADMIN_ID)),
+        ));
+
+        self::assertSame(
+            [[ApiAlertResolution::Disconnected, UserFixtures::SUPER_ADMIN_ID], [ApiAlertResolution::Disconnected, UserFixtures::SUPER_ADMIN_ID]],
+            array_map(
+                static fn (AbstractApiAlert $alert): array => [$alert->getResolution(), $alert->getResolvedBy()?->getId()],
+                $this->findAlerts($connection),
+            ),
+        );
+    }
+
+    public function testAlertResolvedAsOkDuringTheRunIsNotDisconnected(): void
+    {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $alert = $this->createAlert(connection: $connection, lastSeenAt: $hour);
+        $this->createRuleSetting(autoDisconnect: true);
+        $this->changeAlertOnEvaluate($alert, [
+            'status' => ApiAlertStatus::Resolved->value,
+            'resolution' => ApiAlertResolution::Ok->value,
+        ]);
+
+        $this->detect(
+            $this->createGroup(connection: $connection, hour: $hour),
+            $this->createGroup(connection: $connection, hour: $hour->modify('+1 hour')),
+        );
+
+        self::assertSame(ApiAlertResolution::Ok, $this->findAlert($connection)->getResolution());
+        self::assertNull($this->getStoredToken($connection->id)->getRevokedAt());
+        $this->assertNoAutoDisconnect();
+    }
+
+    public function testAlertConfirmedDuringTheRunIsClosedByTheAutoDisconnect(): void
+    {
+        $connection = $this->createConnection();
+        $confirmedAlert = $this->createAlert(connection: $connection, rule: TestNewCountryRule::CODE);
+        $this->createRuleSetting(autoDisconnect: true);
+        $this->changeAlertOnEvaluate($confirmedAlert, ['owner_confirmed_at' => AnzuApp::date()->format(self::DATETIME_FORMAT)]);
+
+        $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour()));
+
+        $alerts = $this->findAlerts($connection);
+        self::assertSame(
+            [[TestNewCountryRule::CODE, ApiAlertResolution::AutoDisconnected], [TestCallVolumeRule::CODE, ApiAlertResolution::AutoDisconnected]],
+            array_map(static fn (AbstractApiAlert $alert): array => [$alert->getRule(), $alert->getResolution()], $alerts),
+        );
+        self::assertNotNull($alerts[0]->getOwnerConfirmedAt());
+        self::assertSame([$alerts[1]->getId()], $this->getAlertNotifier()->autoDisconnectedAlertIds);
     }
 
     public function testOwnerNotify(): void
@@ -681,6 +764,45 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             toolCalls: 1,
             countries: $this->createValueCounts([self::KNOWN_COUNTRY]),
         ));
+    }
+
+    /**
+     * @param array<string, string> $columns
+     */
+    private function changeAlertOnEvaluate(AbstractApiAlert $alert, array $columns): void
+    {
+        self::getContainer()->get(TestCallVolumeRule::class)->runOnEvaluate(fn (): int|string => $this->getDbalConnection()->update(
+            table: self::ALERT_TABLE,
+            data: [...$columns, 'locking_version' => $alert->getLockingVersion() + 1],
+            criteria: ['id' => $alert->getId()],
+        ));
+    }
+
+    private function revokeOnAlertPersist(): void
+    {
+        $this->getEntityManager()->getEventManager()->addEventListener(
+            Events::prePersist,
+            new readonly class($this->getDbalConnection()) {
+                public function __construct(
+                    private Connection $connection,
+                ) {
+                }
+
+                public function prePersist(PrePersistEventArgs $args): void
+                {
+                    $alert = $args->getObject();
+                    if (false === $alert instanceof AbstractApiAlert) {
+                        return;
+                    }
+                    $this->connection->update(
+                        table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
+                        data: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => AnzuApp::date()],
+                        criteria: ['id' => $alert->getCredentialId()],
+                        types: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => Types::DATETIME_IMMUTABLE],
+                    );
+                }
+            },
+        );
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -28,9 +29,6 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
     private const string USER_URI_FORMAT = self::URI . '/user/%d';
     private const string REVOKE_URI_FORMAT = self::URI . '/%d/revoke';
     private const string COLUMN_LAST_USED_AT = 'last_used_at';
-    private const string COLUMN_EXPIRES_AT = 'expires_at';
-    private const string COLUMN_REVOKED_AT = 'revoked_at';
-    private const string PARAM_BY_USER_ID = 'byUserId';
     private const int UNKNOWN_TOKEN_ID = 999_999;
 
     #[DataProvider('managerDataProvider')]
@@ -38,9 +36,9 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
     {
         $older = $this->createStampedToken([self::COLUMN_LAST_USED_AT => new DateTimeImmutable('-2 days')]);
         $newer = $this->createStampedToken([self::COLUMN_LAST_USED_AT => new DateTimeImmutable('-1 day')]);
-        $neverExpiring = $this->createStampedToken([self::COLUMN_EXPIRES_AT => null]);
-        $this->createStampedToken([self::COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')]);
-        $this->createStampedToken([self::COLUMN_EXPIRES_AT => new DateTimeImmutable('-1 hour')]);
+        $neverExpiring = $this->createStampedToken([McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT => null]);
+        $this->createStampedToken([McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
+        $this->createStampedToken([McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
         $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
         $this->grantManagePermission($userId);
         $this->loginUser($userId);
@@ -116,7 +114,7 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
         self::assertSame(
             [[
                 ApiLog::FIELD_CREDENTIAL => $this->createCredentialRecord($result->personalAccessToken->getMcpConnection()),
-                ApiLog::FIELD_PARAMS => [self::PARAM_BY_USER_ID => UserFixtures::TOKEN_MANAGER_ID],
+                ApiLog::FIELD_PARAMS => [McpConnectionRevocationCause::PARAM_BY_USER_ID => UserFixtures::TOKEN_MANAGER_ID],
             ]],
             array_map(
                 static fn (array $record): array => [
@@ -153,7 +151,7 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
     public function testRevokeOfARevokedTokenReturnsItUnchanged(): void
     {
         $revokedAt = new DateTimeImmutable('-1 year');
-        $tokenId = $this->createStampedToken(columns: [self::COLUMN_REVOKED_AT => $revokedAt], userId: UserFixtures::TOKEN_MANAGER_ID);
+        $tokenId = $this->createStampedToken(columns: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => $revokedAt], userId: UserFixtures::TOKEN_MANAGER_ID);
         $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
         $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $tokenId));
@@ -165,12 +163,16 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
 
     public function testTokenManagesNoConnections(): void
     {
+        $tokenId = (int) $this->createToken(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID)->personalAccessToken->getId();
         $this->grantManagePermission(UserFixtures::TOKEN_MANAGER_ID);
         $this->sendBearerToken($this->createToken(UserFixtures::TOKEN_MANAGER_ID)->token);
 
         $this->requestJson(Request::METHOD_GET, self::TOKEN_API_PREFIX . sprintf(self::USER_URI_FORMAT, UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID));
-
         self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
+
+        $this->requestJson(Request::METHOD_PATCH, self::TOKEN_API_PREFIX . sprintf(self::REVOKE_URI_FORMAT, $tokenId));
+        self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
+        self::assertNull($this->getStoredToken($tokenId)->getRevokedAt());
     }
 
     /**

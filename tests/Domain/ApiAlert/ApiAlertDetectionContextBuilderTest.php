@@ -42,6 +42,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     private const string ASN_A = '13335';
     private const string ASN_B = '15169';
     private const string IP_FORMAT = '192.0.2.%d';
+    private const string COUNTRY = 'SK';
 
     public function testWindowHours(): void
     {
@@ -84,7 +85,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
                 ips: $this->createIps([1 => 10, 2 => 9, 3 => 8, 4 => 7, 5 => 1, 6 => 1]),
                 userAgents: [new ApiLogValueCount(value: 'Claude-User/1.0', count: 3)],
                 failureReasons: [new ApiLogValueCount(value: 'invalidSecret', count: 2), new ApiLogValueCount(value: 'revoked', count: 1)],
-                contextIds: ['context-4', 'context-5,context-6', 'context-7', 'context-8'],
+                contextIds: ['context-4', 'context-7', 'context-8'],
                 responseBytesSum: 50,
                 limited: 2,
             ),
@@ -166,7 +167,11 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         $connection = $this->createPersonalAccessTokenConnection();
         $windowFrom = $this->createWindowHour();
         $firstHistoryHour = $windowFrom->modify('-2 days');
-        $this->insertHourly($this->createGroup(connection: $connection, hour: $firstHistoryHour));
+        $this->insertHourly($this->createGroup(
+            connection: $connection,
+            hour: $firstHistoryHour,
+            countries: [new ApiLogValueCount(value: self::COUNTRY, count: 1)],
+        ));
         $first = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
         $cached = $this->getHistoryCache()->getItem($this->createHistoryCacheKey(connection: $connection, windowFrom: $windowFrom))->get();
 
@@ -182,6 +187,8 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertInstanceOf(ApiUsageConnectionHistory::class, $cached);
         self::assertEquals($first->historyHours, $cached->hours);
         self::assertEquals($first->historyHours, $second->historyHours);
+        self::assertTrue($first->learning);
+        self::assertFalse($second->learning);
         self::assertEquals(
             [$firstHistoryHour, $newHistoryHour],
             array_map(static fn (ApiUsageConnectionHour $hour): DateTimeImmutable => $hour->hour, $later->historyHours),
@@ -221,7 +228,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         $groups = [
             ...array_map(
                 fn (McpConnection $connection): ApiLogHourlyGroup => $this->createClientGroup(connection: $connection, hour: $hour, asn: self::ASN_A),
-                array_slice($connections, 0, 3),
+                array_slice(array: $connections, offset: 0, length: 3),
             ),
             $this->createClientGroup(connection: $connections[3], hour: $hour, asn: self::ASN_B),
             $this->createClientGroup(connection: $connections[0], hour: $nextHour, asn: null),
@@ -248,12 +255,17 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     }
 
     #[DataProvider('learningDataProvider')]
-    public function testLearning(?string $firstHourOffset, bool $expectedLearning): void
+    public function testLearning(?string $firstHourOffset, ?string $country, ?string $userAgent, bool $expectedLearning): void
     {
         $connection = $this->createPersonalAccessTokenConnection();
         $windowFrom = $this->createWindowHour();
         if (is_string($firstHourOffset)) {
-            $this->insertHourly($this->createGroup(connection: $connection, hour: $windowFrom->modify($firstHourOffset)));
+            $this->insertHourly($this->createGroup(
+                connection: $connection,
+                hour: $windowFrom->modify($firstHourOffset),
+                countries: is_string($country) ? [new ApiLogValueCount(value: $country, count: 1)] : [],
+                userAgents: is_string($userAgent) ? [new ApiLogValueCount(value: $userAgent, count: 1)] : [],
+            ));
         }
 
         $activity = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
@@ -262,13 +274,18 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     }
 
     /**
-     * @return iterable<string, array{firstHourOffset: string|null, expectedLearning: bool}>
+     * @return iterable<string, array{firstHourOffset: string|null, country: string|null, userAgent: string|null, expectedLearning: bool}>
      */
     public static function learningDataProvider(): iterable
     {
-        yield 'first hour 6 days and 23 hours before the window' => ['firstHourOffset' => '-167 hours', 'expectedLearning' => true];
-        yield 'first hour 7 days before the window' => ['firstHourOffset' => '-7 days', 'expectedLearning' => false];
-        yield 'no summary row' => ['firstHourOffset' => null, 'expectedLearning' => true];
+        $row = ['firstHourOffset' => '-7 days', 'country' => self::COUNTRY, 'userAgent' => null, 'expectedLearning' => false];
+
+        yield 'first hour 6 days and 23 hours before the window' => [...$row, 'firstHourOffset' => '-167 hours', 'expectedLearning' => true];
+        yield 'first hour 7 days before the window' => $row;
+        yield 'no summary row' => [...$row, 'firstHourOffset' => null, 'expectedLearning' => true];
+        yield 'used only before the history window' => [...$row, 'firstHourOffset' => '-31 days', 'expectedLearning' => true];
+        yield 'history with a program and no country' => [...$row, 'country' => null, 'userAgent' => 'Claude-User/1.0'];
+        yield 'history without a country and a program' => [...$row, 'country' => null, 'expectedLearning' => true];
     }
 
     #[DataProvider('connectionStateDataProvider')]

@@ -32,10 +32,7 @@ use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
-use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
-use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
-use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use DateTimeImmutable;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -227,7 +224,10 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
 
         $response = $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...);
 
-        self::assertSame(McpOAuthException::ERROR_INVALID_GRANT, json_decode((string) $response->getContent(), true, flags: JSON_THROW_ON_ERROR)['error']);
+        self::assertSame(
+            McpOAuthException::ERROR_INVALID_GRANT,
+            json_decode(json: (string) $response->getContent(), associative: true, flags: JSON_THROW_ON_ERROR)['error'],
+        );
         self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
         $alerts = $this->findAlerts($connection);
         self::assertSame(
@@ -264,10 +264,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         self::assertSame(ApiAlertStatus::Resolved, $alerts[0]->getStatus());
         self::assertSame($expectedResolution, $alerts[0]->getResolution());
         self::assertNotNull($this->getStoredToken((int) $personalAccessToken->getId())->getRevokedAt());
-        self::assertCount(1, array_filter(
-            $this->getSentApiLogRecords(ApiLogEvent::Connection),
-            static fn (array $record): bool => ApiLogConnectionOperation::Created->value !== $record[ApiLog::FIELD_OPERATION],
-        ));
+        self::assertCount(1, $this->getRevocationRecords());
         $otherAlert = array_find($this->findAlerts($connection), static fn (AbstractApiAlert $alert): bool => $otherAlertId === $alert->getId());
         self::assertSame(ApiAlertStatus::Resolved, $otherAlert?->getStatus());
         $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Error, message: ApiAlertRevocationFacade::LOG_MESSAGE_REVOCATION_RULE_FAILED);

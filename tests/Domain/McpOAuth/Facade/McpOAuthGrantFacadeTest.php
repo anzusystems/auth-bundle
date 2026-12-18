@@ -25,7 +25,6 @@ use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Helper\CollectionHelper;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
-use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
@@ -159,17 +158,6 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
                 $this->getRevocationRecords(),
             ),
         );
-    }
-
-    /**
-     * @return list<array<string, mixed>>
-     */
-    private function getRevocationRecords(): array
-    {
-        return array_filter(
-            $this->getSentApiLogRecords(ApiLogEvent::Connection),
-            static fn (array $record): bool => ApiLogConnectionOperation::Created->value !== $record[ApiLog::FIELD_OPERATION],
-        ) |> array_values(...);
     }
 
     private function createGrant(int $userId): AbstractMcpOAuthGrant

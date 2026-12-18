@@ -16,8 +16,6 @@ use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
-use AnzuSystems\CommonBundle\Log\Model\ApiLog;
-use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use DateTimeImmutable;
 use LogicException;
@@ -105,7 +103,7 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
             $personalAccessToken->setUser($this->getUser(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID));
         }
         if (self::REFUSAL_REVOKED === $refusal) {
-            $personalAccessToken->setRevokedAt(new DateTimeImmutable('-1 hour'));
+            $personalAccessToken->setRevokedAt(new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO));
         }
         if (self::REFUSAL_EXPIRED === $refusal) {
             $personalAccessToken->setExpiresAt(new DateTimeImmutable('-1 year'));
@@ -131,6 +129,7 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         self::assertSame(
             [$this->createAuthFailureRecord(
                 reason: $expectedReason,
+                kind: McpTokenKind::PersonalAccessToken,
                 connection: is_int($expectedUserId) ? $personalAccessToken->getMcpConnection() : null,
                 userId: $expectedUserId,
             )],
@@ -176,7 +175,7 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
     {
         $personalAccessToken = $this->createLegacyToken(self::SEEDED_LEGACY_TOKEN);
         if (self::REFUSAL_REVOKED === $refusal) {
-            $personalAccessToken->setRevokedAt(new DateTimeImmutable('-1 hour'));
+            $personalAccessToken->setRevokedAt(new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO));
         }
         if (self::REFUSAL_EXPIRED === $refusal) {
             $personalAccessToken->setExpiresAt(new DateTimeImmutable('-1 year'));
@@ -195,7 +194,12 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
             'clientId' => null,
         ]);
         self::assertSame(
-            [$this->createAuthFailureRecord(reason: $expectedReason, connection: $personalAccessToken->getMcpConnection(), userId: UserFixtures::TOKEN_MANAGER_ID)],
+            [$this->createAuthFailureRecord(
+                reason: $expectedReason,
+                kind: McpTokenKind::PersonalAccessToken,
+                connection: $personalAccessToken->getMcpConnection(),
+                userId: UserFixtures::TOKEN_MANAGER_ID,
+            )],
             $this->getSentAuthFailureRecords(),
         );
     }
@@ -212,7 +216,7 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
     public function testRevokedTokenIsLoggedWithinTheIpLimit(): void
     {
         $token = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
-        $token->personalAccessToken->setRevokedAt(new DateTimeImmutable('-1 hour'));
+        $token->personalAccessToken->setRevokedAt(new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO));
         $this->getEntityManager()->flush();
 
         $logged = 0;
@@ -225,19 +229,6 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
 
         self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $logged);
         self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $recorded);
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function createAuthFailureRecord(McpTokenFailureReason $reason, ?McpConnection $connection, ?int $userId): array
-    {
-        return [
-            ApiLog::FIELD_FAILURE_REASON => $reason->value,
-            ApiLog::FIELD_TOKEN_KIND => McpTokenKind::PersonalAccessToken->value,
-            ApiLog::FIELD_CREDENTIAL => null === $connection ? null : $this->createCredentialRecord($connection),
-            ApiLog::FIELD_USER_ID => $userId,
-        ];
     }
 
     private function createLegacyToken(string $legacyToken): AbstractPersonalAccessToken

@@ -18,6 +18,7 @@ use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\Contracts\AnzuApp;
+use Closure;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
 use Symfony\Contracts\Service\ResetInterface;
@@ -30,6 +31,7 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
 
     private ?McpConnection $removedConnection = null;
     private ?McpConnection $revokedConnection = null;
+    private ?Closure $evaluateAction = null;
     private bool $hourlessFindingAdded = false;
 
     public function __construct(
@@ -71,6 +73,11 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
             );
             $this->revokedConnection = null;
         }
+        if ($this->evaluateAction instanceof Closure) {
+            $action = $this->evaluateAction;
+            $this->evaluateAction = null;
+            $action();
+        }
         if ($this->hourlessFindingAdded) {
             yield new ApiAlertFinding(windowHour: null, comparisons: []);
         }
@@ -99,6 +106,14 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         $this->revokedConnection = $connection;
     }
 
+    /**
+     * @param Closure(): mixed $action runs once, after the engine loaded the open alerts of the batch
+     */
+    public function runOnEvaluate(Closure $action): void
+    {
+        $this->evaluateAction = $action;
+    }
+
     public function addFindingWithoutHour(): void
     {
         $this->hourlessFindingAdded = true;
@@ -108,6 +123,7 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
     {
         $this->removedConnection = null;
         $this->revokedConnection = null;
+        $this->evaluateAction = null;
         $this->hourlessFindingAdded = false;
     }
 }

@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Tests\Data\HttpClient;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Resolver\GithubSecretScanningKeyResolver;
 use OpenSSLAsymmetricKey;
 use Psr\Cache\CacheItemPoolInterface;
+use RuntimeException;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Contracts\Service\ResetInterface;
@@ -36,7 +37,7 @@ final class GithubSecretScanningMockClientCallback implements ResetInterface
         foreach ([self::KEY_IDENTIFIER, self::ROTATED_KEY_IDENTIFIER] as $keyIdentifier) {
             $privateKey = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
             if (false === $privateKey) {
-                continue;
+                throw new RuntimeException(sprintf('The test key could not be created: %s', (string) openssl_error_string()));
             }
             $this->privateKeys[$keyIdentifier] = $privateKey;
             $this->publicKeys[$keyIdentifier] = (string) (openssl_pkey_get_details($privateKey)['key'] ?? '');
@@ -62,7 +63,7 @@ final class GithubSecretScanningMockClientCallback implements ResetInterface
 
     public function sign(string $content, string $keyIdentifier): string
     {
-        openssl_sign($content, $signature, $this->privateKeys[$keyIdentifier], OPENSSL_ALGO_SHA256);
+        openssl_sign(data: $content, signature: $signature, private_key: $this->privateKeys[$keyIdentifier], algorithm: OPENSSL_ALGO_SHA256);
 
         return base64_encode((string) $signature);
     }

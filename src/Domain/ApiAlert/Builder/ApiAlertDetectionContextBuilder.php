@@ -93,16 +93,19 @@ final readonly class ApiAlertDetectionContextBuilder
             ksort($hourGroups);
             $connection = $connections[$connectionKey];
             $history = $histories->get($connectionKey);
+            $knownCountries = $history->countries ?? [];
+            $knownUserAgentFamilies = $history->userAgentFamilies ?? [];
+            $isWithoutHistory = empty($knownCountries) && empty($knownUserAgentFamilies);
             $activities[$connectionKey] = new ApiAlertConnectionActivity(
                 connection: $connection->connection,
                 ownerProtected: $connection->ownerProtected,
                 connectionType: $connection->connectionType,
-                learning: ($firstHours[$connectionKey] ?? $windowFrom) > $learningFrom,
+                learning: $isWithoutHistory || ($firstHours[$connectionKey] ?? $windowFrom) > $learningFrom,
                 windowHours: array_map($this->windowHourFactory->createFromGroups(...), array_values($hourGroups)),
                 historyHours: $history->hours ?? [],
-                knownCountries: $history->countries ?? [],
+                knownCountries: $knownCountries,
                 knownAsns: $history->asns ?? [],
-                knownUserAgentFamilies: $history->userAgentFamilies ?? [],
+                knownUserAgentFamilies: $knownUserAgentFamilies,
             );
         }
 

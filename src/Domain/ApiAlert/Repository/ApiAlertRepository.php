@@ -134,6 +134,8 @@ final class ApiAlertRepository extends AbstractAnzuRepository
     }
 
     /**
+     * An alert loaded earlier is read again: someone else may have changed it, and a stale version fails the next flush.
+     *
      * @param list<McpConnection> $connections
      *
      * @return Collection<int, AbstractApiAlert>
@@ -151,6 +153,7 @@ final class ApiAlertRepository extends AbstractAnzuRepository
         return new ArrayCollection(
             $this->addConnectionsCondition(queryBuilder: $queryBuilder, connections: $connections)
                 ->getQuery()
+                ->setHint(Query::HINT_REFRESH, true)
                 ->getResult()
         );
     }
@@ -211,7 +214,6 @@ final class ApiAlertRepository extends AbstractAnzuRepository
             ->setParameter('since', $since)
             ->groupBy('apiAlert.rule')
             ->getQuery()
-            ->setHint(Query::HINT_READ_ONLY, true)
             ->getArrayResult()
         ;
         $counts = new ArrayCollection();

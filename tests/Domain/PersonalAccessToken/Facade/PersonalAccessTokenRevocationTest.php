@@ -12,7 +12,6 @@ use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
-use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use DateTimeImmutable;
 use Doctrine\DBAL\Types\Types;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -59,7 +58,7 @@ final class PersonalAccessTokenRevocationTest extends AbstractKernelTestCase
         yield 'by a user' => [
             'cause' => McpConnectionRevocationCause::createByUser(),
             'expectedOperation' => ApiLogConnectionOperation::Revoked,
-            'expectedParams' => ['byUserId' => null],
+            'expectedParams' => [McpConnectionRevocationCause::PARAM_BY_USER_ID => null],
         ];
         yield 'by a rule' => [
             'cause' => McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID),
@@ -83,17 +82,6 @@ final class PersonalAccessTokenRevocationTest extends AbstractKernelTestCase
 
         self::assertSame(self::REVOKED_MEANWHILE_AT, $personalAccessToken->getRevokedAt()?->format('Y-m-d H:i:s'));
         self::assertSame([], $this->getRevocationRecords());
-    }
-
-    /**
-     * @return list<array<string, mixed>>
-     */
-    private function getRevocationRecords(): array
-    {
-        return array_filter(
-            $this->getSentApiLogRecords(ApiLogEvent::Connection),
-            static fn (array $record): bool => ApiLogConnectionOperation::Created->value !== $record[ApiLog::FIELD_OPERATION],
-        ) |> array_values(...);
     }
 
     private function getFacade(): PersonalAccessTokenFacade

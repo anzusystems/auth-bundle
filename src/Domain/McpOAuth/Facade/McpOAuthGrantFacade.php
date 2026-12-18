@@ -72,11 +72,7 @@ final readonly class McpOAuthGrantFacade
         if ($grant->isRevoked() || false === $this->manager->revoke($grant)) {
             return $grant;
         }
-        $this->connectionEventFacade->recordRevoked(
-            connection: $grant->getMcpConnection(),
-            userId: (int) $grant->getUser()->getId(),
-            cause: $cause,
-        );
+        $this->connectionEventFacade->recordRevoked($grant, $cause);
 
         return $grant;
     }

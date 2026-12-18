@@ -570,12 +570,15 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             'clientId' => $isGrantLogged ? McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID : null,
         ]);
         $this->assertNotLogged(secret: $refreshToken, expectedLevel: Level::Info);
-        self::assertSame([[
-            ApiLog::FIELD_FAILURE_REASON => $expectedReason->value,
-            ApiLog::FIELD_TOKEN_KIND => McpTokenKind::RefreshToken->value,
-            ApiLog::FIELD_CREDENTIAL => $isGrantLogged ? $this->createCredentialRecord($storedGrant->getMcpConnection()) : null,
-            ApiLog::FIELD_USER_ID => $isGrantLogged ? $storedGrant->getUser()->getId() : null,
-        ]], $this->getSentAuthFailureRecords());
+        self::assertSame(
+            [$this->createAuthFailureRecord(
+                reason: $expectedReason,
+                kind: McpTokenKind::RefreshToken,
+                connection: $isGrantLogged ? $storedGrant->getMcpConnection() : null,
+                userId: $isGrantLogged ? $storedGrant->getUser()->getId() : null,
+            )],
+            $this->getSentAuthFailureRecords(),
+        );
     }
 
     public function testInvalidRefreshIsRecordedWithinTheConnectionLimit(): void

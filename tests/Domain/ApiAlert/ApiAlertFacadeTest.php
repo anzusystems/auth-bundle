@@ -43,7 +43,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
     use LogAssertionsTrait;
 
     private const string NOTE = 'Checked with the owner';
-    private const string PARAM_BY_USER_ID = 'byUserId';
     private const string CONNECTION_PERSONAL_ACCESS_TOKEN = 'personalAccessToken';
     private const string CONNECTION_GRANT = 'grant';
     private const string CONNECTION_REVOKED = 'revoked';
@@ -96,7 +95,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         $records = array_filter(
             $this->getSentApiLogRecords(ApiLogEvent::Connection),
             static fn (array $record): bool => ApiLogConnectionOperation::Revoked->value === $record[ApiLog::FIELD_OPERATION]
-                && [self::PARAM_BY_USER_ID => UserFixtures::SUPER_ADMIN_ID] === $record[ApiLog::FIELD_PARAMS],
+                && [McpConnectionRevocationCause::PARAM_BY_USER_ID => UserFixtures::SUPER_ADMIN_ID] === $record[ApiLog::FIELD_PARAMS],
         );
         self::assertCount($expectedRecord ? 1 : 0, $records);
         foreach ([$alert, $otherAlert] as $closedAlert) {

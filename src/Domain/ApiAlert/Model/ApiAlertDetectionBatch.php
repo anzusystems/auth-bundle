@@ -40,14 +40,12 @@ final class ApiAlertDetectionBatch
         }
     }
 
+    /**
+     * The alert was open when the batch loaded or created it; someone may have resolved it meanwhile.
+     */
     public function findOpenAlert(string $rule, McpConnection $connection): ?AbstractApiAlert
     {
-        $alert = $this->openAlerts[$rule][$connection->getKey()] ?? null;
-        if (null === $alert || false === $alert->isOpen()) {
-            return null;
-        }
-
-        return $alert;
+        return $this->openAlerts[$rule][$connection->getKey()] ?? null;
     }
 
     public function addOpenAlert(AbstractApiAlert $alert): void

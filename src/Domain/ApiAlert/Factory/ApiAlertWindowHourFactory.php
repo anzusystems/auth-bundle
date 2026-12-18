@@ -13,8 +13,6 @@ use LogicException;
 
 final readonly class ApiAlertWindowHourFactory
 {
-    private const string CONTEXT_ID_SEPARATOR = ',';
-
     public function __construct(
         private UserAgentFamilyResolver $userAgentFamilyResolver,
     ) {
@@ -153,8 +151,6 @@ final readonly class ApiAlertWindowHourFactory
     }
 
     /**
-     * The admin filters the calls of an alert by context IDs joined with a comma, so an ID with a comma is left out.
-     *
      * @param list<ApiLogHourlyGroup> $groups
      *
      * @return list<string>
@@ -163,9 +159,6 @@ final readonly class ApiAlertWindowHourFactory
     {
         $contextIds = array_merge(...array_map(static fn (ApiLogHourlyGroup $group): array => $group->contextIds, $groups));
 
-        return array_filter(
-            array_unique($contextIds),
-            static fn (string $contextId): bool => false === str_contains($contextId, self::CONTEXT_ID_SEPARATOR),
-        ) |> array_values(...);
+        return array_unique($contextIds) |> array_values(...);
     }
 }

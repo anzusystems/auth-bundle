@@ -98,6 +98,10 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             'query' => ['credentialName' => self::BETA_NAME, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_THIRD],
         ];
+        yield 'credential name in another letter case' => [
+            'query' => ['credentialName' => strtolower(self::BETA_NAME), ...self::ORDER_BY_ID],
+            'expectedAlerts' => [],
+        ];
         yield 'user' => [
             'query' => ['userId' => (string) UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_THIRD, self::ALERT_FOURTH],
@@ -205,7 +209,10 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             filter: new ApiAlertMyFilterDto(),
         );
 
-        self::assertSame(array_slice($visibleIds, 0, AbstractApiAlert::OWNER_LIST_LIMIT), CollectionHelper::traversableToIds(new ArrayCollection($list->getData())));
+        self::assertSame(
+            array_slice(array: $visibleIds, offset: 0, length: AbstractApiAlert::OWNER_LIST_LIMIT),
+            CollectionHelper::traversableToIds(new ArrayCollection($list->getData())),
+        );
         self::assertSame(AbstractApiAlert::OWNER_LIST_LIMIT, $list->getTotalCount());
         self::assertSame([$otherVisibleId], CollectionHelper::traversableToIds(new ArrayCollection($otherList->getData())));
     }

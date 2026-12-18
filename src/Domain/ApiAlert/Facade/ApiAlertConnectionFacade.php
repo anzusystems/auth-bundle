@@ -59,11 +59,7 @@ final readonly class ApiAlertConnectionFacade
 
     public function recordRevocation(AbstractPersonalAccessToken|AbstractMcpOAuthGrant $credential, McpConnectionRevocationCause $cause): void
     {
-        $this->connectionEventFacade->recordRevoked(
-            connection: $credential->getMcpConnection(),
-            userId: (int) $credential->getUser()->getId(),
-            cause: $cause,
-        );
+        $this->connectionEventFacade->recordRevoked($credential, $cause);
     }
 
     private function storePersonalAccessTokenRevocation(McpConnection $connection): ?AbstractPersonalAccessToken

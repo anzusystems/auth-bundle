@@ -21,6 +21,7 @@ use AnzuSystems\AuthBundle\Tests\Data\HttpClient\GithubSecretScanningMockClientC
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
+use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
@@ -72,8 +73,6 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         self::IGNORED_REVOKED_GRANT,
         self::IGNORED_ACCESS_LEGACY,
     ];
-    private const string SECRET_PATTERN = '~[0-9a-f]{64}\z~';
-    private const int SECRET_LENGTH = 64;
     private const string ROTATED_LONG_AGO = '-6 minutes';
 
     #[DataProvider('currentTokenDataProvider')]
@@ -87,7 +86,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
             'url' => self::URL,
         ]);
 
-        $this->assertJsonBody(Response::HTTP_ACCEPTED, '{}', $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_ACCEPTED, expectedBody: '{}', response: $response);
         $this->assertRevokedBy(connection: $connection, userId: $ownerId);
         $expectedLeak = [
             'origin' => McpLeakedTokenOrigin::Public->value,
@@ -131,7 +130,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         $response = $this->report(['token' => $token]);
 
-        $this->assertJsonBody(Response::HTTP_ACCEPTED, '{}', $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_ACCEPTED, expectedBody: '{}', response: $response);
         self::assertSame([], $this->getLeakRecords());
         self::assertSame([], $this->findAlertsOfRevocation($connection));
         self::assertEquals($revokedAt, $this->findRevokedAt($connection));
@@ -158,7 +157,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     {
         $response = $this->sendReport(uri: self::REPORT_URI, content: $content);
 
-        $this->assertJsonBody(Response::HTTP_BAD_REQUEST, self::INVALID_REQUEST_BODY, $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_BAD_REQUEST, expectedBody: self::INVALID_REQUEST_BODY, response: $response);
     }
 
     /**
@@ -184,7 +183,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         $response = $this->sendReport(uri: self::REPORT_URI, content: $content);
 
-        $this->assertJsonBody(Response::HTTP_ACCEPTED, '{}', $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_ACCEPTED, expectedBody: '{}', response: $response);
         self::assertNotNull($this->getStoredToken((int) $result->personalAccessToken->getId())->getRevokedAt());
     }
 
@@ -228,10 +227,11 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     }
 
     #[DataProvider('tokenInTextsDataProvider')]
-    public function testSourceAndUrlWithTheTokenAreNotStored(bool $isPercentEncoded): void
+    public function testSourceAndUrlWithATokenAreNotStored(bool $isPercentEncoded, bool $isReportedToken): void
     {
         $result = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
-        $text = $isPercentEncoded ? '%' . implode('%', str_split(bin2hex($result->token), 2)) : $result->token;
+        $token = $isReportedToken ? $result->token : $this->createToken(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID)->token;
+        $text = $isPercentEncoded ? '%' . implode('%', str_split(bin2hex($token), 2)) : $token;
 
         $this->report(['token' => $result->token, 'source' => 'paste ' . $text, 'url' => self::URL . '?token=' . $text]);
 
@@ -245,12 +245,14 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     }
 
     /**
-     * @return iterable<string, array{isPercentEncoded: bool}>
+     * @return iterable<string, array{isPercentEncoded: bool, isReportedToken: bool}>
      */
     public static function tokenInTextsDataProvider(): iterable
     {
-        yield 'plain token' => ['isPercentEncoded' => false];
-        yield 'percent-encoded token' => ['isPercentEncoded' => true];
+        yield 'plain token' => ['isPercentEncoded' => false, 'isReportedToken' => true];
+        yield 'percent-encoded token' => ['isPercentEncoded' => true, 'isReportedToken' => true];
+        yield 'another plain token' => ['isPercentEncoded' => false, 'isReportedToken' => false];
+        yield 'another percent-encoded token' => ['isPercentEncoded' => true, 'isReportedToken' => false];
     }
 
     public function testRateLimit(): void
@@ -287,7 +289,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         $response = $this->sendGithubReport($content);
 
-        $this->assertJsonBody(Response::HTTP_OK, '[]', $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_OK, expectedBody: '[]', response: $response);
         self::assertSame(
             [
                 ['origin' => McpLeakedTokenOrigin::Github->value, 'source' => 'commit', 'url' => self::URL, 'tokenKind' => McpTokenKind::PersonalAccessToken->value],
@@ -314,7 +316,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         $response = $this->sendReport(uri: self::GITHUB_REPORT_URI, content: $content, headers: $headers);
 
-        $this->assertJsonBody(Response::HTTP_UNAUTHORIZED, '{}', $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_UNAUTHORIZED, expectedBody: '{}', response: $response);
         self::assertNull($this->getStoredToken((int) $result->personalAccessToken->getId())->getRevokedAt());
     }
 
@@ -366,13 +368,13 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         $response = $this->sendGithubReport(content: '[]', keyIdentifier: GithubSecretScanningMockClientCallback::ROTATED_KEY_IDENTIFIER);
 
-        $this->assertJsonBody(Response::HTTP_UNAUTHORIZED, '{}', $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_UNAUTHORIZED, expectedBody: '{}', response: $response);
         self::assertSame(1, $this->getGithubCallback()->countRequests());
 
         $this->shiftKeysFetchedAt();
         $response = $this->sendGithubReport(content: '[]', keyIdentifier: GithubSecretScanningMockClientCallback::ROTATED_KEY_IDENTIFIER);
 
-        $this->assertJsonBody(Response::HTTP_OK, '[]', $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_OK, expectedBody: '[]', response: $response);
         self::assertSame(2, $this->getGithubCallback()->countRequests());
     }
 
@@ -383,8 +385,8 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $first = $this->sendGithubReport('[]');
         $second = $this->sendGithubReport('[]');
 
-        $this->assertJsonBody(Response::HTTP_SERVICE_UNAVAILABLE, '{}', $first);
-        $this->assertJsonBody(Response::HTTP_SERVICE_UNAVAILABLE, '{}', $second);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_SERVICE_UNAVAILABLE, expectedBody: '{}', response: $first);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_SERVICE_UNAVAILABLE, expectedBody: '{}', response: $second);
         self::assertSame(1, $this->getGithubCallback()->countRequests());
     }
 
@@ -392,14 +394,14 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     {
         $response = $this->sendGithubReport('{"token":"example"}');
 
-        $this->assertJsonBody(Response::HTTP_BAD_REQUEST, self::INVALID_REQUEST_BODY, $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_BAD_REQUEST, expectedBody: self::INVALID_REQUEST_BODY, response: $response);
     }
 
     public function testGithubBodyOverTheLimit(): void
     {
         $response = $this->sendGithubReport(self::padJson('[]', McpLeakedTokenReport::GITHUB_CONTENT_MAX_BYTES + 1));
 
-        $this->assertJsonBody(Response::HTTP_BAD_REQUEST, self::INVALID_REQUEST_BODY, $response);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_BAD_REQUEST, expectedBody: self::INVALID_REQUEST_BODY, response: $response);
         self::assertSame(0, $this->getGithubCallback()->countRequests());
     }
 
@@ -449,7 +451,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
         $connection = $this->getStoredGrant($grantId)->getMcpConnection();
         if (self::TOKEN_ACCESS_EXPIRED === $tokenSetup) {
-            $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => new DateTimeImmutable('-1 hour')]);
+            $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
         }
         if (self::TOKEN_REFRESH_LEGACY === $tokenSetup) {
             return [$this->createLegacyTokens($grantId)->refreshToken, $connection];
@@ -476,7 +478,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
                 return [$tokens->refreshToken, $grant->getMcpConnection()];
             }
             if (self::IGNORED_REVOKED_GRANT === $tokenSetup) {
-                $this->stampGrant((int) $grant->getId(), [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable('-1 hour')]);
+                $this->stampGrant((int) $grant->getId(), [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
 
                 return [$tokens->accessToken, $grant->getMcpConnection()];
             }
@@ -489,18 +491,26 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $result = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
         $connection = $result->personalAccessToken->getMcpConnection();
         if (self::IGNORED_UNKNOWN_SELECTOR === $tokenSetup) {
-            return [sprintf('%s%s_%s', AbstractPersonalAccessToken::TOKEN_PREFIX, bin2hex(random_bytes(8)), bin2hex(random_bytes(32))), $connection];
+            return [
+                sprintf(
+                    '%s%s_%s',
+                    AbstractPersonalAccessToken::TOKEN_PREFIX,
+                    McpOAuthTestConfiguration::UNKNOWN_SELECTOR,
+                    McpOAuthTestConfiguration::UNKNOWN_SECRET,
+                ),
+                $connection,
+            ];
         }
         if (self::IGNORED_REVOKED === $tokenSetup) {
-            $result->personalAccessToken->setRevokedAt(new DateTimeImmutable('-1 hour'));
+            $result->personalAccessToken->setRevokedAt(new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO));
             $this->getEntityManager()->flush();
         }
         if (self::IGNORED_EXPIRED === $tokenSetup) {
             $this->getEntityManager()->getConnection()->update(
                 table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
-                data: ['expires_at' => new DateTimeImmutable('-1 hour')],
+                data: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
                 criteria: ['id' => $connection->id],
-                types: ['expires_at' => Types::DATETIME_IMMUTABLE],
+                types: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT => Types::DATETIME_IMMUTABLE],
             );
         }
         if (self::IGNORED_WRONG_SECRET === $tokenSetup) {
@@ -512,7 +522,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
     private function replaceSecret(string $token): string
     {
-        return (string) preg_replace(pattern: self::SECRET_PATTERN, replacement: str_repeat('0', self::SECRET_LENGTH), subject: $token);
+        return substr(string: $token, offset: 0, length: -McpTokenUtil::SECRET_LENGTH) . McpOAuthTestConfiguration::UNKNOWN_SECRET;
     }
 
     private function findRevokedAt(?McpConnection $connection): ?DateTimeImmutable
@@ -626,11 +636,6 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
             (string) $this->getGithubCallback()->getRecordAtLastRequest(),
             GithubSecretScanningKeysRecordDto::class,
         );
-    }
-
-    private static function createServerKey(string $header): string
-    {
-        return 'HTTP_' . strtoupper(str_replace(search: '-', replace: '_', subject: $header));
     }
 
     private static function padJson(string $json, int $bytes): string

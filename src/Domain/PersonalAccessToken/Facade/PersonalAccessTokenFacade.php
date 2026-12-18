@@ -109,11 +109,7 @@ final readonly class PersonalAccessTokenFacade
         if ($personalAccessToken->isRevoked() || false === $this->manager->revoke($personalAccessToken)) {
             return $personalAccessToken;
         }
-        $this->connectionEventFacade->recordRevoked(
-            connection: $personalAccessToken->getMcpConnection(),
-            userId: (int) $personalAccessToken->getUser()->getId(),
-            cause: $cause,
-        );
+        $this->connectionEventFacade->recordRevoked($personalAccessToken, $cause);
 
         return $personalAccessToken;
     }

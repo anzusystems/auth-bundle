@@ -37,7 +37,12 @@ final readonly class ApiAlertComparison
         int|float $threshold,
         int|float|null $baseline = null,
     ): self {
-        return new self(metric: (string) $metric->value, observed: $observed, baseline: $baseline, threshold: $threshold);
+        return new self(
+            metric: (string) $metric->value,
+            observed: is_array($observed) ? self::toTexts($observed) : $observed,
+            baseline: $baseline,
+            threshold: $threshold,
+        );
     }
 
     /**

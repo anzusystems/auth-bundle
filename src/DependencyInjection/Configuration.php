@@ -79,7 +79,7 @@ final class Configuration implements ConfigurationInterface
                 ->end()
                 ->scalarNode('history_cache_pool')
                     ->defaultNull()
-                    ->info('Cache pool that keeps the connection history before the detection window for one hour, shared by the runs of the command.')
+                    ->info('Cache pool that keeps the connection history before the detection window for one hour, shared by the runs of the command. It stores PHP objects, so it must be empty after every release, e.g. a pool with a prefix per release.')
                 ->end()
             ->end()
             ->validate()

@@ -80,7 +80,8 @@ abstract class AbstractApiAlert implements IdentifiableInterface, TimeTrackingIn
     #[Serialize]
     protected int $credentialId = 0;
 
-    #[ORM\Column(type: Types::STRING, length: self::CREDENTIAL_NAME_MAX_LENGTH)]
+    // Names that differ only in letter case or accents are different clients, as in PHP and in the API log.
+    #[ORM\Column(type: Types::STRING, length: self::CREDENTIAL_NAME_MAX_LENGTH, options: ['collation' => 'utf8mb4_bin'])]
     #[Serialize]
     protected string $credentialName = '';
 

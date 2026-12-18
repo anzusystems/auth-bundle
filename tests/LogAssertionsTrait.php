@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests;
 
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Messenger\Message\ApiLogMessage;
 use AnzuSystems\CommonBundle\Messenger\Message\AuditLogMessage;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use LogicException;
 use Monolog\Formatter\NormalizerFormatter;
@@ -127,6 +129,34 @@ trait LogAssertionsTrait
         }
 
         return $records;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    protected function getRevocationRecords(): array
+    {
+        return array_filter(
+            $this->getSentApiLogRecords(ApiLogEvent::Connection),
+            static fn (array $record): bool => ApiLogConnectionOperation::Created->value !== $record[ApiLog::FIELD_OPERATION],
+        ) |> array_values(...);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function createAuthFailureRecord(
+        McpTokenFailureReason $reason,
+        ?McpTokenKind $kind,
+        ?McpConnection $connection,
+        ?int $userId,
+    ): array {
+        return [
+            ApiLog::FIELD_FAILURE_REASON => $reason->value,
+            ApiLog::FIELD_TOKEN_KIND => $kind?->value,
+            ApiLog::FIELD_CREDENTIAL => null === $connection ? null : $this->createCredentialRecord($connection),
+            ApiLog::FIELD_USER_ID => $userId,
+        ];
     }
 
     /**

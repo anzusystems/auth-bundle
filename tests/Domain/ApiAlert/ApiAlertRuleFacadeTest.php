@@ -61,8 +61,8 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             connection: $connection,
             status: ApiAlertStatus::Resolved,
             resolution: ApiAlertResolution::Ok,
-            lastSeenAt: $now->modify(sprintf('-%d days', 31)),
-            resolvedAt: $now->modify(sprintf('-%d days', 31)),
+            lastSeenAt: $now->modify(sprintf('-%d days', AbstractApiAlert::RULE_COUNTS_DAYS + 1)),
+            resolvedAt: $now->modify(sprintf('-%d days', AbstractApiAlert::RULE_COUNTS_DAYS + 1)),
         );
 
         $list = $this->getFacade()->listRules(ApiLogChannel::Mcp);

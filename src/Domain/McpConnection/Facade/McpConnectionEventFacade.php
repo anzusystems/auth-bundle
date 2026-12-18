@@ -7,6 +7,8 @@ namespace AnzuSystems\AuthBundle\Domain\McpConnection\Facade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
@@ -28,11 +30,12 @@ final readonly class McpConnectionEventFacade
         );
     }
 
-    public function recordRevoked(McpConnection $connection, int $userId, McpConnectionRevocationCause $cause): void
+    public function recordRevoked(AbstractPersonalAccessToken|AbstractMcpOAuthGrant $credential, McpConnectionRevocationCause $cause): void
     {
+        $connection = $credential->getMcpConnection();
         $this->apiLogCollector->recordConnectionEvent(
             connection: $connection,
-            userId: $userId,
+            userId: (int) $credential->getUser()->getId(),
             operation: $cause->operation,
             params: $cause->toApiLogParams(),
         );

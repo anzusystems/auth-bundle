@@ -276,6 +276,9 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
             ?? throw new LogicException(sprintf('API alert rule "%s" returned a finding without a window hour.', $code));
         $found = $this->alertFactory->createFromWindowFinding(channel: $channel, detected: $detected, hour: $hour);
         $openAlert = $batch->findOpenAlert($code, $connection);
+        if ($openAlert instanceof AbstractApiAlert && $this->isResolvedMeanwhile($openAlert)) {
+            return;
+        }
         $wasHigh = $openAlert?->getSeverity()->is(ApiAlertSeverity::High) ?? false;
         $alert = $openAlert instanceof AbstractApiAlert
             ? $this->updateAlert(alert: $openAlert, found: $found)
@@ -299,12 +302,24 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         }
     }
 
-    private function createAlert(AbstractApiAlert $alert, ApiAlertDetectionBatch $batch): AbstractApiAlert
+    /**
+     * Null for a connection revoked just before the alert was stored: that revocation may have missed the alert, so it is
+     * closed here.
+     */
+    private function createAlert(AbstractApiAlert $alert, ApiAlertDetectionBatch $batch): ?AbstractApiAlert
     {
         $this->alertManager->create($alert);
         $batch->addOpenAlert($alert);
+        $connection = $alert->getMcpConnection();
+        if (false === $this->isRevokedMeanwhile($connection)) {
+            return $alert;
+        }
+        $batch->markDisconnected($connection);
+        if (false === $this->isResolvedMeanwhile($alert)) {
+            $this->alertManager->resolve(alert: $alert, resolution: ApiAlertResolution::Disconnected, by: null);
+        }
 
-        return $alert;
+        return null;
     }
 
     /**
@@ -326,7 +341,8 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     }
 
     /**
-     * False when the revocation failed; the alert then stays open.
+     * False when the revocation failed; the alert then stays open. The alerts of a connection someone else revoked
+     * meanwhile are closed by that revocation, which knows its reason and user.
      */
     private function disconnect(AbstractApiAlert $alert, ApiAlertDetectedFinding $detected, ApiAlertDetectionBatch $batch): bool
     {
@@ -349,7 +365,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         }
         if ($this->isRevokedMeanwhile($connection)) {
             $batch->markDisconnected($connection);
-            $this->alertManager->resolveAllOpenByConnection(connection: $connection, resolution: ApiAlertResolution::Disconnected, by: null);
 
             return true;
         }
@@ -364,6 +379,13 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     private function isRevokedMeanwhile(McpConnection $connection): bool
     {
         return $this->connectionResolver->resolveConnection($connection)->revoked ?? false;
+    }
+
+    private function isResolvedMeanwhile(AbstractApiAlert $alert): bool
+    {
+        $this->alertManager->getEntityManager()->refresh($alert);
+
+        return false === $alert->isOpen();
     }
 
     private function logAutoDisconnectFailed(AbstractApiAlert $alert, ?Throwable $exception): void

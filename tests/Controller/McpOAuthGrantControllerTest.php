@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Tests\Controller;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Security\McpPermission;
@@ -40,7 +41,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     private const string UPDATE_TOOLS_URI_FORMAT = self::URI . '/%d/tools';
     private const int UNKNOWN_GRANT_ID = 999_999;
     private const string UNKNOWN_TOOL = 'example_unknown';
-    private const string PARAM_BY_USER_ID = 'byUserId';
 
     public function testGetListReturnsOwnActiveGrants(): void
     {
@@ -510,7 +510,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     {
         $connection = $this->getStoredGrant($grantId)->getMcpConnection();
         self::assertSame(
-            [[ApiLogConnectionOperation::Revoked->value, [self::PARAM_BY_USER_ID => $userId], $this->createCredentialRecord($connection)]],
+            [[ApiLogConnectionOperation::Revoked->value, [McpConnectionRevocationCause::PARAM_BY_USER_ID => $userId], $this->createCredentialRecord($connection)]],
             array_map(
                 static fn (array $record): array => [$record[ApiLog::FIELD_OPERATION], $record[ApiLog::FIELD_PARAMS], $record[ApiLog::FIELD_CREDENTIAL]],
                 $this->getSentApiLogRecords(ApiLogEvent::Connection),

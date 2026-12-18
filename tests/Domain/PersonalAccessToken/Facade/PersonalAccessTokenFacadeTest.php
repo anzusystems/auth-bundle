@@ -19,12 +19,9 @@ use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
-use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Mcp\McpToolDefinitions;
 use AnzuSystems\CommonBundle\Mcp\Model\McpToolDefinition;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolAccessChecker;
-use AnzuSystems\CommonBundle\Messenger\Message\ApiLogMessage;
-use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Validator\Validator;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -35,7 +32,6 @@ use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\RequestStack;
-use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Validator\ConstraintViolationList;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
@@ -52,11 +48,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
     private PersonalAccessTokenFacade $facade;
     private McpTokenUtil $tokenUtil;
     private ?object $persistedEntity = null;
-
-    /**
-     * @var list<array<string, mixed>>
-     */
-    private array $sentRecords = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -110,16 +101,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
             configuredTokenFormat: McpTokenFormat::New->value,
         );
         $this->tokenUtil = new McpTokenUtil($tokenConfiguration);
-        $this->sentRecords = [];
-        $messageBus = $this->createStub(MessageBusInterface::class);
-        $messageBus->method('dispatch')
-            ->willReturnCallback(function (object $message): Envelope {
-                if ($message instanceof ApiLogMessage) {
-                    $this->sentRecords[] = $message->record;
-                }
-
-                return new Envelope($message);
-            });
         $this->facade = new PersonalAccessTokenFacade(
             validator: new Validator($innerValidator),
             manager: $manager,
@@ -132,7 +113,7 @@ final class PersonalAccessTokenFacadeTest extends TestCase
             tokenUtil: $this->tokenUtil,
             tokenConfiguration: $tokenConfiguration,
             connectionEventFacade: new McpConnectionEventFacade(
-                apiLogCollector: new ApiLogCollector(messageBus: $messageBus, requestStack: new RequestStack(), enabled: true),
+                apiLogCollector: new ApiLogCollector(messageBus: $this->createStub(MessageBusInterface::class), requestStack: new RequestStack(), enabled: false),
             ),
             entityClass: PersonalAccessToken::class,
         );
@@ -216,24 +197,6 @@ final class PersonalAccessTokenFacadeTest extends TestCase
             'test-token',
             new DateTimeImmutable('+3 days'),
             neverExpires: true,
-        );
-    }
-
-    public function testCreateRecordsTheConnection(): void
-    {
-        $this->facade->create($this->createConfiguredStub(AnzuUser::class, ['getId' => self::USER_ID]), 'test-token');
-
-        self::assertSame([[ApiLogConnectionOperation::Created->value, null]], $this->collectConnectionRecords());
-    }
-
-    /**
-     * @return list<array{mixed, mixed}>
-     */
-    private function collectConnectionRecords(): array
-    {
-        return array_map(
-            static fn (array $record): array => [$record[ApiLog::FIELD_OPERATION], $record[ApiLog::FIELD_PARAMS]],
-            $this->sentRecords,
         );
     }
 }

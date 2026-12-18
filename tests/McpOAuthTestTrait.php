@@ -361,6 +361,11 @@ trait McpOAuthTestTrait
         self::fail('The Redis connection to a closed port succeeded.');
     }
 
+    protected static function createServerKey(string $header): string
+    {
+        return 'HTTP_' . strtoupper(str_replace(search: '-', replace: '_', subject: $header));
+    }
+
     protected function getClientMetadataCallback(): McpOAuthClientMetadataMockClientCallback
     {
         return self::getContainer()->get(McpOAuthClientMetadataMockClientCallback::class);

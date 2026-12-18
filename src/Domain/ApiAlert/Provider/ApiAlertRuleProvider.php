@@ -54,12 +54,7 @@ final readonly class ApiAlertRuleProvider
         if (null === $locator) {
             return [];
         }
-        $rules = [];
-        foreach (array_keys($locator->getProvidedServices()) as $code) {
-            if ($locator->has($code)) {
-                $rules[] = $locator->get($code);
-            }
-        }
+        $rules = [...$locator];
         usort($rules, static fn (ApiAlertRuleInterface $first, ApiAlertRuleInterface $second): int => strcmp($first::getCode(), $second::getCode()));
 
         return $rules;

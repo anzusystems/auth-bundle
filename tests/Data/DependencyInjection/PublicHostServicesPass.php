@@ -11,8 +11,8 @@ use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
- * A host calls these services from its own controllers. The test app has none, so without this the container removes
- * them as unused before a test can get them.
+ * The test app has no controller that uses these services, so without this the container removes or inlines them before
+ * a test can get them.
  */
 final class PublicHostServicesPass implements CompilerPassInterface
 {

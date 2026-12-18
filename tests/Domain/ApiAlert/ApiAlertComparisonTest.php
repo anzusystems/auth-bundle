@@ -48,6 +48,19 @@ final class ApiAlertComparisonTest extends TestCase
             'comparison' => ApiAlertComparison::createThreshold(metric: TestApiAlertMetric::NewCountries, observed: ['SK', null], threshold: 2),
             'expected' => ['metric' => 'newCountries', 'observed' => ['SK', null], 'baseline' => null, 'threshold' => 2],
         ];
+        yield 'threshold of a list over the limit' => [
+            'comparison' => ApiAlertComparison::createThreshold(
+                metric: TestApiAlertMetric::NewCountries,
+                observed: array_map(strval(...), range(1, ApiAlertEvidence::COMPARISON_VALUES_LIMIT + 1)),
+                threshold: 2,
+            ),
+            'expected' => [
+                'metric' => 'newCountries',
+                'observed' => ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+                'baseline' => null,
+                'threshold' => 2,
+            ],
+        ];
         yield 'new texts' => [
             'comparison' => ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: ['SK', null], known: ['CZ']),
             'expected' => ['metric' => 'newCountries', 'observed' => ['SK', null], 'baseline' => ['CZ'], 'threshold' => null],

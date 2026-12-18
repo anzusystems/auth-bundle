@@ -9,6 +9,8 @@ use AnzuSystems\Contracts\Entity\AnzuUser;
 
 final readonly class McpConnectionRevocationCause
 {
+    public const string PARAM_BY_USER_ID = 'byUserId';
+
     private function __construct(
         public ApiLogConnectionOperation $operation,
         public ?int $byUserId = null,
@@ -56,7 +58,7 @@ final readonly class McpConnectionRevocationCause
             ];
         }
         if ($this->operation->is(ApiLogConnectionOperation::Revoked)) {
-            return ['byUserId' => $this->byUserId];
+            return [self::PARAM_BY_USER_ID => $this->byUserId];
         }
 
         return null;

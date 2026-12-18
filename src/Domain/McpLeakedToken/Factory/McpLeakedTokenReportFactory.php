@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Domain\McpLeakedToken\Factory;
 
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Exception\McpLeakedTokenRequestException;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Model\McpLeakedTokenReport;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use JsonException;
 
@@ -82,23 +83,18 @@ final readonly class McpLeakedTokenReportFactory
             token: $token,
             source: $this->createText(
                 value: $item[McpLeakedTokenReport::FIELD_SOURCE] ?? null,
-                token: $token,
                 maxLength: McpLeakedTokenReport::SOURCE_MAX_LENGTH,
             ),
-            url: $this->createUrl(value: $item[McpLeakedTokenReport::FIELD_URL] ?? null, token: $token),
+            url: $this->createUrl($item[McpLeakedTokenReport::FIELD_URL] ?? null),
         );
     }
 
     /**
-     * Null also for a text with the reported token: the source and the URL go to the logs and to the evidence of an alert.
+     * Null also for a text with any token of this bundle: the source and the URL go to the logs and to the evidence of an alert.
      */
-    private function createText(mixed $value, string $token, int $maxLength): ?string
+    private function createText(mixed $value, int $maxLength): ?string
     {
-        if (false === is_string($value)
-            || StringHelper::isEmpty($value)
-            || str_contains($value, $token)
-            || str_contains(rawurldecode($value), $token)
-        ) {
+        if (false === is_string($value) || StringHelper::isEmpty($value) || $this->containsToken($value)) {
             return null;
         }
 
@@ -108,9 +104,9 @@ final readonly class McpLeakedTokenReportFactory
     /**
      * The URL is shown as a link, so only a web address is kept.
      */
-    private function createUrl(mixed $value, string $token): ?string
+    private function createUrl(mixed $value): ?string
     {
-        $url = $this->createText(value: $value, token: $token, maxLength: McpLeakedTokenReport::URL_MAX_LENGTH);
+        $url = $this->createText($value, McpLeakedTokenReport::URL_MAX_LENGTH);
         if (null === $url) {
             return null;
         }
@@ -120,5 +116,15 @@ final readonly class McpLeakedTokenReportFactory
         }
 
         return $url;
+    }
+
+    private function containsToken(string $text): bool
+    {
+        $decodedText = rawurldecode($text);
+
+        return array_any(
+            McpTokenKind::cases(),
+            static fn (McpTokenKind $kind): bool => str_contains($decodedText, $kind->getPrefix()),
+        );
     }
 }

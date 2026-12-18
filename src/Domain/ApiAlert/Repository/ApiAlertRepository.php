@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Repository;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertMutedRule;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOpenCounts;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertRuleCountsDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertOrder;
@@ -157,17 +158,16 @@ final class ApiAlertRepository extends AbstractAnzuRepository
     /**
      * @param list<McpConnection> $connections
      *
-     * @return list<array{rule: string, credentialType: McpAuthMethod, credentialId: int}>
+     * @return Collection<int, ApiAlertMutedRule>
      */
-    public function findMutedRulesByConnections(array $connections, DateTimeImmutable $since): array
+    public function findAllMutedRulesByConnections(array $connections, DateTimeImmutable $since): Collection
     {
         if (empty($connections)) {
-            return [];
+            return new ArrayCollection();
         }
         $queryBuilder = $this->createQueryBuilder(self::ALIAS)
-            ->select('DISTINCT apiAlert.rule AS rule')
-            ->addSelect('apiAlert.credentialType AS credentialType')
-            ->addSelect('apiAlert.credentialId AS credentialId')
+            ->select(sprintf('NEW %s(apiAlert.rule, apiAlert.credentialType, apiAlert.credentialId)', ApiAlertMutedRule::class))
+            ->distinct()
             ->where('apiAlert.status = :status')
             ->andWhere('apiAlert.resolution = :resolution')
             ->andWhere('apiAlert.resolvedAt >= :since')
@@ -176,15 +176,10 @@ final class ApiAlertRepository extends AbstractAnzuRepository
             ->setParameter('since', $since)
         ;
 
-        return array_map(
-            static fn (array $row): array => [
-                'rule' => (string) $row['rule'],
-                'credentialType' => $row['credentialType'],
-                'credentialId' => (int) $row['credentialId'],
-            ],
+        return new ArrayCollection(
             $this->addConnectionsCondition(queryBuilder: $queryBuilder, connections: $connections)
                 ->getQuery()
-                ->getArrayResult(),
+                ->getResult()
         );
     }
 

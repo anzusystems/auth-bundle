@@ -744,23 +744,20 @@ final class CallVolumeRule implements ApiAlertWindowRuleInterface
         );
     }
 
-    public function evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): iterable
+    public function evaluate(ApiAlertConnectionActivity $activity, ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): iterable
     {
         $minCalls = $config->getParam(CallVolumeParam::MinCalls);
         $highFromCalls = $config->getParam(CallVolumeParam::HighFromCalls);
-        foreach ($context->connections as $activity) {
-            foreach ($activity->windowHours as $hour) {
-                if ($hour->calls < $minCalls) {
-                    continue;
-                }
-
-                yield ApiAlertFinding::createForHour(
-                    activity: $activity,
-                    hour: $hour,
-                    comparisons: [ApiAlertComparison::createThreshold(metric: CallVolumeMetric::CallsPerHour, observed: $hour->calls, threshold: $minCalls)],
-                    raisedSeverity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : null,
-                );
+        foreach ($activity->windowHours as $hour) {
+            if ($hour->calls < $minCalls) {
+                continue;
             }
+
+            yield ApiAlertFinding::createForHour(
+                hour: $hour,
+                comparisons: [ApiAlertComparison::createThreshold(metric: CallVolumeMetric::CallsPerHour, observed: $hour->calls, threshold: $minCalls)],
+                raisedSeverity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : null,
+            );
         }
     }
 }
@@ -800,11 +797,12 @@ attribute is `AnzuSystems\AuthBundle\Attributes\AsApiAlertRule`.
 
 ### Findings and comparisons
 
-A window rule creates a finding with `ApiAlertFinding::createForHour(ApiAlertConnectionActivity $activity,
-ApiAlertWindowHour $hour, list<ApiAlertComparison> $comparisons, ?ApiAlertSeverity $raisedSeverity = null)`. The alert
-gets the base severity of the rule definition; a rule passes `$raisedSeverity` only when the finding is more serious.
-The finding of a revocation rule comes from the engine (`ApiAlertFinding::createFromRevocation($revocation, $metric)`):
-no window hour and one comparison whose metric is the code of the rule and which observed 1 against a threshold of 1.
+The engine calls `evaluate()` of a window rule once per connection and skips a connection the rule is muted for. The
+rule returns at most one finding per window hour, created with `ApiAlertFinding::createForHour(ApiAlertWindowHour $hour,
+list<ApiAlertComparison> $comparisons, ?ApiAlertSeverity $raisedSeverity = null)`. The alert gets the base severity of
+the rule definition; a rule passes `$raisedSeverity` only when the finding is more serious. The finding of a revocation
+rule comes from the engine (`ApiAlertFinding::createForRevocation($metric)`): no window hour and one comparison whose
+metric is the code of the rule and which observed 1 against a threshold of 1.
 
 An `ApiAlertComparison` holds what the rule measured. Its metric is a case of a string-backed enum of the host, and the
 evidence stores the value of the case:

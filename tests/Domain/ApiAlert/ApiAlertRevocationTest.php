@@ -162,16 +162,10 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         ];
     }
 
-    public function testFindingFromRevocation(): void
+    public function testFindingForRevocation(): void
     {
-        $revocation = new McpConnectionRevocation(
-            connection: $this->createGrant()->getMcpConnection(),
-            cause: McpConnectionRevocationCause::createLeak(new McpTokenLeak(origin: McpLeakedTokenOrigin::Github, tokenKind: McpTokenKind::AccessToken)),
-        );
+        $finding = ApiAlertFinding::createForRevocation(TestLeakRevocationRule::CODE);
 
-        $finding = ApiAlertFinding::createFromRevocation(revocation: $revocation, metric: TestLeakRevocationRule::CODE);
-
-        self::assertSame($revocation->connection, $finding->connection);
         self::assertNull($finding->severity);
         self::assertNull($finding->windowHour);
         self::assertSame(

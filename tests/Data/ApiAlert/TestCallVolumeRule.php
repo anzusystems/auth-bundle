@@ -9,6 +9,7 @@ use AnzuSystems\AuthBundle\Contracts\ApiAlertWindowRuleInterface;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertComparison;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
@@ -27,10 +28,9 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
     public const string CODE = 'TEST_CALLS';
     public const string HISTORY_OPERATION = 'example_read';
 
-    private ?McpConnection $foreignConnection = null;
     private ?McpConnection $removedConnection = null;
     private ?McpConnection $revokedConnection = null;
-    private ?McpConnection $hourlessConnection = null;
+    private bool $hourlessFindingAdded = false;
 
     public function __construct(
         private readonly Connection $connection,
@@ -53,8 +53,11 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         );
     }
 
-    public function evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): iterable
-    {
+    public function evaluate(
+        ApiAlertConnectionActivity $activity,
+        ApiAlertDetectionContext $context,
+        ApiAlertRuleConfig $config,
+    ): iterable {
         if ($this->removedConnection instanceof McpConnection) {
             $this->connection->delete(McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE, ['id' => $this->removedConnection->id]);
             $this->removedConnection = null;
@@ -68,33 +71,22 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
             );
             $this->revokedConnection = null;
         }
-        if ($this->hourlessConnection instanceof McpConnection) {
-            yield new ApiAlertFinding(connection: $this->hourlessConnection, windowHour: null, comparisons: []);
+        if ($this->hourlessFindingAdded) {
+            yield new ApiAlertFinding(windowHour: null, comparisons: []);
         }
         $minCalls = $config->getParam(TestCallVolumeParam::MinCalls);
         $highFromCalls = $config->getParam(TestCallVolumeParam::HighFromCalls);
-        foreach ($context->connections as $activity) {
-            foreach ($activity->windowHours as $hour) {
-                if ($hour->calls < $minCalls) {
-                    continue;
-                }
-
-                yield ApiAlertFinding::createForHour(
-                    activity: $activity,
-                    hour: $hour,
-                    comparisons: [ApiAlertComparison::createThreshold(metric: TestApiAlertMetric::CallsPerHour, observed: $hour->calls, threshold: $minCalls)],
-                    raisedSeverity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : null,
-                );
+        foreach ($activity->windowHours as $hour) {
+            if ($hour->calls < $minCalls) {
+                continue;
             }
-        }
-        if ($this->foreignConnection instanceof McpConnection) {
-            yield new ApiAlertFinding(connection: $this->foreignConnection, windowHour: null, comparisons: []);
-        }
-    }
 
-    public function addForeignFinding(McpConnection $connection): void
-    {
-        $this->foreignConnection = $connection;
+            yield ApiAlertFinding::createForHour(
+                hour: $hour,
+                comparisons: [ApiAlertComparison::createThreshold(metric: TestApiAlertMetric::CallsPerHour, observed: $hour->calls, threshold: $minCalls)],
+                raisedSeverity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : null,
+            );
+        }
     }
 
     public function removeConnectionOnEvaluate(McpConnection $connection): void
@@ -107,16 +99,15 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         $this->revokedConnection = $connection;
     }
 
-    public function addFindingWithoutHour(McpConnection $connection): void
+    public function addFindingWithoutHour(): void
     {
-        $this->hourlessConnection = $connection;
+        $this->hourlessFindingAdded = true;
     }
 
     public function reset(): void
     {
-        $this->foreignConnection = null;
         $this->removedConnection = null;
         $this->revokedConnection = null;
-        $this->hourlessConnection = null;
+        $this->hourlessFindingAdded = false;
     }
 }

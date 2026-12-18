@@ -9,6 +9,7 @@ use AnzuSystems\AuthBundle\Contracts\ApiAlertWindowRuleInterface;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertComparison;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
@@ -35,24 +36,24 @@ final class TestNewCountryRule implements ApiAlertWindowRuleInterface
         );
     }
 
-    public function evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): iterable
-    {
-        foreach ($context->connections as $activity) {
-            if ($activity->learning) {
+    public function evaluate(
+        ApiAlertConnectionActivity $activity,
+        ApiAlertDetectionContext $context,
+        ApiAlertRuleConfig $config,
+    ): iterable {
+        if ($activity->learning) {
+            return;
+        }
+        foreach ($activity->windowHours as $hour) {
+            $newCountries = $activity->findNewCountries($hour);
+            if (count($newCountries) < $config->getParam(TestNewCountryParam::MinNewCountries)) {
                 continue;
             }
-            foreach ($activity->windowHours as $hour) {
-                $newCountries = $activity->findNewCountries($hour);
-                if (count($newCountries) < $config->getParam(TestNewCountryParam::MinNewCountries)) {
-                    continue;
-                }
 
-                yield ApiAlertFinding::createForHour(
-                    activity: $activity,
-                    hour: $hour,
-                    comparisons: [ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: $newCountries, known: $activity->knownCountries)],
-                );
-            }
+            yield ApiAlertFinding::createForHour(
+                hour: $hour,
+                comparisons: [ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: $newCountries, known: $activity->knownCountries)],
+            );
         }
     }
 }

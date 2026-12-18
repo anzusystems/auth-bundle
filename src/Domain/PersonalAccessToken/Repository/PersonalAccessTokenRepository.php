@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionDetail;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\CommonBundle\Repository\AbstractAnzuRepository;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use DateTimeImmutable;
@@ -60,30 +63,15 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
     /**
      * @param list<int> $ids
      *
-     * @return list<array{
-     *     id: int,
-     *     name: string,
-     *     userId: int,
-     *     roles: list<string>,
-     *     revokedAt: DateTimeImmutable|null,
-     *     expiresAt: DateTimeImmutable|null,
-     * }>
+     * @return Collection<int, McpConnectionDetail>
      */
-    public function findConnectionRowsByIds(array $ids): array
+    public function findAllConnectionDetailsByIds(array $ids, DateTimeImmutable $now): Collection
     {
         if (empty($ids)) {
-            return [];
+            return new ArrayCollection();
         }
 
-        return array_map(
-            static fn (array $row): array => [
-                'id' => (int) $row['id'],
-                'name' => (string) $row['name'],
-                'userId' => (int) $row['userId'],
-                'roles' => array_values($row['roles'] ?? []),
-                'revokedAt' => $row['revokedAt'],
-                'expiresAt' => $row['expiresAt'],
-            ],
+        return new ArrayCollection(
             $this->createQueryBuilder('personalAccessToken')
                 ->select('personalAccessToken.id AS id')
                 ->addSelect('personalAccessToken.name AS name')
@@ -95,8 +83,19 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
                 ->where('personalAccessToken.id IN (:ids)')
                 ->setParameter('ids', $ids)
                 ->getQuery()
-                ->getArrayResult(),
-        );
+                ->getArrayResult()
+        )->map(static fn (array $row): McpConnectionDetail => new McpConnectionDetail(
+            connection: new McpConnection(
+                authMethod: McpAuthMethod::PersonalAccessToken,
+                id: (int) $row['id'],
+                clientId: null,
+                clientName: (string) $row['name'],
+            ),
+            ownerId: (int) $row['userId'],
+            ownerRoles: array_values($row['roles'] ?? []),
+            revoked: $row['revokedAt'] instanceof DateTimeImmutable,
+            expired: AbstractPersonalAccessToken::isExpiredAt(expiresAt: $row['expiresAt'], now: $now),
+        ));
     }
 
     public function findOneBySelector(string $selector): ?AbstractPersonalAccessToken

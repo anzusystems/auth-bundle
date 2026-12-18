@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Model;
 
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
-use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 
 final class ApiAlertDetectionBatch
 {
@@ -28,17 +26,17 @@ final class ApiAlertDetectionBatch
 
     /**
      * @param iterable<AbstractApiAlert> $openAlerts
-     * @param list<array{rule: string, credentialType: McpAuthMethod, credentialId: int}> $mutedRules
+     * @param iterable<ApiAlertMutedRule> $mutedRules
      */
     public function __construct(
         iterable $openAlerts,
-        array $mutedRules,
+        iterable $mutedRules,
     ) {
         foreach ($openAlerts as $alert) {
             $this->addOpenAlert($alert);
         }
         foreach ($mutedRules as $mutedRule) {
-            $this->muted[$mutedRule['rule']][ApiLogCredential::createKey(type: $mutedRule['credentialType'], id: $mutedRule['credentialId'])] = true;
+            $this->muted[$mutedRule->rule][$mutedRule->getConnectionKey()] = true;
         }
     }
 

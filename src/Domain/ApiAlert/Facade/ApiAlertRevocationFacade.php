@@ -92,7 +92,7 @@ final readonly class ApiAlertRevocationFacade
             channel: self::CHANNEL,
             rule: $rule,
             config: $config,
-            finding: ApiAlertFinding::createFromRevocation(revocation: $revocation, metric: $rule::getCode()),
+            finding: ApiAlertFinding::createForRevocation($rule::getCode()),
             connection: $connection,
             revocation: $revocation,
         ));

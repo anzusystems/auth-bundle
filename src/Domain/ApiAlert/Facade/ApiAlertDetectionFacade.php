@@ -15,7 +15,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertDetectionBatch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
@@ -47,7 +46,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     private const int SECONDS_PER_HOUR = 3_600;
     public const string LOG_MESSAGE_LOCK_LOST = 'API alert detection stopped: the API usage lock was taken over.';
     public const string LOG_MESSAGE_FINDING_FAILED = 'API alert finding failed.';
-    public const string LOG_MESSAGE_FINDING_WITHOUT_CONNECTION = 'API alert rule returned a finding of a connection outside the batch.';
     public const string LOG_MESSAGE_AUTO_DISCONNECT_FAILED = 'API alert automatic disconnect failed.';
 
     public function __construct(
@@ -126,7 +124,10 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
             try {
                 $this->applyFinding(channel: $context->channel, detected: $detected, batch: $batch);
             } catch (Throwable $exception) {
-                $this->logger->error(self::LOG_MESSAGE_FINDING_FAILED, [...$this->createLogContext(code: $detected->rule::getCode(), finding: $detected->finding), 'exception' => $exception]);
+                $this->logger->error(self::LOG_MESSAGE_FINDING_FAILED, [
+                    ...$this->createLogContext(code: $detected->rule::getCode(), connection: $detected->connection->connection),
+                    'exception' => $exception,
+                ]);
                 if (false === $this->alertManager->getEntityManager()->isOpen()) {
                     return false;
                 }
@@ -185,7 +186,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
 
         return new ApiAlertDetectionBatch(
             openAlerts: $this->alertRepository->findAllOpenByConnections($mcpConnections),
-            mutedRules: $this->alertRepository->findMutedRulesByConnections(
+            mutedRules: $this->alertRepository->findAllMutedRulesByConnections(
                 connections: $mcpConnections,
                 since: AnzuApp::date()->modify(sprintf('-%d days', AbstractApiAlert::MUTE_DAYS)),
             ),
@@ -211,34 +212,32 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         foreach ($rules as $rule) {
             $code = $rule::getCode();
             $config = $configs[$code] ?? throw new LogicException(sprintf('API alert rule "%s" has no config.', $code));
-            foreach ($rule->evaluate($context, $config) as $finding) {
-                $connection = $connections[$finding->connection->getKey()] ?? null;
-                if (null === $connection) {
-                    $this->logger->error(self::LOG_MESSAGE_FINDING_WITHOUT_CONNECTION, $this->createLogContext(code: $code, finding: $finding));
-
+            foreach ($context->connections as $connectionKey => $activity) {
+                if ($batch->isMuted($code, $activity->connection)) {
                     continue;
                 }
-                if ($batch->isMuted($code, $finding->connection)) {
-                    continue;
+                foreach ($rule->evaluate(activity: $activity, context: $context, config: $config) as $finding) {
+                    $findingsByCode[$code][$connectionKey][] = $finding;
+                    $codesByHour[$connectionKey][(int) $finding->windowHour?->hour->getTimestamp()][$code] = $code;
                 }
-                $findingsByCode[$code][] = $finding;
-                $codesByHour[$finding->connection->getKey()][(int) $finding->windowHour?->hour->getTimestamp()][$code] = $code;
             }
         }
         $detected = [];
         foreach ($rules as $rule) {
             $code = $rule::getCode();
-            foreach ($findingsByCode[$code] ?? [] as $finding) {
-                $detected[] = new ApiAlertDetectedFinding(
-                    rule: $rule,
-                    config: $configs[$code],
-                    connection: $connections[$finding->connection->getKey()],
-                    finding: $finding,
-                    relatedRules: $this->collectRelatedRules(
-                        code: $code,
-                        hourCodes: $codesByHour[$finding->connection->getKey()][(int) $finding->windowHour?->hour->getTimestamp()],
-                    ),
-                );
+            foreach ($findingsByCode[$code] ?? [] as $connectionKey => $findings) {
+                foreach ($findings as $finding) {
+                    $detected[] = new ApiAlertDetectedFinding(
+                        rule: $rule,
+                        config: $configs[$code],
+                        connection: $connections[$connectionKey],
+                        finding: $finding,
+                        relatedRules: $this->collectRelatedRules(
+                            code: $code,
+                            hourCodes: $codesByHour[$connectionKey][(int) $finding->windowHour?->hour->getTimestamp()],
+                        ),
+                    );
+                }
             }
         }
 
@@ -263,20 +262,20 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
 
     private function applyFinding(ApiLogChannel $channel, ApiAlertDetectedFinding $detected, ApiAlertDetectionBatch $batch): void
     {
-        $finding = $detected->finding;
-        if ($batch->isDisconnected($finding->connection)) {
+        $connection = $detected->connection->connection;
+        if ($batch->isDisconnected($connection)) {
             return;
         }
-        if ($this->isRevokedMeanwhile($finding->connection)) {
-            $batch->markDisconnected($finding->connection);
+        if ($this->isRevokedMeanwhile($connection)) {
+            $batch->markDisconnected($connection);
 
             return;
         }
         $code = $detected->rule::getCode();
-        $hour = $finding->windowHour
+        $hour = $detected->finding->windowHour
             ?? throw new LogicException(sprintf('API alert rule "%s" returned a finding without a window hour.', $code));
         $found = $this->alertFactory->createFromWindowFinding(channel: $channel, detected: $detected, hour: $hour);
-        $openAlert = $batch->findOpenAlert($code, $finding->connection);
+        $openAlert = $batch->findOpenAlert($code, $connection);
         $wasHigh = $openAlert?->getSeverity()->is(ApiAlertSeverity::High) ?? false;
         $alert = $openAlert instanceof AbstractApiAlert
             ? $this->updateAlert(alert: $openAlert, found: $found)
@@ -331,7 +330,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
      */
     private function disconnect(AbstractApiAlert $alert, ApiAlertDetectedFinding $detected, ApiAlertDetectionBatch $batch): bool
     {
-        $finding = $detected->finding;
         $connection = $detected->connection->connection;
         try {
             $isRevoked = $this->connectionFacade->revoke(
@@ -339,7 +337,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
                 cause: McpConnectionRevocationCause::createAuto(rule: $alert->getRule(), alertId: (int) $alert->getId()),
             );
         } catch (Throwable $exception) {
-            $this->logAutoDisconnectFailed(alert: $alert, finding: $finding, exception: $exception);
+            $this->logAutoDisconnectFailed(alert: $alert, exception: $exception);
 
             return false;
         }
@@ -355,7 +353,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
 
             return true;
         }
-        $this->logAutoDisconnectFailed(alert: $alert, finding: $finding, exception: null);
+        $this->logAutoDisconnectFailed(alert: $alert, exception: null);
 
         return false;
     }
@@ -368,10 +366,10 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         return $this->connectionResolver->resolveConnection($connection)->revoked ?? false;
     }
 
-    private function logAutoDisconnectFailed(AbstractApiAlert $alert, ApiAlertFinding $finding, ?Throwable $exception): void
+    private function logAutoDisconnectFailed(AbstractApiAlert $alert, ?Throwable $exception): void
     {
         $this->logger->warning(self::LOG_MESSAGE_AUTO_DISCONNECT_FAILED, [
-            ...$this->createLogContext(code: $alert->getRule(), finding: $finding),
+            ...$this->createLogContext(code: $alert->getRule(), connection: $alert->getMcpConnection()),
             'alertId' => $alert->getId(),
             'exception' => $exception,
         ]);
@@ -380,12 +378,12 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     /**
      * @return array{rule: string, credentialType: string, credentialId: int}
      */
-    private function createLogContext(string $code, ApiAlertFinding $finding): array
+    private function createLogContext(string $code, McpConnection $connection): array
     {
         return [
             'rule' => $code,
-            'credentialType' => $finding->connection->authMethod->value,
-            'credentialId' => $finding->connection->id,
+            'credentialType' => $connection->authMethod->value,
+            'credentialId' => $connection->id,
         ];
     }
 }

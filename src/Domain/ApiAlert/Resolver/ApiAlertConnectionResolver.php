@@ -6,16 +6,14 @@ namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionDetail;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
-use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
-use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
-use DateTimeImmutable;
 use Doctrine\Common\Collections\Collection;
 
 final readonly class ApiAlertConnectionResolver
@@ -72,58 +70,30 @@ final readonly class ApiAlertConnectionResolver
     private function resolveByIds(array $personalAccessTokenIds, array $grantIds): array
     {
         $now = AnzuApp::date();
+        $details = [
+            ...$this->personalAccessTokenRepository->findAllConnectionDetailsByIds($personalAccessTokenIds, $now),
+            ...$this->grantRepository?->findAllConnectionDetailsByIds($grantIds, $now) ?? [],
+        ];
         $connections = [];
-        foreach ($this->personalAccessTokenRepository->findConnectionRowsByIds($personalAccessTokenIds) as $row) {
-            $connections[] = $this->createConnection(
-                connection: new McpConnection(
-                    authMethod: McpAuthMethod::PersonalAccessToken,
-                    id: $row['id'],
-                    clientId: null,
-                    clientName: $row['name'],
-                ),
-                row: $row,
-                expired: AbstractPersonalAccessToken::isExpiredAt(expiresAt: $row['expiresAt'], now: $now),
-                connectionType: ApiAlertConnectionType::Local,
-            );
-        }
-        foreach ($this->grantRepository?->findConnectionRowsByIds($grantIds) ?? [] as $row) {
-            $connections[] = $this->createConnection(
-                connection: new McpConnection(
-                    authMethod: McpAuthMethod::OAuth,
-                    id: $row['id'],
-                    clientId: $row['clientId'],
-                    clientName: $row['clientName'],
-                ),
-                row: $row,
-                expired: AbstractMcpOAuthGrant::isExpiredAt(
-                    expiresAt: $row['expiresAt'],
-                    refreshTokenExpiresAt: $row['refreshTokenExpiresAt'],
-                    now: $now,
-                ),
-                connectionType: ApiAlertConnectionType::createFromRedirectUriLoopback($row['redirectUriLoopback']),
+        foreach ($details as $detail) {
+            $connections[$detail->connection->getKey()] = new ApiAlertConnection(
+                connection: $detail->connection,
+                ownerId: $detail->ownerId,
+                ownerProtected: false === empty(array_intersect($detail->ownerRoles, $this->protectedRoles)),
+                revoked: $detail->revoked,
+                expired: $detail->expired,
+                connectionType: $this->resolveConnectionType($detail),
             );
         }
 
-        $keyed = [];
-        foreach ($connections as $connection) {
-            $keyed[$connection->connection->getKey()] = $connection;
-        }
-
-        return $keyed;
+        return $connections;
     }
 
-    /**
-     * @param array{userId: int, roles: list<string>, revokedAt: DateTimeImmutable|null} $row
-     */
-    private function createConnection(McpConnection $connection, array $row, bool $expired, ?ApiAlertConnectionType $connectionType): ApiAlertConnection
+    private function resolveConnectionType(McpConnectionDetail $detail): ?ApiAlertConnectionType
     {
-        return new ApiAlertConnection(
-            connection: $connection,
-            ownerId: $row['userId'],
-            ownerProtected: false === empty(array_intersect($row['roles'], $this->protectedRoles)),
-            revoked: $row['revokedAt'] instanceof DateTimeImmutable,
-            expired: $expired,
-            connectionType: $connectionType,
-        );
+        return match ($detail->connection->authMethod) {
+            McpAuthMethod::PersonalAccessToken => ApiAlertConnectionType::Local,
+            McpAuthMethod::OAuth => ApiAlertConnectionType::createFromRedirectUriLoopback($detail->redirectUriLoopback),
+        };
     }
 }

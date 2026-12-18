@@ -10,6 +10,7 @@ use AnzuSystems\AuthBundle\Contracts\ApiAlertWindowRuleInterface;
 use AnzuSystems\AuthBundle\DependencyInjection\Compiler\ApiAlertCompilerPass;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertRuleSwitch;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
@@ -211,8 +212,11 @@ final class ApiAlertCompilerPassTest extends TestCase
                 );
             }
 
-            public function evaluate(ApiAlertDetectionContext $context, ApiAlertRuleConfig $config): never
-            {
+            public function evaluate(
+                ApiAlertConnectionActivity $activity,
+                ApiAlertDetectionContext $context,
+                ApiAlertRuleConfig $config,
+            ): never {
                 throw new LogicException('Never evaluated.');
             }
 

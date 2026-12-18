@@ -525,25 +525,12 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     public function testFindingErrorDoesNotStopTheOthers(): void
     {
         $connection = $this->createConnection();
-        $foreignConnection = $this->createConnection();
-        $rule = self::getContainer()->get(TestCallVolumeRule::class);
-        $rule->addFindingWithoutHour($connection);
-        $rule->addForeignFinding($foreignConnection);
+        self::getContainer()->get(TestCallVolumeRule::class)->addFindingWithoutHour();
 
         $this->detect($this->createGroup(connection: $connection, hour: $this->createWindowHour()));
 
-        $this->assertLoggedOnce(
-            level: Level::Error,
-            message: ApiAlertDetectionFacade::LOG_MESSAGE_FINDING_WITHOUT_CONNECTION,
-            expectedContext: [
-                'rule' => TestCallVolumeRule::CODE,
-                'credentialType' => $foreignConnection->authMethod->value,
-                'credentialId' => $foreignConnection->id,
-            ],
-        );
         $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Error, message: ApiAlertDetectionFacade::LOG_MESSAGE_FINDING_FAILED);
         self::assertSame(ApiAlertStatus::Open, $this->findAlert($connection)->getStatus());
-        self::assertSame([], $this->findAlerts($foreignConnection));
     }
 
     public function testConnectionsAreProcessedInBatches(): void

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpConnection\Checker;
 
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
-use AnzuSystems\AuthBundle\Util\ClientIpUtil;
+use AnzuSystems\CommonBundle\Helper\ClientIpHelper;
 use AnzuSystems\CommonBundle\Log\RateLimiter\ApiLogRecordLimiter;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -22,6 +22,6 @@ final readonly class McpTokenFailureLogChecker
             return $this->apiLogRecordLimiter->isAccepted($failure->connection->getKey());
         }
 
-        return $this->apiLogRecordLimiter->isAccepted(ClientIpUtil::createNetworkKey($request));
+        return $this->apiLogRecordLimiter->isAccepted(ClientIpHelper::createNetworkKey($request));
     }
 }

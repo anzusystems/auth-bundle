@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter;
 
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthRateLimitException;
-use AnzuSystems\AuthBundle\Util\ClientIpUtil;
+use AnzuSystems\CommonBundle\Helper\ClientIpHelper;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Lock\Exception\LockAcquiringException;
@@ -27,7 +27,7 @@ final readonly class McpOAuthRateLimiter
      */
     public function consume(Request $request): void
     {
-        $limiter = ClientIpUtil::createNetworkKey($request) |> $this->rateLimiterFactory->create(...);
+        $limiter = ClientIpHelper::createNetworkKey($request) |> $this->rateLimiterFactory->create(...);
         try {
             $rateLimit = $limiter->consume();
         } catch (LockAcquiringException|LockReleasingException $exception) {

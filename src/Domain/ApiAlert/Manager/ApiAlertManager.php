@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Manager;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
@@ -34,6 +35,12 @@ final class ApiAlertManager extends AbstractManager
     public function updateFromFinding(AbstractApiAlert $alert, AbstractApiAlert $found, bool $isNewerHour, bool $flush = true): AbstractApiAlert
     {
         $this->trackModification($alert);
+        if ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable && $this->hasNewListedValue(alert: $alert, found: $found)) {
+            $alert
+                ->setOwnerConfirmedAt(null)
+                ->setOwnerNotifiedAt(null)
+            ;
+        }
         if ($found->getSeverity()->getOrder() > $alert->getSeverity()->getOrder()) {
             $alert->setSeverity($found->getSeverity());
         }
@@ -134,5 +141,38 @@ final class ApiAlertManager extends AbstractManager
     {
         $alert->setOwnerConfirmedAt(null);
         $this->entityManager->detach($alert);
+    }
+
+    /**
+     * The owner confirmed the values they saw in the stored evidence. A full list counts as new too, because its further
+     * values were cut.
+     */
+    private function hasNewListedValue(AbstractApiAlert $alert, AbstractApiAlert $found): bool
+    {
+        $storedValues = $this->collectListedValues($alert);
+
+        return array_any(
+            $this->collectListedValues($found),
+            static fn (array $values, string $metric): bool => count($values) >= ApiAlertEvidence::COMPARISON_VALUES_LIMIT
+                || array_any(
+                    $values,
+                    static fn (?string $value): bool => false === in_array(needle: $value, haystack: $storedValues[$metric] ?? [], strict: true),
+                ),
+        );
+    }
+
+    /**
+     * @return array<string, list<string|null>> by metric, without the comparisons of numbers
+     */
+    private function collectListedValues(AbstractApiAlert $alert): array
+    {
+        $values = [];
+        foreach ($alert->getEvidence()['comparisons'] ?? [] as $comparison) {
+            if (is_array($comparison['observed'])) {
+                $values[$comparison['metric']] = [...$values[$comparison['metric']] ?? [], ...$comparison['observed']];
+            }
+        }
+
+        return $values;
     }
 }

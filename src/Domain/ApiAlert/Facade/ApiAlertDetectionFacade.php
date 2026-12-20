@@ -89,7 +89,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         $clientConnectionCounts = $this->contextBuilder->buildClientConnectionCounts($groups);
         $historyOperations = $this->collectHistoryOperations($rules);
         foreach ($this->splitIntoBatches($groups) as $batchGroups) {
-            $connections = $this->connectionResolver->resolveConnections($batchGroups);
+            $connections = $this->connectionResolver->resolveActiveConnections($batchGroups);
             $context = $this->contextBuilder->build(
                 channel: $channel,
                 windowFrom: $hours->from,

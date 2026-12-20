@@ -27,6 +27,7 @@ use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
+use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
@@ -34,6 +35,7 @@ use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use DateTimeImmutable;
+use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -281,6 +283,22 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
             'revocation' => self::RULE_FAILURE_AUTO_DISCONNECT,
             'expectedResolution' => ApiAlertResolution::AutoDisconnected,
         ];
+    }
+
+    public function testFailedClosingOfTheAlertsKeepsTheRevocation(): void
+    {
+        $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;
+        $connection = $personalAccessToken->getMcpConnection();
+        $this->createAlert(connection: $connection);
+        self::getContainer()->get(FailingFlushListener::class)->arm();
+
+        self::getContainer()->get(PersonalAccessTokenFacade::class)
+            ->revoke(personalAccessToken: $personalAccessToken, cause: McpConnectionRevocationCause::createByUser());
+
+        self::getContainer()->get(ManagerRegistry::class)->resetManager();
+        $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Error, message: ApiAlertRevocationFacade::LOG_MESSAGE_CLOSING_FAILED);
+        self::assertNotNull($this->getStoredToken($connection->id)->getRevokedAt());
+        self::assertSame(ApiAlertStatus::Open, $this->findAlert($connection)->getStatus());
     }
 
     private function revokeWithOpenAlert(string $revocation): McpConnection

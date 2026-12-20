@@ -178,7 +178,7 @@ final readonly class McpOAuthTokenFacade
             'writeTools' => $grant->getWriteTools(),
         ]);
         $this->grantNotifier->notifyCreated($grant);
-        $this->connectionEventFacade->recordCreated($grant->getMcpConnection(), $userId);
+        $this->connectionEventFacade->recordCreated($grant);
 
         return $this->createTokenResponse(accessToken: $accessToken, refreshToken: $refreshToken);
     }

@@ -24,7 +24,7 @@ final readonly class ApiAlertWindowHourFactory
     public function createFromGroups(array $groups): ApiAlertWindowHour
     {
         usort($groups, static fn (ApiLogHourlyGroup $first, ApiLogHourlyGroup $second): int => $second->lastAt <=> $first->lastAt);
-        $newest = $groups[0];
+        $newest = array_first($groups);
         $credential = $newest->credential ?? throw new LogicException('An API alert window hour needs a group with a credential.');
 
         return new ApiAlertWindowHour(

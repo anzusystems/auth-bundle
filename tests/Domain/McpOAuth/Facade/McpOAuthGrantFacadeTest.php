@@ -121,7 +121,7 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         $this->assertConnectionRecordedOnce(
             grant: $grant,
             operation: ApiLogConnectionOperation::AutoRevoked,
-            params: ['rule' => self::RULE, 'alertId' => self::ALERT_ID],
+            params: [McpConnectionRevocationCause::PARAM_RULE => self::RULE, McpConnectionRevocationCause::PARAM_ALERT_ID => self::ALERT_ID],
         );
     }
 

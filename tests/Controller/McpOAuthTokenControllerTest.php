@@ -39,6 +39,7 @@ use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
@@ -48,6 +49,7 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
     use McpOAuthTestTrait;
 
     private const string TOKEN_PATTERN_FORMAT = '~^%s([0-9a-f]{16})_[0-9a-f]{64}\z~';
+    private const string TOKEN_URI_OF_ANOTHER_HOST = 'https://localhost' . McpOAuthTestConfiguration::TOKEN_PATH;
     private const string ROTATED_LONG_AGO = '-2 minutes';
     private const string ROTATED_WITHIN_THE_GRACE = '-10 seconds';
     private const int UNKNOWN_USER_ID = 999_999;
@@ -654,6 +656,21 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             $this->createTokenHash(plainToken: $tokens->refreshToken, kind: McpTokenKind::RefreshToken, userId: UserFixtures::TOKEN_MANAGER_ID),
             $this->getStoredGrant($grantId)->getRefreshTokenHash(),
         );
+    }
+
+    public function testRequestToAnotherHostIsLoggedWithoutSecrets(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+
+        self::$client->request(
+            method: Request::METHOD_POST,
+            uri: self::TOKEN_URI_OF_ANOTHER_HOST,
+            server: ['CONTENT_TYPE' => self::FORM_CONTENT_TYPE],
+            content: $this->createRefreshFields($tokens->refreshToken) |> http_build_query(...),
+        );
+
+        self::assertSame(Response::HTTP_NOT_FOUND, self::$client->getResponse()->getStatusCode());
+        $this->assertNotLogged($tokens->refreshToken);
     }
 
     public function testUnexpectedErrorIsLoggedWithoutSecrets(): void

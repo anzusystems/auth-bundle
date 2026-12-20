@@ -35,7 +35,6 @@ use LogicException;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Cache\CacheItemPoolInterface;
-use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
@@ -44,8 +43,6 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     use LogAssertionsTrait;
     use McpOAuthTestTrait;
 
-    private const string REPORT_URI = '/api/mcp/leaked-tokens';
-    private const string GITHUB_REPORT_URI = '/api/mcp/leaked-tokens/github';
     private const string INVALID_REQUEST_BODY = '{"error":"invalid_request"}';
     private const string SOURCE = 'example-paste';
     private const string URL = 'https://paste.example.com/1';
@@ -74,6 +71,11 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         self::IGNORED_ACCESS_LEGACY,
     ];
     private const string ROTATED_LONG_AGO = '-6 minutes';
+    private const string TEXT_PLAIN = 'plain';
+    private const string TEXT_ENCODED = 'encoded';
+    private const string TEXT_ENCODED_UPPER_CASE = 'encodedUpperCase';
+    private const string TEXT_AFTER_AN_ESCAPE = 'afterAnEscape';
+    private const string TEXT_PARTLY_ENCODED_AFTER_AN_ESCAPE = 'partlyEncodedAfterAnEscape';
 
     #[DataProvider('currentTokenDataProvider')]
     public function testReportRevokesTheCurrentToken(string $tokenSetup, McpTokenKind $expectedKind, int $ownerId): void
@@ -155,7 +157,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     #[DataProvider('invalidRequestDataProvider')]
     public function testInvalidRequest(string $content): void
     {
-        $response = $this->sendReport(uri: self::REPORT_URI, content: $content);
+        $response = $this->sendReport(uri: McpOAuthTestConfiguration::LEAKED_TOKENS_PATH, content: $content);
 
         $this->assertJsonBody(expectedStatus: Response::HTTP_BAD_REQUEST, expectedBody: self::INVALID_REQUEST_BODY, response: $response);
     }
@@ -181,7 +183,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $result = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
         $content = self::padJson(json_encode(['token' => $result->token], JSON_THROW_ON_ERROR), McpLeakedTokenReport::PUBLIC_CONTENT_MAX_BYTES);
 
-        $response = $this->sendReport(uri: self::REPORT_URI, content: $content);
+        $response = $this->sendReport(uri: McpOAuthTestConfiguration::LEAKED_TOKENS_PATH, content: $content);
 
         $this->assertJsonBody(expectedStatus: Response::HTTP_ACCEPTED, expectedBody: '{}', response: $response);
         self::assertNotNull($this->getStoredToken((int) $result->personalAccessToken->getId())->getRevokedAt());
@@ -227,11 +229,11 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     }
 
     #[DataProvider('tokenInTextsDataProvider')]
-    public function testSourceAndUrlWithATokenAreNotStored(bool $isPercentEncoded, bool $isReportedToken): void
+    public function testSourceAndUrlWithATokenAreNotStored(string $textForm, bool $isReportedToken): void
     {
         $result = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
         $token = $isReportedToken ? $result->token : $this->createToken(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID)->token;
-        $text = $isPercentEncoded ? '%' . implode('%', str_split(bin2hex($token), 2)) : $token;
+        $text = $this->createTokenText(token: $token, textForm: $textForm);
 
         $this->report(['token' => $result->token, 'source' => 'paste ' . $text, 'url' => self::URL . '?token=' . $text]);
 
@@ -245,14 +247,17 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     }
 
     /**
-     * @return iterable<string, array{isPercentEncoded: bool, isReportedToken: bool}>
+     * @return iterable<string, array{textForm: string, isReportedToken: bool}>
      */
     public static function tokenInTextsDataProvider(): iterable
     {
-        yield 'plain token' => ['isPercentEncoded' => false, 'isReportedToken' => true];
-        yield 'percent-encoded token' => ['isPercentEncoded' => true, 'isReportedToken' => true];
-        yield 'another plain token' => ['isPercentEncoded' => false, 'isReportedToken' => false];
-        yield 'another percent-encoded token' => ['isPercentEncoded' => true, 'isReportedToken' => false];
+        yield 'plain token' => ['textForm' => self::TEXT_PLAIN, 'isReportedToken' => true];
+        yield 'percent-encoded token' => ['textForm' => self::TEXT_ENCODED, 'isReportedToken' => true];
+        yield 'another plain token' => ['textForm' => self::TEXT_PLAIN, 'isReportedToken' => false];
+        yield 'another percent-encoded token' => ['textForm' => self::TEXT_ENCODED, 'isReportedToken' => false];
+        yield 'another percent-encoded token in upper case' => ['textForm' => self::TEXT_ENCODED_UPPER_CASE, 'isReportedToken' => false];
+        yield 'another token after an unfinished escape' => ['textForm' => self::TEXT_AFTER_AN_ESCAPE, 'isReportedToken' => false];
+        yield 'another partly encoded token after an unfinished escape' => ['textForm' => self::TEXT_PARTLY_ENCODED_AFTER_AN_ESCAPE, 'isReportedToken' => false];
     }
 
     public function testRateLimit(): void
@@ -314,7 +319,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
             );
         }
 
-        $response = $this->sendReport(uri: self::GITHUB_REPORT_URI, content: $content, headers: $headers);
+        $response = $this->sendReport(uri: McpOAuthTestConfiguration::GITHUB_LEAKED_TOKENS_PATH, content: $content, headers: $headers);
 
         $this->assertJsonBody(expectedStatus: Response::HTTP_UNAUTHORIZED, expectedBody: '{}', response: $response);
         self::assertNull($this->getStoredToken((int) $result->personalAccessToken->getId())->getRevokedAt());
@@ -388,6 +393,20 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $this->assertJsonBody(expectedStatus: Response::HTTP_SERVICE_UNAVAILABLE, expectedBody: '{}', response: $first);
         $this->assertJsonBody(expectedStatus: Response::HTTP_SERVICE_UNAVAILABLE, expectedBody: '{}', response: $second);
         self::assertSame(1, $this->getGithubCallback()->countRequests());
+    }
+
+    public function testGithubFailedRefreshKeepsTheStoredKeys(): void
+    {
+        $this->sendGithubReport('[]');
+        $this->shiftKeysFetchedAt();
+        $this->resetServicesBeforeArming();
+        $this->getGithubCallback()->fail();
+
+        $unknownKey = $this->sendGithubReport(content: '[]', keyIdentifier: GithubSecretScanningMockClientCallback::ROTATED_KEY_IDENTIFIER);
+        $storedKey = $this->sendGithubReport('[]');
+
+        $this->assertJsonBody(expectedStatus: Response::HTTP_SERVICE_UNAVAILABLE, expectedBody: '{}', response: $unknownKey);
+        $this->assertJsonBody(expectedStatus: Response::HTTP_OK, expectedBody: '[]', response: $storedKey);
     }
 
     public function testGithubBodyIsNotAList(): void
@@ -520,6 +539,19 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         return [$result->token, $connection];
     }
 
+    private function createTokenText(string $token, string $textForm): string
+    {
+        $encodedToken = '%' . implode('%', str_split(bin2hex($token), 2));
+
+        return match ($textForm) {
+            self::TEXT_ENCODED => $encodedToken,
+            self::TEXT_ENCODED_UPPER_CASE => strtoupper($encodedToken),
+            self::TEXT_AFTER_AN_ESCAPE => '%2' . $token,
+            self::TEXT_PARTLY_ENCODED_AFTER_AN_ESCAPE => '%2' . str_replace(search: '_', replace: '%5F', subject: $token),
+            default => $token,
+        };
+    }
+
     private function replaceSecret(string $token): string
     {
         return substr(string: $token, offset: 0, length: -McpTokenUtil::SECRET_LENGTH) . McpOAuthTestConfiguration::UNKNOWN_SECRET;
@@ -586,30 +618,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
      */
     private function report(array $payload): Response
     {
-        return $this->sendReport(uri: self::REPORT_URI, content: json_encode($payload, JSON_THROW_ON_ERROR));
-    }
-
-    private function sendGithubReport(string $content, string $keyIdentifier = GithubSecretScanningMockClientCallback::KEY_IDENTIFIER): Response
-    {
-        return $this->sendReport(uri: self::GITHUB_REPORT_URI, content: $content, headers: [
-            self::createServerKey(GithubSecretScanningSignatureChecker::HEADER_KEY_IDENTIFIER) => $keyIdentifier,
-            self::createServerKey(GithubSecretScanningSignatureChecker::HEADER_SIGNATURE) => $this->getGithubCallback()->sign(content: $content, keyIdentifier: $keyIdentifier),
-        ]);
-    }
-
-    /**
-     * @param array<string, string> $headers
-     */
-    private function sendReport(string $uri, string $content, array $headers = []): Response
-    {
-        self::$client->request(
-            method: Request::METHOD_POST,
-            uri: $uri,
-            server: ['CONTENT_TYPE' => 'application/json', ...$headers],
-            content: $content,
-        );
-
-        return self::$client->getResponse();
+        return $this->sendReport(uri: McpOAuthTestConfiguration::LEAKED_TOKENS_PATH, content: json_encode($payload, JSON_THROW_ON_ERROR));
     }
 
     private function assertJsonBody(int $expectedStatus, string $expectedBody, Response $response): void
@@ -641,11 +650,6 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     private static function padJson(string $json, int $bytes): string
     {
         return $json . str_repeat(' ', $bytes - strlen($json));
-    }
-
-    private function getGithubCallback(): GithubSecretScanningMockClientCallback
-    {
-        return self::getContainer()->get(GithubSecretScanningMockClientCallback::class);
     }
 
     private function getKeysPool(): CacheItemPoolInterface

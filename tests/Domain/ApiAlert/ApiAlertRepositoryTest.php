@@ -9,7 +9,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\AbstractApiAlertFilterDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertFilterDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertMyFilterDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
@@ -25,7 +24,6 @@ use AnzuSystems\CommonBundle\Helper\CollectionHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\Contracts\AnzuApp;
-use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -362,22 +360,6 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
         $lastSeenAt = AnzuApp::date()->modify($lastSeenAtOffset);
 
         return $this->createAlert(connection: $connection, userId: $userId, lastSeenAt: $lastSeenAt, ownerNotifiedAt: $lastSeenAt);
-    }
-
-    /**
-     * @template T of AbstractApiAlertFilterDto
-     *
-     * @param array<string, mixed> $query
-     * @param class-string<T> $filterClass
-     *
-     * @return T
-     */
-    private function deserialize(array $query, string $filterClass): AbstractApiAlertFilterDto
-    {
-        $filter = self::getContainer()->get(Serializer::class)->fromArray($query, $filterClass);
-        self::assertInstanceOf($filterClass, $filter);
-
-        return $filter;
     }
 
     private function getRepository(): ApiAlertRepository

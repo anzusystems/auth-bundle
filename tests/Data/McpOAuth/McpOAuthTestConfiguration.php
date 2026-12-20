@@ -21,6 +21,8 @@ final class McpOAuthTestConfiguration
     public const string AUTHORIZE_COMPLETE_PATH = self::AUTHORIZE_PATH . '/complete';
     public const string TOKEN_PATH = '/oauth/token';
     public const string REGISTER_PATH = '/oauth/register';
+    public const string LEAKED_TOKENS_PATH = '/api/mcp/leaked-tokens';
+    public const string GITHUB_LEAKED_TOKENS_PATH = self::LEAKED_TOKENS_PATH . '/github';
     public const string AUTHORIZE_URI = self::ISSUER . self::AUTHORIZE_PATH;
     public const string TOKEN_URI = self::ISSUER . self::TOKEN_PATH;
     public const string REGISTER_URI = self::ISSUER . self::REGISTER_PATH;

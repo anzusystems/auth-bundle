@@ -120,11 +120,23 @@ final readonly class McpLeakedTokenReportFactory
 
     private function containsToken(string $text): bool
     {
-        $decodedText = rawurldecode($text);
-
         return array_any(
             McpTokenKind::cases(),
-            static fn (McpTokenKind $kind): bool => str_contains($decodedText, $kind->getPrefix()),
+            fn (McpTokenKind $kind): bool => 0 !== preg_match($this->createPrefixPattern($kind), $text),
         );
+    }
+
+    /**
+     * Matches a prefix with any of its characters percent-encoded. Decoding the text instead would hide the prefix of
+     * %2anzu_pat_, where %2a becomes one character.
+     */
+    private function createPrefixPattern(McpTokenKind $kind): string
+    {
+        $characters = array_map(
+            static fn (string $character): string => sprintf('(?:%s|%%%s)', preg_quote($character, '~'), bin2hex($character)),
+            str_split($kind->getPrefix()),
+        );
+
+        return '~' . implode($characters) . '~i';
     }
 }

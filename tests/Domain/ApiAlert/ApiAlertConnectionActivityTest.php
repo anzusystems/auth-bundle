@@ -29,7 +29,8 @@ final class ApiAlertConnectionActivityTest extends TestCase
     public function testLastDayHoursJoinHistoryAndWindowInOrder(): void
     {
         $windowHour = $this->createWindowHour(hour: self::WINDOW_HOUR, calls: 7, limited: 1);
-        $activity = $this->createActivity(windowHours: [$windowHour], historyHours: [
+        $laterWindowHour = $this->createWindowHour(hour: '2026-06-15 13:00:00', calls: 2);
+        $activity = $this->createActivity(windowHours: [$windowHour, $laterWindowHour], historyHours: [
             $this->createHistoryHour(hour: '2026-06-15 11:00:00', calls: 5),
             $this->createHistoryHour(hour: '2026-06-14 12:00:00', calls: 4),
             $this->createHistoryHour(hour: '2026-06-14 13:00:00', calls: 3),

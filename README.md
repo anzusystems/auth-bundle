@@ -378,16 +378,7 @@ security:
     - { path: ^/api/mcp, roles: IS_AUTHENTICATED_FULLY }
 ```
 
-In `config/packages/security.php` the leaked token firewall goes before the MCP firewall, and its `access_control` rule
-before the rule of `^/api/mcp`:
-
-```php
-$security->firewall('mcp_leaked_tokens')
-    ->pattern('^/api/mcp/leaked-tokens')
-    ->security(false)
-    ->stateless(true);
-$security->accessControl()->path('^/api/mcp/leaked-tokens')->roles(['PUBLIC_ACCESS']);
-```
+The leaked token firewall goes before the MCP firewall, and its `access_control` rule before the rule of `^/api/mcp`.
 
 The entry point answers 401 with `WWW-Authenticate: Bearer resource_metadata="…", scope="mcp"`, which starts the OAuth
 flow in the client; a rejected `anzu_mat_` token adds `error="invalid_token"`. A personal access token keeps its own
@@ -418,7 +409,8 @@ prefix and its routes answer on every host, the MCP one included. `PersonalAcces
 Anyone who finds a token can report it, and the bundle revokes its connection. A report revokes only a current token:
 a personal access token, or the refresh token or latest access token of a connection, in either format, that is not
 revoked, not expired and verifies with its secret. The latest access token still counts after it expired, while its
-connection is active. An access token of the old format counts only with `token_format: old` and until it expires.
+connection is active. With `token_format: old`, every access token of the old format counts until it expires, also one
+issued before the last refresh; with `token_format: new` none does.
 A previous refresh token, an unknown or foreign token and a token of a revoked connection change nothing, and the
 answer is the same, so a report tells nothing about a token. A revoked connection is recorded as `leakRevoked` (see *Logs and monitoring*) and, with `api_alert` enabled, goes with the leak to the alert engine.
 
@@ -825,10 +817,12 @@ Every list of a comparison, also the one of `createThreshold()`, keeps its first
 `ApiAlertDetectionContext` covers one batch of `ApiAlertDetectionFacade::BATCH_SIZE` (200) connections of a channel.
 Its `connections` hold an `ApiAlertConnectionActivity` per connection that is neither revoked nor expired: whether the
 owner is protected, connection type (`local` for a personal access token or a loopback redirect URI, `hosted` for
-another one, null when unknown), whether it is still learning (its first hour in the summary is less than `learning_days` before
-the window, or the summary of the last `history_days` before the window has no country and no user agent family of it),
-its window hours, its history hours (`ApiUsageConnectionHour` of
-common-bundle) and the countries, networks and user agent families it used before the window. Other connections of the same client count only through
+another one, null when unknown), whether it is still learning (see below), its window hours, its history hours
+(`ApiUsageConnectionHour` of common-bundle) and the countries, networks and user agent families it used before the
+window. The history is the summary of the last `history_days` before the window. A connection is learning when its first
+history hour is less than `learning_days` before the window, or when its history has no hour or neither a country nor a
+user agent family; so a connection that comes back after a break longer than `history_days` learns again for
+`learning_days`. Other connections of the same client count only through
 `countClientConnectionsByAsn()`. The history is cached per connection in `history_cache_pool`; after each batch the
 engine renews the lock of the usage processing of common-bundle (`ApiUsageProcessLock::renew()`) and stops the channel
 when another process took it over.
@@ -853,6 +847,12 @@ finding in the same hour (`relatedRules`) and, for a leak, the leak.
 
 * A connection has at most one open alert per rule. A finding of a newer hour raises its occurrences; a finding of the
   same hour rewrites it only with a higher severity, and the severity never goes down.
+* The confirmation of the owner holds only for the values they saw. When a finding rewrites the evidence of a confirmed
+  alert and a list observed by its comparisons (such as countries, networks or user agent families) has a value that
+  the stored evidence does not have, the engine clears the confirmation and the notification of the owner: the alert is
+  `open` again and, when the rule has `ownerNotify`, the owner is warned again. Without `ownerNotify` the owner no longer
+  sees the alert. A comparison of numbers has no such values and keeps the confirmation. A list keeps only its first 10
+  values, so a finding with a full list always counts as new, and so does a value that was cut earlier.
 * A revoked or expired connection is skipped. A rule resolved as `ok` for a connection is muted for it for
   `AbstractApiAlert::MUTE_DAYS` (30) days.
 * With `autoDisconnect` the engine revokes the connection (`autoRevoked`) and resolves the alert as
@@ -876,10 +876,10 @@ alert or the rule setting is stored:
 
 | Method | When |
 |---|---|
-| `notifyEscalated($alert)` | an alert becomes `high` and the engine does not disconnect its connection in the same run, or its automatic disconnect failed |
+| `notifyEscalated($alert)` | an alert becomes `high` and the same finding does not disconnect its connection, or the automatic disconnect failed |
 | `notifyAutoDisconnected($alert)` | the engine revoked the connection of an alert |
 | `notifyConnectionRevoked($alert)` | the owner is to be told that the connection was revoked: an automatic disconnect, or an alert of a revocation rule with `ownerNotify` |
-| `notifyOwnerWarning($alert)` | the owner is to be told about an open alert of a window rule with `ownerNotify`, once per alert |
+| `notifyOwnerWarning($alert)` | the owner is to be told about an open alert of a window rule with `ownerNotify`, once per alert and again after the engine cleared their confirmation |
 | `notifyRuleChanged($setting, $changes, $changedBy)` | an admin changed the setting of a rule |
 
 `$changes` is a list of `ApiAlertRuleChange` with `name` (a parameter, `ownerNotify` or `autoDisconnect`), `old` and
@@ -900,15 +900,16 @@ leak also `origin`, `tokenKind`, `source` and `url` of the leak. A host can send
 ### Admin API of the host
 
 The bundle ships no controllers for alerts. The host application calls these services from its own admin controllers;
-they check no permissions, and the acting user is an argument.
+they check no permissions, and the acting user is an argument. `findAllVisibleToOwner()` and `confirmByOwner()` return
+whole alerts, with the `note` and `resolvedBy` of the admin: an endpoint for the owner leaves these two fields out.
 
 | Service | Method | Errors |
 |---|---|---|
 | `ApiAlertRepository` | `findByFilter($filter)` with an `ApiAlertFilterDto`: a page of alerts with `totalCount` | |
 | `ApiAlertRepository` | `findAllVisibleToOwner($owner, $filter)` with an `ApiAlertMyFilterDto`: up to 20 alerts the owner was notified about and that were last seen in the last 30 days, the latest seen first | |
 | `ApiAlertRepository` | `countOpenBySeverity($channel)` | |
-| `ApiAlertFacade` | `resolve($alert, $dto, $by)` | 422 `api_alert_not_open` (`status`), `entity_changed_meantime` (`lockingVersion`); 503 when the connection cannot be revoked |
-| `ApiAlertFacade` | `confirmByOwner($alert, $dto, $user)` | 404 when the user is not the notified owner; 422 as above |
+| `ApiAlertFacade` | `resolve($alert, $dto, $by)` | 422 `error_field_invalid` (`resolution`), `error_field_length_max` (`note`), `api_alert_not_open` (`status`), `entity_changed_meantime` (`lockingVersion`); 503 when the connection cannot be revoked |
+| `ApiAlertFacade` | `confirmByOwner($alert, $dto, $user)` | 404 when the user is not the notified owner; 422 `api_alert_not_open` (`status`), `entity_changed_meantime` (`lockingVersion`) |
 | `ApiAlertRuleFacade` | `listRules($channel)`: rules with their settings and `counts` of the last `counts.days` (30) days | |
 | `ApiAlertRuleFacade` | `update($channel, $code, $dto, $by)` | 404 for an unknown rule; 422 `api_alert_rule_not_editable` (`rule`), `error_field_invalid`, `error_field_range_min`, `error_field_range_max` (`params.<name>`, `ownerNotify`, `autoDisconnect`), `entity_changed_meantime` (`lockingVersion`) |
 

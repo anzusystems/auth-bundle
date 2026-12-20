@@ -10,7 +10,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
-use AnzuSystems\CommonBundle\Domain\ApiUsage\Finder\ApiUsageHourlyFinder;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
@@ -21,7 +20,6 @@ use Doctrine\Common\Collections\Collection;
 final readonly class ApiAlertDetectionContextBuilder
 {
     public function __construct(
-        private ApiUsageHourlyFinder $finder,
         private ApiAlertHistoryResolver $historyResolver,
         private ApiAlertWindowHourFactory $windowHourFactory,
         private int $historyDays,
@@ -86,7 +84,6 @@ final readonly class ApiAlertDetectionContextBuilder
             credentials: $credentials,
             operations: $historyOperations,
         );
-        $firstHours = $this->finder->findFirstHours(channel: $channel, credentials: $credentials);
         $learningFrom = $windowFrom->modify(sprintf('-%d days', $this->learningDays));
         $activities = [];
         foreach ($groupsByHour as $connectionKey => $hourGroups) {
@@ -96,11 +93,12 @@ final readonly class ApiAlertDetectionContextBuilder
             $knownCountries = $history->countries ?? [];
             $knownUserAgentFamilies = $history->userAgentFamilies ?? [];
             $isWithoutHistory = empty($knownCountries) && empty($knownUserAgentFamilies);
+            $firstHour = array_first($history->hours ?? [])->hour ?? $windowFrom;
             $activities[$connectionKey] = new ApiAlertConnectionActivity(
                 connection: $connection->connection,
                 ownerProtected: $connection->ownerProtected,
                 connectionType: $connection->connectionType,
-                learning: $isWithoutHistory || ($firstHours[$connectionKey] ?? $windowFrom) > $learningFrom,
+                learning: $isWithoutHistory || $firstHour > $learningFrom,
                 windowHours: array_map($this->windowHourFactory->createFromGroups(...), array_values($hourGroups)),
                 historyHours: $history->hours ?? [],
                 knownCountries: $knownCountries,

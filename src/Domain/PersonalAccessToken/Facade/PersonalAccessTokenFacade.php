@@ -90,7 +90,7 @@ final readonly class PersonalAccessTokenFacade
         }
         $this->validator->validate($personalAccessToken);
         $this->manager->create($personalAccessToken);
-        $this->connectionEventFacade->recordCreated($personalAccessToken->getMcpConnection(), (int) $user->getId());
+        $this->connectionEventFacade->recordCreated($personalAccessToken);
 
         return new PersonalAccessTokenCreateResult($plainToken->value, $personalAccessToken);
     }

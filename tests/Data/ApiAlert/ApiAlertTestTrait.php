@@ -9,6 +9,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\AbstractApiAlertFilterDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
@@ -33,9 +34,11 @@ use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Util\ResourceLocker;
 use AnzuSystems\Contracts\AnzuApp;
+use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Order;
+use Doctrine\DBAL\Connection;
 
 trait ApiAlertTestTrait
 {
@@ -229,10 +232,10 @@ trait ApiAlertTestTrait
     {
         $this->getEntityManager()->clear();
 
-        return array_values(self::getContainer()->get(ApiAlertRepository::class)->findBy(
+        return self::getContainer()->get(ApiAlertRepository::class)->findBy(
             criteria: ['credentialType' => $connection->authMethod, 'credentialId' => $connection->id],
             orderBy: ['id' => Order::Ascending->value],
-        ));
+        );
     }
 
     protected function findAlert(McpConnection $connection): AbstractApiAlert
@@ -241,6 +244,27 @@ trait ApiAlertTestTrait
         self::assertCount(1, $alerts);
 
         return $alerts[0];
+    }
+
+    /**
+     * @template T of AbstractApiAlertFilterDto
+     *
+     * @param array<string, mixed> $query
+     * @param class-string<T> $filterClass
+     *
+     * @return T
+     */
+    protected function deserialize(array $query, string $filterClass): AbstractApiAlertFilterDto
+    {
+        $filter = self::getContainer()->get(Serializer::class)->fromArray($query, $filterClass);
+        self::assertInstanceOf($filterClass, $filter);
+
+        return $filter;
+    }
+
+    protected function getDbalConnection(): Connection
+    {
+        return self::getContainer()->get('doctrine.dbal.default_connection');
     }
 
     protected function getAlertNotifier(): RecordingApiAlertNotifier

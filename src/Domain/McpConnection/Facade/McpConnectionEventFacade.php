@@ -10,7 +10,6 @@ use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCau
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
-use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 
 final readonly class McpConnectionEventFacade
@@ -21,11 +20,11 @@ final readonly class McpConnectionEventFacade
     ) {
     }
 
-    public function recordCreated(McpConnection $connection, int $userId): void
+    public function recordCreated(AbstractPersonalAccessToken|AbstractMcpOAuthGrant $credential): void
     {
         $this->apiLogCollector->recordConnectionEvent(
-            connection: $connection,
-            userId: $userId,
+            connection: $credential->getMcpConnection(),
+            userId: (int) $credential->getUser()->getId(),
             operation: ApiLogConnectionOperation::Created,
         );
     }

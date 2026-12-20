@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Checker\GithubSecretScanningSignatureChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthSecretFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthAuthorizationServerMetadataDto;
@@ -17,6 +18,7 @@ use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\HttpClient\GithubSecretScanningMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
@@ -359,6 +361,34 @@ trait McpOAuthTestTrait
         }
 
         self::fail('The Redis connection to a closed port succeeded.');
+    }
+
+    protected function sendGithubReport(string $content, string $keyIdentifier = GithubSecretScanningMockClientCallback::KEY_IDENTIFIER): Response
+    {
+        return $this->sendReport(uri: McpOAuthTestConfiguration::GITHUB_LEAKED_TOKENS_PATH, content: $content, headers: [
+            self::createServerKey(GithubSecretScanningSignatureChecker::HEADER_KEY_IDENTIFIER) => $keyIdentifier,
+            self::createServerKey(GithubSecretScanningSignatureChecker::HEADER_SIGNATURE) => $this->getGithubCallback()->sign(content: $content, keyIdentifier: $keyIdentifier),
+        ]);
+    }
+
+    /**
+     * @param array<string, string> $headers
+     */
+    protected function sendReport(string $uri, string $content, array $headers = []): Response
+    {
+        self::$client->request(
+            method: Request::METHOD_POST,
+            uri: $uri,
+            server: ['CONTENT_TYPE' => 'application/json', ...$headers],
+            content: $content,
+        );
+
+        return self::$client->getResponse();
+    }
+
+    protected function getGithubCallback(): GithubSecretScanningMockClientCallback
+    {
+        return self::getContainer()->get(GithubSecretScanningMockClientCallback::class);
     }
 
     protected static function createServerKey(string $header): string

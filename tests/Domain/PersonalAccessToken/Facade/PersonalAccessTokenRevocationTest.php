@@ -55,7 +55,7 @@ final class PersonalAccessTokenRevocationTest extends AbstractKernelTestCase
      */
     public static function causeDataProvider(): iterable
     {
-        yield 'by a user' => [
+        yield 'from the console' => [
             'cause' => McpConnectionRevocationCause::createByUser(),
             'expectedOperation' => ApiLogConnectionOperation::Revoked,
             'expectedParams' => [McpConnectionRevocationCause::PARAM_BY_USER_ID => null],
@@ -63,7 +63,7 @@ final class PersonalAccessTokenRevocationTest extends AbstractKernelTestCase
         yield 'by a rule' => [
             'cause' => McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID),
             'expectedOperation' => ApiLogConnectionOperation::AutoRevoked,
-            'expectedParams' => ['rule' => self::RULE, 'alertId' => self::ALERT_ID],
+            'expectedParams' => [McpConnectionRevocationCause::PARAM_RULE => self::RULE, McpConnectionRevocationCause::PARAM_ALERT_ID => self::ALERT_ID],
         ];
     }
 

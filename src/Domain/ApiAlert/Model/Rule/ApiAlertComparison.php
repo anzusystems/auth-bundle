@@ -46,9 +46,6 @@ final readonly class ApiAlertComparison
     }
 
     /**
-     * Numbers such as networks become texts: a list of a comparison holds only texts and null. Each list keeps its first
-     * ApiAlertEvidence::COMPARISON_VALUES_LIMIT values, because a client picks its User-Agents itself and could fill the evidence.
-     *
      * @param list<int|string|null> $new
      * @param list<int|string|null> $known
      */
@@ -63,6 +60,9 @@ final readonly class ApiAlertComparison
     }
 
     /**
+     * Numbers such as networks become texts: a list of a comparison holds only texts and null. Each list keeps its first
+     * ApiAlertEvidence::COMPARISON_VALUES_LIMIT values, because a client picks its User-Agents itself and could fill the evidence.
+     *
      * @param list<int|string|null> $values
      *
      * @return list<string|null>

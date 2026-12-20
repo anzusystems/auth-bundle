@@ -7,22 +7,23 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertOrder;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\AbstractApiAlertFilterDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertFilterDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertMyFilterDto;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\SerializerBundle\Exception\DeserializationException;
-use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
 {
+    use ApiAlertTestTrait;
+
     private const string FROM = '2026-12-01T10:00:00.000000Z';
     private const string TO = '2026-12-02T10:00:00.000000Z';
 
@@ -231,22 +232,6 @@ final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
             'query' => ['order' => ['id' => ['asc']]],
             'expectedViolations' => ['order' => ValidationException::ERROR_FIELD_INVALID],
         ];
-    }
-
-    /**
-     * @template T of AbstractApiAlertFilterDto
-     *
-     * @param array<string, mixed> $query
-     * @param class-string<T> $filterClass
-     *
-     * @return T
-     */
-    private function deserialize(array $query, string $filterClass): AbstractApiAlertFilterDto
-    {
-        $filter = self::getContainer()->get(Serializer::class)->fromArray($query, $filterClass);
-        self::assertInstanceOf($filterClass, $filter);
-
-        return $filter;
     }
 
     private function getValidator(): ValidatorInterface

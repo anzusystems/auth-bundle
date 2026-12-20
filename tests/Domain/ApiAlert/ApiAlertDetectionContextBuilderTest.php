@@ -27,7 +27,6 @@ use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
-use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Cache\CacheItemPoolInterface;
 
@@ -176,19 +175,13 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         $cached = $this->getHistoryCache()->getItem($this->createHistoryCacheKey(connection: $connection, windowFrom: $windowFrom))->get();
 
         $newHistoryHour = $windowFrom->modify('-1 day');
-        $olderHour = $windowFrom->modify('-40 days');
-        $this->insertHourly(
-            $this->createGroup(connection: $connection, hour: $newHistoryHour),
-            $this->createGroup(connection: $connection, hour: $olderHour),
-        );
+        $this->insertHourly($this->createGroup(connection: $connection, hour: $newHistoryHour));
         $second = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
         $later = $this->buildActivity(connection: $connection, windowFrom: $windowFrom->modify('+1 hour'));
 
         self::assertInstanceOf(ApiUsageConnectionHistory::class, $cached);
         self::assertEquals($first->historyHours, $cached->hours);
         self::assertEquals($first->historyHours, $second->historyHours);
-        self::assertTrue($first->learning);
-        self::assertFalse($second->learning);
         self::assertEquals(
             [$firstHistoryHour, $newHistoryHour],
             array_map(static fn (ApiUsageConnectionHour $hour): DateTimeImmutable => $hour->hour, $later->historyHours),
@@ -242,7 +235,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             channel: ApiLogChannel::Mcp,
             windowFrom: $hour,
             groups: $batchGroups,
-            connections: $this->getConnectionResolver()->resolveConnections($batchGroups),
+            connections: $this->getConnectionResolver()->resolveActiveConnections($batchGroups),
             clientConnectionCounts: $builder->buildClientConnectionCounts(new ArrayCollection($groups)),
             historyOperations: [],
         );
@@ -254,15 +247,18 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertSame(2, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $lastHour, asn: null));
     }
 
+    /**
+     * @param list<string> $hourOffsets
+     */
     #[DataProvider('learningDataProvider')]
-    public function testLearning(?string $firstHourOffset, ?string $country, ?string $userAgent, bool $expectedLearning): void
+    public function testLearning(array $hourOffsets, ?string $country, ?string $userAgent, bool $expectedLearning): void
     {
         $connection = $this->createPersonalAccessTokenConnection();
         $windowFrom = $this->createWindowHour();
-        if (is_string($firstHourOffset)) {
+        foreach ($hourOffsets as $hourOffset) {
             $this->insertHourly($this->createGroup(
                 connection: $connection,
-                hour: $windowFrom->modify($firstHourOffset),
+                hour: $windowFrom->modify($hourOffset),
                 countries: is_string($country) ? [new ApiLogValueCount(value: $country, count: 1)] : [],
                 userAgents: is_string($userAgent) ? [new ApiLogValueCount(value: $userAgent, count: 1)] : [],
             ));
@@ -274,16 +270,18 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     }
 
     /**
-     * @return iterable<string, array{firstHourOffset: string|null, country: string|null, userAgent: string|null, expectedLearning: bool}>
+     * @return iterable<string, array{hourOffsets: list<string>, country: string|null, userAgent: string|null, expectedLearning: bool}>
      */
     public static function learningDataProvider(): iterable
     {
-        $row = ['firstHourOffset' => '-7 days', 'country' => self::COUNTRY, 'userAgent' => null, 'expectedLearning' => false];
+        $row = ['hourOffsets' => ['-7 days'], 'country' => self::COUNTRY, 'userAgent' => null, 'expectedLearning' => false];
 
-        yield 'first hour 6 days and 23 hours before the window' => [...$row, 'firstHourOffset' => '-167 hours', 'expectedLearning' => true];
+        yield 'first hour 6 days and 23 hours before the window' => [...$row, 'hourOffsets' => ['-167 hours'], 'expectedLearning' => true];
         yield 'first hour 7 days before the window' => $row;
-        yield 'no summary row' => [...$row, 'firstHourOffset' => null, 'expectedLearning' => true];
-        yield 'used only before the history window' => [...$row, 'firstHourOffset' => '-31 days', 'expectedLearning' => true];
+        yield 'no summary row' => [...$row, 'hourOffsets' => [], 'expectedLearning' => true];
+        yield 'used only before the history window' => [...$row, 'hourOffsets' => ['-31 days'], 'expectedLearning' => true];
+        yield 'used again a few hours ago after a break longer than the history' => [...$row, 'hourOffsets' => ['-40 days', '-3 hours'], 'expectedLearning' => true];
+        yield 'used once a week' => [...$row, 'hourOffsets' => ['-14 days', '-7 days']];
         yield 'history with a program and no country' => [...$row, 'country' => null, 'userAgent' => 'Claude-User/1.0'];
         yield 'history without a country and a program' => [...$row, 'country' => null, 'expectedLearning' => true];
     }
@@ -388,7 +386,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             channel: ApiLogChannel::Mcp,
             windowFrom: $windowFrom,
             groups: $groupCollection,
-            connections: $this->getConnectionResolver()->resolveConnections($groupCollection),
+            connections: $this->getConnectionResolver()->resolveActiveConnections($groupCollection),
             clientConnectionCounts: $builder->buildClientConnectionCounts($groupCollection),
             historyOperations: [self::READ_OPERATION],
         );
@@ -489,10 +487,5 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     private function getHistoryCache(): CacheItemPoolInterface
     {
         return self::getContainer()->get(McpOAuthTestConfiguration::API_ALERT_HISTORY_CACHE_POOL);
-    }
-
-    private function getDbalConnection(): Connection
-    {
-        return self::getContainer()->get('doctrine.dbal.default_connection');
     }
 }

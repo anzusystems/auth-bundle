@@ -294,7 +294,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
     {
         $setting = self::LOCKING_WITHOUT_ROW === $locking ? null : $this->createRuleSetting();
         $lockingVersion = match ($locking) {
-            self::LOCKING_OLD => (int) $setting?->getLockingVersion() + 1,
+            self::LOCKING_OLD => (int) $setting?->getLockingVersion() - 1,
             self::LOCKING_CHANGED_MEANWHILE => $setting?->getLockingVersion(),
             self::LOCKING_WITHOUT_ROW => 1,
             default => null,
@@ -394,10 +394,5 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
     private function getSettingRepository(): ApiAlertRuleSettingRepository
     {
         return self::getContainer()->get(ApiAlertRuleSettingRepository::class);
-    }
-
-    private function getDbalConnection(): Connection
-    {
-        return self::getContainer()->get('doctrine.dbal.default_connection');
     }
 }

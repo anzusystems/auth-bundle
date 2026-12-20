@@ -9,6 +9,7 @@ use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Repository\AbstractAnzuRepository;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
@@ -46,6 +47,7 @@ final class ApiAlertRuleSettingRepository extends AbstractAnzuRepository
             ->where(self::ALIAS . '.channel = :channel')
             ->setParameter('channel', $channel)
             ->getQuery()
+            ->setHint(Query::HINT_READ_ONLY, true)
             ->getResult()
         ;
 

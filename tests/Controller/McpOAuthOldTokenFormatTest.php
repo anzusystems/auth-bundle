@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
-use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Checker\GithubSecretScanningSignatureChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
@@ -13,7 +12,6 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthUsedRefreshTokenStore;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\AnzuTestKernel;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
-use AnzuSystems\AuthBundle\Tests\Data\HttpClient\GithubSecretScanningMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
@@ -21,7 +19,6 @@ use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Kernel\AnzuKernel;
 use AnzuSystems\Contracts\AnzuApp;
 use Monolog\Level;
-use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
@@ -36,8 +33,6 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
     private const string NEW_REFRESH_TOKEN_PATTERN = '~^anzu_mrt_[0-9a-f]{16}_[0-9a-f]{64}\z~';
     private const string SELECTOR_PATTERN = '~^[0-9a-f]{16}\z~';
     private const string IN_ONE_HOUR = '+1 hour';
-    private const string LEAKED_TOKENS_URI = '/api/mcp/leaked-tokens';
-    private const string GITHUB_LEAKED_TOKENS_URI = self::LEAKED_TOKENS_URI . '/github';
 
     public function testExchangeCodeIssuesTheOldFormat(): void
     {
@@ -187,7 +182,7 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $this->connectRedisToAClosedPort();
 
-        $response = $this->reportLeakedTokenFromGithub($tokens->accessToken);
+        $response = $this->sendGithubReport(json_encode([['token' => $tokens->accessToken]], JSON_THROW_ON_ERROR));
 
         self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $response->getStatusCode());
         $this->assertNotLogged(secret: $tokens->accessToken, expectedLevel: Level::Critical);
@@ -220,34 +215,7 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
 
     private function reportLeakedToken(string $token): Response
     {
-        self::$client->request(
-            method: Request::METHOD_POST,
-            uri: self::LEAKED_TOKENS_URI,
-            server: ['CONTENT_TYPE' => 'application/json'],
-            content: json_encode(['token' => $token], JSON_THROW_ON_ERROR),
-        );
-
-        return self::$client->getResponse();
-    }
-
-    private function reportLeakedTokenFromGithub(string $token): Response
-    {
-        $content = json_encode([['token' => $token]], JSON_THROW_ON_ERROR);
-        $keyIdentifier = GithubSecretScanningMockClientCallback::KEY_IDENTIFIER;
-        self::$client->request(
-            method: Request::METHOD_POST,
-            uri: self::GITHUB_LEAKED_TOKENS_URI,
-            server: [
-                'CONTENT_TYPE' => 'application/json',
-                self::createServerKey(GithubSecretScanningSignatureChecker::HEADER_KEY_IDENTIFIER) => $keyIdentifier,
-                self::createServerKey(GithubSecretScanningSignatureChecker::HEADER_SIGNATURE) => self::getContainer()
-                    ->get(GithubSecretScanningMockClientCallback::class)
-                    ->sign(content: $content, keyIdentifier: $keyIdentifier),
-            ],
-            content: $content,
-        );
-
-        return self::$client->getResponse();
+        return $this->sendReport(uri: McpOAuthTestConfiguration::LEAKED_TOKENS_PATH, content: json_encode(['token' => $token], JSON_THROW_ON_ERROR));
     }
 
     private function getAccessTokenStore(): McpOAuthAccessTokenStore

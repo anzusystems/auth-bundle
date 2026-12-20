@@ -33,6 +33,7 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
     private ?McpConnection $revokedConnection = null;
     private ?Closure $evaluateAction = null;
     private bool $hourlessFindingAdded = false;
+    private bool $countriesObserved = false;
 
     public function __construct(
         private readonly Connection $connection,
@@ -90,7 +91,12 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
 
             yield ApiAlertFinding::createForHour(
                 hour: $hour,
-                comparisons: [ApiAlertComparison::createThreshold(metric: TestApiAlertMetric::CallsPerHour, observed: $hour->calls, threshold: $minCalls)],
+                comparisons: [
+                    ApiAlertComparison::createThreshold(metric: TestApiAlertMetric::CallsPerHour, observed: $hour->calls, threshold: $minCalls),
+                    ...($this->countriesObserved
+                        ? [ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: $hour->countries, known: [])]
+                        : []),
+                ],
                 raisedSeverity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : null,
             );
         }
@@ -119,11 +125,17 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         $this->hourlessFindingAdded = true;
     }
 
+    public function observeCountries(): void
+    {
+        $this->countriesObserved = true;
+    }
+
     public function reset(): void
     {
         $this->removedConnection = null;
         $this->revokedConnection = null;
         $this->evaluateAction = null;
         $this->hourlessFindingAdded = false;
+        $this->countriesObserved = false;
     }
 }

@@ -167,7 +167,6 @@ final class McpOAuthServerController extends AbstractAnzuApiController
         } catch (McpOAuthTokenException $exception) {
             return $this->responseFactory->createTokenErrorResponse($exception);
         } catch (Throwable $exception) {
-            // The exception listener of the application would log the request body with the refresh token and verifier.
             $this->logger->error(self::LOG_MESSAGE_TOKEN_FAILED, ['exception' => $exception]);
 
             return $this->responseFactory->createServerErrorResponse();

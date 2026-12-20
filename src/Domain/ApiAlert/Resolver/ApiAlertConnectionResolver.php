@@ -33,7 +33,7 @@ final readonly class ApiAlertConnectionResolver
      *
      * @return array<string, ApiAlertConnection> the connections that are neither revoked nor expired, by McpConnection::getKey()
      */
-    public function resolveConnections(Collection $groups): array
+    public function resolveActiveConnections(Collection $groups): array
     {
         $idsByType = [];
         foreach ($groups as $group) {

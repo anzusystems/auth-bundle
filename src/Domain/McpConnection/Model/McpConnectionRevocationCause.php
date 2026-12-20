@@ -10,6 +10,8 @@ use AnzuSystems\Contracts\Entity\AnzuUser;
 final readonly class McpConnectionRevocationCause
 {
     public const string PARAM_BY_USER_ID = 'byUserId';
+    public const string PARAM_RULE = 'rule';
+    public const string PARAM_ALERT_ID = 'alertId';
 
     private function __construct(
         public ApiLogConnectionOperation $operation,
@@ -53,8 +55,8 @@ final readonly class McpConnectionRevocationCause
         }
         if (is_string($this->rule)) {
             return [
-                'rule' => $this->rule,
-                'alertId' => $this->alertId,
+                self::PARAM_RULE => $this->rule,
+                self::PARAM_ALERT_ID => $this->alertId,
             ];
         }
         if ($this->operation->is(ApiLogConnectionOperation::Revoked)) {

@@ -29,7 +29,6 @@ use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
-use Doctrine\DBAL\Connection;
 use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -172,7 +171,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         );
         $dto = $this->createResolveDto(alert: $alert, resolution: $resolution, note: $note);
         if (self::REFUSAL_OLD_VERSION === $refusal) {
-            $dto->lockingVersion = $alert->getLockingVersion() + 1;
+            $dto->lockingVersion = $alert->getLockingVersion() - 1;
         }
         if (self::REFUSAL_CHANGED_MEANWHILE === $refusal) {
             $this->changeStoredAlert($alert);
@@ -251,7 +250,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
             ownerNotifiedAt: $isOwnerNotified ? AnzuApp::date() : null,
         );
         $dto = new ApiAlertOwnerConfirmDto();
-        $dto->lockingVersion = $alert->getLockingVersion() + (self::REFUSAL_OLD_VERSION === $refusal ? 1 : 0);
+        $dto->lockingVersion = $alert->getLockingVersion() - (self::REFUSAL_OLD_VERSION === $refusal ? 1 : 0);
         if (self::REFUSAL_CHANGED_MEANWHILE === $refusal) {
             $this->changeStoredAlert($alert);
         }
@@ -398,10 +397,5 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
     private function getFacade(): ApiAlertFacade
     {
         return self::getContainer()->get(ApiAlertFacade::class);
-    }
-
-    private function getDbalConnection(): Connection
-    {
-        return self::getContainer()->get('doctrine.dbal.default_connection');
     }
 }

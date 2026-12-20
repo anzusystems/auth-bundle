@@ -33,6 +33,7 @@ use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\Contracts\AnzuApp;
+use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Generator;
@@ -323,7 +324,8 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     }
 
     /**
-     * Null for a finding of an hour older than the alert. The same hour writes only a higher severity.
+     * Null for a finding of an hour older than the alert. The same hour writes only a higher severity or a value the owner
+     * did not see when they confirmed the alert.
      */
     private function updateAlert(AbstractApiAlert $alert, AbstractApiAlert $found): ?AbstractApiAlert
     {
@@ -333,11 +335,13 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
             return null;
         }
         $isNewerHour = $foundHour > $alertHour;
-        if (false === $isNewerHour && $found->getSeverity()->getOrder() <= $alert->getSeverity()->getOrder()) {
-            return $alert;
-        }
+        $isWritten = $isNewerHour
+            || $found->getSeverity()->getOrder() > $alert->getSeverity()->getOrder()
+            || ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable && $this->alertManager->hasNewListedValue(alert: $alert, found: $found));
 
-        return $this->alertManager->updateFromFinding(alert: $alert, found: $found, isNewerHour: $isNewerHour);
+        return $isWritten
+            ? $this->alertManager->updateFromFinding(alert: $alert, found: $found, isNewerHour: $isNewerHour)
+            : $alert;
     }
 
     /**

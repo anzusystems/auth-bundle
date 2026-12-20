@@ -846,13 +846,15 @@ finding in the same hour (`relatedRules`) and, for a leak, the leak.
 ### Lifecycle
 
 * A connection has at most one open alert per rule. A finding of a newer hour raises its occurrences; a finding of the
-  same hour rewrites it only with a higher severity, and the severity never goes down.
+  same hour rewrites it only with a higher severity or, when the owner confirmed the alert, with a new listed value (see
+  below). The severity never goes down.
 * The confirmation of the owner holds only for the values they saw. When a finding rewrites the evidence of a confirmed
   alert and a list observed by its comparisons (such as countries, networks or user agent families) has a value that
   the stored evidence does not have, the engine clears the confirmation and the notification of the owner: the alert is
   `open` again and, when the rule has `ownerNotify`, the owner is warned again. Without `ownerNotify` the owner no longer
   sees the alert. A comparison of numbers has no such values and keeps the confirmation. A list keeps only its first 10
-  values, so a finding with a full list always counts as new, and so does a value that was cut earlier.
+  values, so a full list of a newer hour or of a higher severity always counts as new, and so does a value that was cut
+  earlier.
 * A revoked or expired connection is skipped. A rule resolved as `ok` for a connection is muted for it for
   `AbstractApiAlert::MUTE_DAYS` (30) days.
 * With `autoDisconnect` the engine revokes the connection (`autoRevoked`) and resolves the alert as

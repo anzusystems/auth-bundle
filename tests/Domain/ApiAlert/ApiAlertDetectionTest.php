@@ -699,6 +699,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
 
         yield 'new country in a newer hour' => $row;
         yield 'new unknown country in a newer hour' => [...$row, 'countries' => [null]];
+        yield 'new country in the same hour' => [...$row, 'hourOffset' => '+0 hours'];
         yield 'new country in the same hour with a higher severity' => [...$row, 'hourOffset' => '+0 hours', 'calls' => self::HIGH_CALLS];
         yield 'full list that may have lost a new country' => [...$row, 'confirmedCountries' => $fullList, 'countries' => $fullList];
         yield 'new country and a rule that does not notify the owner' => [
@@ -708,6 +709,13 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             'expectedNewWarnings' => 0,
         ];
         yield 'confirmed country in a newer hour' => [...$confirmedRow, 'countries' => [self::NEW_COUNTRY]];
+        yield 'confirmed country in the same hour' => [...$confirmedRow, 'hourOffset' => '+0 hours', 'countries' => [self::NEW_COUNTRY]];
+        yield 'confirmed full list in the same hour' => [
+            ...$confirmedRow,
+            'confirmedCountries' => $fullList,
+            'hourOffset' => '+0 hours',
+            'countries' => $fullList,
+        ];
         yield 'one of the confirmed countries in a newer hour' => [
             ...$confirmedRow,
             'confirmedCountries' => [self::NEW_COUNTRY, self::OTHER_COUNTRY],

@@ -35,7 +35,9 @@ final class ApiAlertManager extends AbstractManager
     public function updateFromFinding(AbstractApiAlert $alert, AbstractApiAlert $found, bool $isNewerHour, bool $flush = true): AbstractApiAlert
     {
         $this->trackModification($alert);
-        if ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable && $this->hasNewListedValue(alert: $alert, found: $found)) {
+        if ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable
+            && ($this->hasNewListedValue(alert: $alert, found: $found) || $this->hasFullList($found))
+        ) {
             $alert
                 ->setOwnerConfirmedAt(null)
                 ->setOwnerNotifiedAt(null)
@@ -143,21 +145,27 @@ final class ApiAlertManager extends AbstractManager
         $this->entityManager->detach($alert);
     }
 
-    /**
-     * The owner confirmed the values they saw in the stored evidence. A full list counts as new too, because its further
-     * values were cut.
-     */
-    private function hasNewListedValue(AbstractApiAlert $alert, AbstractApiAlert $found): bool
+    public function hasNewListedValue(AbstractApiAlert $alert, AbstractApiAlert $found): bool
     {
         $storedValues = $this->collectListedValues($alert);
 
         return array_any(
             $this->collectListedValues($found),
-            static fn (array $values, string $metric): bool => count($values) >= ApiAlertEvidence::COMPARISON_VALUES_LIMIT
-                || array_any(
-                    $values,
-                    static fn (?string $value): bool => false === in_array(needle: $value, haystack: $storedValues[$metric] ?? [], strict: true),
-                ),
+            static fn (array $values, string $metric): bool => array_any(
+                $values,
+                static fn (?string $value): bool => false === in_array(needle: $value, haystack: $storedValues[$metric] ?? [], strict: true),
+            ),
+        );
+    }
+
+    /**
+     * The further values of a full list were cut, a new one may be among them.
+     */
+    private function hasFullList(AbstractApiAlert $found): bool
+    {
+        return array_any(
+            $this->collectListedValues($found),
+            static fn (array $values): bool => count($values) >= ApiAlertEvidence::COMPARISON_VALUES_LIMIT,
         );
     }
 

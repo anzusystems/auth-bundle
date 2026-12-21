@@ -94,7 +94,6 @@ trait ApiAlertTestTrait
             errors: 0,
             denied: $denied,
             limited: $limited,
-            authFailures: 0,
             durationMsSum: 0,
             durationMsMax: 0,
             responseBytesSum: $responseBytesSum,

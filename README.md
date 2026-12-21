@@ -846,8 +846,8 @@ finding in the same hour (`relatedRules`) and, for a leak, the leak.
 ### Lifecycle
 
 * A connection has at most one open alert per rule. A finding of a newer hour raises its occurrences; a finding of the
-  same hour rewrites it only with a higher severity or, when the owner confirmed the alert, with a new listed value (see
-  below). The severity never goes down.
+  same hour rewrites it only with a higher severity or with a listed value (such as a country) the stored evidence does
+  not have. The severity never goes down.
 * The confirmation of the owner holds only for the values they saw. When a finding rewrites the evidence of a confirmed
   alert and a list observed by its comparisons (such as countries, networks or user agent families) has a value that
   the stored evidence does not have, the engine clears the confirmation and the notification of the owner: the alert is

@@ -724,6 +724,26 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         yield 'rule of numbers' => [...$confirmedRow, 'areCountriesObserved' => false];
     }
 
+    public function testNewCountryOfTheSameHourIsWrittenBeforeTheConfirmation(): void
+    {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $this->createRuleSetting(ownerNotify: true);
+        self::getContainer()->get(TestCallVolumeRule::class)->observeCountries();
+        $this->detect($this->createGroup(connection: $connection, hour: $hour, countries: $this->createValueCounts([self::NEW_COUNTRY])));
+
+        $this->detect($this->createGroup(
+            connection: $connection,
+            hour: $hour,
+            countries: $this->createValueCounts([self::NEW_COUNTRY, self::OTHER_COUNTRY]),
+        ));
+
+        $alert = $this->findAlert($connection);
+        self::assertSame([self::NEW_COUNTRY, self::OTHER_COUNTRY], $alert->getEvidence()['countries']);
+        self::assertSame(1, $alert->getOccurrences());
+        self::assertSame([$alert->getId()], $this->getAlertNotifier()->ownerWarningAlertIds);
+    }
+
     public function testAlertConfirmedDuringTheRunIsOpenAgainAfterANewCountry(): void
     {
         $connection = $this->createConnection();

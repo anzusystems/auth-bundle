@@ -665,7 +665,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame($expectedState, $alert->getState());
         self::assertSame($expectedOwnerNotified, $alert->getOwnerNotifiedAt() instanceof DateTimeImmutable);
         self::assertSame(
-            array_fill(0, $expectedNewWarnings, $alert->getId()),
+            array_fill(start_index: 0, count: $expectedNewWarnings, value: $alert->getId()),
             array_slice(array: $this->getAlertNotifier()->ownerWarningAlertIds, offset: $warnings),
         );
     }
@@ -728,59 +728,79 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
 
     /**
      * @param list<string> $ips
+     * @param list<string> $failureIps
      */
-    #[DataProvider('ownerConfirmationOfIpsDataProvider')]
-    public function testOwnerConfirmationHoldsForTheSeenIps(
-        bool $ownerConfirmsIps,
+    #[DataProvider('ownerConfirmationOfFailureIpsDataProvider')]
+    public function testOwnerConfirmationHoldsForTheIpsOfTheRejectedAttempts(
         array $ips,
+        array $failureIps,
         ApiAlertState $expectedState,
         int $expectedNewWarnings,
     ): void {
         $connection = $this->createConnection();
         $hour = $this->createWindowHour();
         $this->createRuleSetting(ownerNotify: true);
-        if ($ownerConfirmsIps) {
-            self::getContainer()->get(TestCallVolumeRule::class)->confirmIps();
-        }
-        $this->detect($this->createGroup(connection: $connection, hour: $hour, ips: $this->createValueCounts([self::SEEN_IP])));
+        self::getContainer()->get(TestCallVolumeRule::class)->observeFailureIps();
+        $seenIps = $this->createValueCounts([self::SEEN_IP]);
+        $this->detect($this->createGroup(connection: $connection, hour: $hour, ips: $seenIps, failureIps: $seenIps));
         $this->confirmAlert($this->findAlert($connection));
         $warnings = count($this->getAlertNotifier()->ownerWarningAlertIds);
 
-        $this->detect($this->createGroup(connection: $connection, hour: $hour, ips: $this->createValueCounts($ips)));
+        $this->detect($this->createGroup(
+            connection: $connection,
+            hour: $hour,
+            ips: $this->createValueCounts($ips),
+            failureIps: $this->createValueCounts($failureIps),
+        ));
 
         $alert = $this->findAlert($connection);
         self::assertSame($expectedState, $alert->getState());
         self::assertSame(
-            array_fill(0, $expectedNewWarnings, $alert->getId()),
+            array_fill(start_index: 0, count: $expectedNewWarnings, value: $alert->getId()),
             array_slice(array: $this->getAlertNotifier()->ownerWarningAlertIds, offset: $warnings),
         );
     }
 
     /**
-     * @return iterable<string, array{ownerConfirmsIps: bool, ips: list<string>, expectedState: ApiAlertState, expectedNewWarnings: int}>
+     * @return iterable<string, array{ips: list<string>, failureIps: list<string>, expectedState: ApiAlertState, expectedNewWarnings: int}>
      */
-    public static function ownerConfirmationOfIpsDataProvider(): iterable
+    public static function ownerConfirmationOfFailureIpsDataProvider(): iterable
     {
-        $row = [
-            'ownerConfirmsIps' => true,
-            'ips' => [self::SEEN_IP, self::OTHER_IP],
+        $bothIps = [self::SEEN_IP, self::OTHER_IP];
+        $confirmedRow = ['expectedState' => ApiAlertState::OwnerConfirmed, 'expectedNewWarnings' => 0];
+
+        yield 'new IP of a rejected attempt' => [
+            'ips' => $bothIps,
+            'failureIps' => $bothIps,
             'expectedState' => ApiAlertState::Open,
             'expectedNewWarnings' => 1,
         ];
+        yield 'seen IP of a rejected attempt' => ['ips' => [self::SEEN_IP], 'failureIps' => [self::SEEN_IP], ...$confirmedRow];
+        yield 'new IP of a call of the owner' => ['ips' => $bothIps, 'failureIps' => [self::SEEN_IP], ...$confirmedRow];
+    }
 
-        yield 'new IP of a rule whose owner confirms the IPs' => $row;
-        yield 'seen IP of a rule whose owner confirms the IPs' => [
-            ...$row,
-            'ips' => [self::SEEN_IP],
-            'expectedState' => ApiAlertState::OwnerConfirmed,
-            'expectedNewWarnings' => 0,
-        ];
-        yield 'new IP of a rule whose owner confirms only the listed values' => [
-            ...$row,
-            'ownerConfirmsIps' => false,
-            'expectedState' => ApiAlertState::OwnerConfirmed,
-            'expectedNewWarnings' => 0,
-        ];
+    public function testValueConfirmedInAnEarlierHourKeepsTheConfirmation(): void
+    {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $this->createRuleSetting(ownerNotify: true);
+        self::getContainer()->get(TestCallVolumeRule::class)->observeCountries();
+        $this->detect($this->createGroup(
+            connection: $connection,
+            hour: $hour,
+            countries: $this->createValueCounts([self::NEW_COUNTRY, self::OTHER_COUNTRY]),
+        ));
+        $this->confirmAlert($this->findAlert($connection));
+        $warnings = count($this->getAlertNotifier()->ownerWarningAlertIds);
+
+        $this->detect($this->createGroup(connection: $connection, hour: $hour->modify('+1 hour'), countries: $this->createValueCounts([self::OTHER_COUNTRY])));
+        $this->detect($this->createGroup(connection: $connection, hour: $hour->modify('+2 hours'), countries: $this->createValueCounts([self::NEW_COUNTRY])));
+
+        $alert = $this->findAlert($connection);
+        self::assertSame(ApiAlertState::OwnerConfirmed, $alert->getState());
+        self::assertSame(3, $alert->getOccurrences());
+        self::assertSame([self::NEW_COUNTRY, self::OTHER_COUNTRY], $alert->getEvidence()['comparisons'][1]['observed']);
+        self::assertCount($warnings, $this->getAlertNotifier()->ownerWarningAlertIds);
     }
 
     public function testNewCountryOfTheSameHourIsWrittenBeforeTheConfirmation(): void

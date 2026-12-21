@@ -60,6 +60,19 @@ final readonly class ApiAlertComparison
     }
 
     /**
+     * @param list<int|string|null> $observed
+     */
+    public static function createObserved(BackedEnum $metric, array $observed): self
+    {
+        return new self(
+            metric: (string) $metric->value,
+            observed: self::toTexts($observed),
+            baseline: null,
+            threshold: null,
+        );
+    }
+
+    /**
      * Numbers such as networks become texts: a list of a comparison holds only texts and null. Each list keeps its first
      * ApiAlertEvidence::COMPARISON_VALUES_LIMIT values, because a client picks its User-Agents itself and could fill the evidence.
      *

@@ -13,7 +13,6 @@ final readonly class ApiAlertRuleDefinition
     /**
      * @param list<ApiAlertParamInterface> $params
      * @param list<string> $historyOperations the tools whose calls a window rule reads in the history hours
-     * @param bool $ownerConfirmsIps the confirmation of the owner holds also only for the IP addresses of the evidence
      */
     public function __construct(
         public ApiAlertSeverity $baseSeverity,
@@ -21,7 +20,6 @@ final readonly class ApiAlertRuleDefinition
         public ApiAlertRuleSwitch $autoDisconnect,
         public array $params = [],
         public array $historyOperations = [],
-        public bool $ownerConfirmsIps = false,
     ) {
     }
 

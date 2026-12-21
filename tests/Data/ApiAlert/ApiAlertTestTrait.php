@@ -52,6 +52,7 @@ trait ApiAlertTestTrait
      * @param list<ApiLogValueCount> $countries
      * @param list<ApiLogValueCount> $asns
      * @param list<ApiLogValueCount> $ips
+     * @param list<ApiLogValueCount> $failureIps
      * @param list<ApiLogValueCount> $userAgents
      * @param list<ApiLogValueCount> $failureReasons
      * @param list<string> $contextIds
@@ -66,6 +67,7 @@ trait ApiAlertTestTrait
         array $countries = [],
         array $asns = [],
         array $ips = [],
+        array $failureIps = [],
         array $userAgents = [],
         array $failureReasons = [],
         array $contextIds = [],
@@ -101,6 +103,7 @@ trait ApiAlertTestTrait
             contextIds: $contextIds,
             distinctIps: count($ips),
             ips: $ips,
+            failureIps: $failureIps,
             countries: $countries,
             asns: $asns,
             userAgents: $userAgents,

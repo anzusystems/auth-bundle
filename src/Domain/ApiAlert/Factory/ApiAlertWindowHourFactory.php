@@ -38,7 +38,8 @@ final readonly class ApiAlertWindowHourFactory
             countries: $this->collectValues($groups, static fn (ApiLogHourlyGroup $group): array => $group->countries),
             asns: $this->collectAsns($groups),
             userAgentFamilies: $this->collectUserAgentFamilies($groups),
-            ips: $this->collectIps($groups),
+            ips: $this->collectIps($groups, static fn (ApiLogHourlyGroup $group): array => $group->ips),
+            failureIps: $this->collectIps($groups, static fn (ApiLogHourlyGroup $group): array => $group->failureIps),
             contextIds: $this->collectContextIds($groups),
             credentialName: $credential->name,
             credentialClientId: $credential->clientId,
@@ -139,13 +140,14 @@ final readonly class ApiAlertWindowHourFactory
 
     /**
      * @param list<ApiLogHourlyGroup> $groups
+     * @param callable(ApiLogHourlyGroup): list<ApiLogValueCount> $getIps
      *
      * @return list<string>
      */
-    private function collectIps(array $groups): array
+    private function collectIps(array $groups, callable $getIps): array
     {
         return array_filter(
-            $this->collectValues($groups, static fn (ApiLogHourlyGroup $group): array => $group->ips),
+            $this->collectValues($groups, $getIps),
             is_string(...),
         ) |> array_values(...);
     }

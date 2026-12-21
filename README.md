@@ -808,6 +808,9 @@ evidence stores the value of the case:
 * `ApiAlertComparison::createNewValues(BackedEnum $metric, list<int|string|null> $new, list<int|string|null> $known)`:
   values the connection had not used before (`observed`) and the values it used (`baseline`), without a threshold.
   Numbers such as networks become texts, so a list in a comparison holds only texts and null.
+* `ApiAlertComparison::createObserved(BackedEnum $metric, list<int|string|null> $observed)`: values of the hour without
+  a baseline or a threshold, such as the IPs of the rejected authentications (`ApiAlertWindowHour::$failureIps`). As in
+  every list, a new value clears the confirmation of the owner (see *Lifecycle*).
 
 Every list of a comparison, also the one of `createThreshold()`, keeps its first
 `ApiAlertEvidence::COMPARISON_VALUES_LIMIT` (10) values.
@@ -854,7 +857,8 @@ finding in the same hour (`relatedRules`) and, for a leak, the leak.
   `open` again and, when the rule has `ownerNotify`, the owner is warned again. Without `ownerNotify` the owner no longer
   sees the alert. A comparison of numbers has no such values and keeps the confirmation. A list keeps only its first 10
   values, so a full list of a newer hour or of a higher severity always counts as new, and so does a value that was cut
-  earlier.
+  earlier. While the confirmation holds, the evidence keeps the confirmed lists and takes only the numbers of the
+  finding, so a value the owner confirmed in an earlier hour keeps the confirmation when it comes back.
 * A revoked or expired connection is skipped. A rule resolved as `ok` for a connection is muted for it for
   `AbstractApiAlert::MUTE_DAYS` (30) days.
 * With `autoDisconnect` the engine revokes the connection (`autoRevoked`) and resolves the alert as

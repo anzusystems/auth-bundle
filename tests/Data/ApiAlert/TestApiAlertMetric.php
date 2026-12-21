@@ -13,6 +13,7 @@ enum TestApiAlertMetric: string implements EnumInterface
 
     case CallsPerHour = 'callsPerHour';
     case NewCountries = 'newCountries';
+    case FailureIps = 'failureIps';
 
     public const Default = self::CallsPerHour;
 }

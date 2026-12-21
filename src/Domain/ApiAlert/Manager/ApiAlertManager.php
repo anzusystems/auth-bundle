@@ -18,8 +18,6 @@ use Doctrine\Common\Collections\Collection;
 
 final class ApiAlertManager extends AbstractManager
 {
-    private const string EVIDENCE_IPS = 'evidence.ips';
-
     public function __construct(
         private readonly ApiAlertRepository $alertRepository,
     ) {
@@ -38,17 +36,19 @@ final class ApiAlertManager extends AbstractManager
         AbstractApiAlert $alert,
         AbstractApiAlert $found,
         bool $isNewerHour,
-        bool $withIps,
         bool $flush = true,
     ): AbstractApiAlert {
         $this->trackModification($alert);
-        if ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable
-            && ($this->hasNewListedValue(alert: $alert, found: $found, withIps: $withIps) || $this->hasFullList($found, $withIps))
-        ) {
-            $alert
-                ->setOwnerConfirmedAt(null)
-                ->setOwnerNotifiedAt(null)
-            ;
+        $evidence = $found->getEvidence();
+        if ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable) {
+            if ($this->hasNewListedValue(alert: $alert, found: $found) || $this->hasFullList($found)) {
+                $alert
+                    ->setOwnerConfirmedAt(null)
+                    ->setOwnerNotifiedAt(null)
+                ;
+            } else {
+                $evidence = $this->keepConfirmedLists(evidence: $evidence, confirmed: $alert->getEvidence());
+            }
         }
         if ($found->getSeverity()->getOrder() > $alert->getSeverity()->getOrder()) {
             $alert->setSeverity($found->getSeverity());
@@ -60,7 +60,7 @@ final class ApiAlertManager extends AbstractManager
             $alert->setOccurrences($alert->getOccurrences() + 1);
         }
         $alert
-            ->setEvidence($found->getEvidence())
+            ->setEvidence($evidence)
             ->setCredentialName($found->getCredentialName())
             ->setCredentialClientId($found->getCredentialClientId())
         ;
@@ -152,12 +152,12 @@ final class ApiAlertManager extends AbstractManager
         $this->entityManager->detach($alert);
     }
 
-    public function hasNewListedValue(AbstractApiAlert $alert, AbstractApiAlert $found, bool $withIps): bool
+    public function hasNewListedValue(AbstractApiAlert $alert, AbstractApiAlert $found): bool
     {
-        $storedValues = $this->collectListedValues($alert, $withIps);
+        $storedValues = $this->collectListedValues($alert->getEvidence());
 
         return array_any(
-            $this->collectListedValues($found, $withIps),
+            $this->collectListedValues($found->getEvidence()),
             static fn (array $values, string $metric): bool => array_any(
                 $values,
                 static fn (?string $value): bool => false === in_array(needle: $value, haystack: $storedValues[$metric] ?? [], strict: true),
@@ -168,30 +168,52 @@ final class ApiAlertManager extends AbstractManager
     /**
      * The further values of a full list were cut, a new one may be among them.
      */
-    private function hasFullList(AbstractApiAlert $found, bool $withIps): bool
+    private function hasFullList(AbstractApiAlert $found): bool
     {
         return array_any(
-            $this->collectListedValues($found, $withIps),
-            static fn (array $values, string $key): bool => count($values) >= (self::EVIDENCE_IPS === $key
-                ? ApiAlertEvidence::IPS_LIMIT
-                : ApiAlertEvidence::COMPARISON_VALUES_LIMIT),
+            $this->collectListedValues($found->getEvidence()),
+            static fn (array $values): bool => count($values) >= ApiAlertEvidence::COMPARISON_VALUES_LIMIT,
         );
     }
 
     /**
-     * @return array<string, list<string|null>> by metric, without the comparisons of numbers; the IP addresses of the
-     *     evidence under EVIDENCE_IPS
+     * The lists of a finding that keeps the confirmation hold only confirmed values, so the confirmed lists stay: a value
+     * the owner saw in an earlier hour keeps the confirmation when it comes back. The numbers come from the finding.
+     *
+     * @param array<string, mixed> $evidence
+     * @param array<string, mixed> $confirmed
+     *
+     * @return array<string, mixed>
      */
-    private function collectListedValues(AbstractApiAlert $alert, bool $withIps): array
+    private function keepConfirmedLists(array $evidence, array $confirmed): array
+    {
+        $isList = static fn (array $comparison): bool => is_array($comparison['observed']);
+        $confirmedLists = array_filter($confirmed['comparisons'] ?? [], $isList);
+        $confirmedMetrics = array_column(array: $confirmedLists, column_key: 'metric');
+        $evidence['comparisons'] = [
+            ...array_filter(
+                $evidence['comparisons'] ?? [],
+                static fn (array $comparison): bool => false === $isList($comparison)
+                    || false === in_array(needle: $comparison['metric'], haystack: $confirmedMetrics, strict: true),
+            ),
+            ...$confirmedLists,
+        ] |> array_values(...);
+
+        return $evidence;
+    }
+
+    /**
+     * @param array<string, mixed> $evidence
+     *
+     * @return array<string, list<string|null>> by metric, without the comparisons of numbers
+     */
+    private function collectListedValues(array $evidence): array
     {
         $values = [];
-        foreach ($alert->getEvidence()['comparisons'] ?? [] as $comparison) {
+        foreach ($evidence['comparisons'] ?? [] as $comparison) {
             if (is_array($comparison['observed'])) {
                 $values[$comparison['metric']] = [...$values[$comparison['metric']] ?? [], ...$comparison['observed']];
             }
-        }
-        if ($withIps) {
-            $values[self::EVIDENCE_IPS] = $alert->getEvidence()['ips'] ?? [];
         }
 
         return $values;

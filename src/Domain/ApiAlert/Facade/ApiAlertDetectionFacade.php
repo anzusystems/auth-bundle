@@ -281,7 +281,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         }
         $wasHigh = $openAlert?->getSeverity()->is(ApiAlertSeverity::High) ?? false;
         $alert = $openAlert instanceof AbstractApiAlert
-            ? $this->updateAlert(alert: $openAlert, found: $found, withIps: $detected->rule->getDefinition()->ownerConfirmsIps)
+            ? $this->updateAlert(alert: $openAlert, found: $found)
             : $this->createAlert(alert: $found, batch: $batch);
         if (null === $alert) {
             return;
@@ -326,7 +326,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
      * Null for a finding of an hour older than the alert. The same hour writes only a higher severity or a listed value
      * the stored evidence does not have.
      */
-    private function updateAlert(AbstractApiAlert $alert, AbstractApiAlert $found, bool $withIps): ?AbstractApiAlert
+    private function updateAlert(AbstractApiAlert $alert, AbstractApiAlert $found): ?AbstractApiAlert
     {
         $alertHour = intdiv($alert->getLastSeenAt()->getTimestamp(), self::SECONDS_PER_HOUR);
         $foundHour = intdiv($found->getLastSeenAt()->getTimestamp(), self::SECONDS_PER_HOUR);
@@ -336,10 +336,10 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         $isNewerHour = $foundHour > $alertHour;
         $isWritten = $isNewerHour
             || $found->getSeverity()->getOrder() > $alert->getSeverity()->getOrder()
-            || $this->alertManager->hasNewListedValue(alert: $alert, found: $found, withIps: $withIps);
+            || $this->alertManager->hasNewListedValue(alert: $alert, found: $found);
 
         return $isWritten
-            ? $this->alertManager->updateFromFinding(alert: $alert, found: $found, isNewerHour: $isNewerHour, withIps: $withIps)
+            ? $this->alertManager->updateFromFinding(alert: $alert, found: $found, isNewerHour: $isNewerHour)
             : $alert;
     }
 

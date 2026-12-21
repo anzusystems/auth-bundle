@@ -18,6 +18,8 @@ use Doctrine\Common\Collections\Collection;
 
 final class ApiAlertManager extends AbstractManager
 {
+    private const string EVIDENCE_IPS = 'evidence.ips';
+
     public function __construct(
         private readonly ApiAlertRepository $alertRepository,
     ) {
@@ -32,11 +34,16 @@ final class ApiAlertManager extends AbstractManager
         return $alert;
     }
 
-    public function updateFromFinding(AbstractApiAlert $alert, AbstractApiAlert $found, bool $isNewerHour, bool $flush = true): AbstractApiAlert
-    {
+    public function updateFromFinding(
+        AbstractApiAlert $alert,
+        AbstractApiAlert $found,
+        bool $isNewerHour,
+        bool $withIps,
+        bool $flush = true,
+    ): AbstractApiAlert {
         $this->trackModification($alert);
         if ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable
-            && ($this->hasNewListedValue(alert: $alert, found: $found) || $this->hasFullList($found))
+            && ($this->hasNewListedValue(alert: $alert, found: $found, withIps: $withIps) || $this->hasFullList($found, $withIps))
         ) {
             $alert
                 ->setOwnerConfirmedAt(null)
@@ -145,12 +152,12 @@ final class ApiAlertManager extends AbstractManager
         $this->entityManager->detach($alert);
     }
 
-    public function hasNewListedValue(AbstractApiAlert $alert, AbstractApiAlert $found): bool
+    public function hasNewListedValue(AbstractApiAlert $alert, AbstractApiAlert $found, bool $withIps): bool
     {
-        $storedValues = $this->collectListedValues($alert);
+        $storedValues = $this->collectListedValues($alert, $withIps);
 
         return array_any(
-            $this->collectListedValues($found),
+            $this->collectListedValues($found, $withIps),
             static fn (array $values, string $metric): bool => array_any(
                 $values,
                 static fn (?string $value): bool => false === in_array(needle: $value, haystack: $storedValues[$metric] ?? [], strict: true),
@@ -161,24 +168,30 @@ final class ApiAlertManager extends AbstractManager
     /**
      * The further values of a full list were cut, a new one may be among them.
      */
-    private function hasFullList(AbstractApiAlert $found): bool
+    private function hasFullList(AbstractApiAlert $found, bool $withIps): bool
     {
         return array_any(
-            $this->collectListedValues($found),
-            static fn (array $values): bool => count($values) >= ApiAlertEvidence::COMPARISON_VALUES_LIMIT,
+            $this->collectListedValues($found, $withIps),
+            static fn (array $values, string $key): bool => count($values) >= (self::EVIDENCE_IPS === $key
+                ? ApiAlertEvidence::IPS_LIMIT
+                : ApiAlertEvidence::COMPARISON_VALUES_LIMIT),
         );
     }
 
     /**
-     * @return array<string, list<string|null>> by metric, without the comparisons of numbers
+     * @return array<string, list<string|null>> by metric, without the comparisons of numbers; the IP addresses of the
+     *     evidence under EVIDENCE_IPS
      */
-    private function collectListedValues(AbstractApiAlert $alert): array
+    private function collectListedValues(AbstractApiAlert $alert, bool $withIps): array
     {
         $values = [];
         foreach ($alert->getEvidence()['comparisons'] ?? [] as $comparison) {
             if (is_array($comparison['observed'])) {
                 $values[$comparison['metric']] = [...$values[$comparison['metric']] ?? [], ...$comparison['observed']];
             }
+        }
+        if ($withIps) {
+            $values[self::EVIDENCE_IPS] = $alert->getEvidence()['ips'] ?? [];
         }
 
         return $values;

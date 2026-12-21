@@ -63,6 +63,8 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     private const string KNOWN_COUNTRY = 'SK';
     private const string NEW_COUNTRY = 'CZ';
     private const string OTHER_COUNTRY = 'DE';
+    private const string SEEN_IP = '192.0.2.1';
+    private const string OTHER_IP = '198.51.100.1';
     private const string APP_REDIS_SERVICE_ID = 'TestRedis';
     private const string ALERT_TABLE = 'api_alert';
     private const string DATETIME_FORMAT = 'Y-m-d H:i:s';
@@ -722,6 +724,63 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             'countries' => [self::OTHER_COUNTRY],
         ];
         yield 'rule of numbers' => [...$confirmedRow, 'areCountriesObserved' => false];
+    }
+
+    /**
+     * @param list<string> $ips
+     */
+    #[DataProvider('ownerConfirmationOfIpsDataProvider')]
+    public function testOwnerConfirmationHoldsForTheSeenIps(
+        bool $ownerConfirmsIps,
+        array $ips,
+        ApiAlertState $expectedState,
+        int $expectedNewWarnings,
+    ): void {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $this->createRuleSetting(ownerNotify: true);
+        if ($ownerConfirmsIps) {
+            self::getContainer()->get(TestCallVolumeRule::class)->confirmIps();
+        }
+        $this->detect($this->createGroup(connection: $connection, hour: $hour, ips: $this->createValueCounts([self::SEEN_IP])));
+        $this->confirmAlert($this->findAlert($connection));
+        $warnings = count($this->getAlertNotifier()->ownerWarningAlertIds);
+
+        $this->detect($this->createGroup(connection: $connection, hour: $hour, ips: $this->createValueCounts($ips)));
+
+        $alert = $this->findAlert($connection);
+        self::assertSame($expectedState, $alert->getState());
+        self::assertSame(
+            array_fill(0, $expectedNewWarnings, $alert->getId()),
+            array_slice(array: $this->getAlertNotifier()->ownerWarningAlertIds, offset: $warnings),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{ownerConfirmsIps: bool, ips: list<string>, expectedState: ApiAlertState, expectedNewWarnings: int}>
+     */
+    public static function ownerConfirmationOfIpsDataProvider(): iterable
+    {
+        $row = [
+            'ownerConfirmsIps' => true,
+            'ips' => [self::SEEN_IP, self::OTHER_IP],
+            'expectedState' => ApiAlertState::Open,
+            'expectedNewWarnings' => 1,
+        ];
+
+        yield 'new IP of a rule whose owner confirms the IPs' => $row;
+        yield 'seen IP of a rule whose owner confirms the IPs' => [
+            ...$row,
+            'ips' => [self::SEEN_IP],
+            'expectedState' => ApiAlertState::OwnerConfirmed,
+            'expectedNewWarnings' => 0,
+        ];
+        yield 'new IP of a rule whose owner confirms only the listed values' => [
+            ...$row,
+            'ownerConfirmsIps' => false,
+            'expectedState' => ApiAlertState::OwnerConfirmed,
+            'expectedNewWarnings' => 0,
+        ];
     }
 
     public function testNewCountryOfTheSameHourIsWrittenBeforeTheConfirmation(): void

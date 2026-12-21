@@ -34,6 +34,7 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
     private ?Closure $evaluateAction = null;
     private bool $hourlessFindingAdded = false;
     private bool $countriesObserved = false;
+    private bool $ipsConfirmed = false;
 
     public function __construct(
         private readonly Connection $connection,
@@ -53,6 +54,7 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
             autoDisconnect: ApiAlertRuleSwitch::Optional,
             params: TestCallVolumeParam::cases(),
             historyOperations: [self::HISTORY_OPERATION],
+            ownerConfirmsIps: $this->ipsConfirmed,
         );
     }
 
@@ -130,6 +132,11 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         $this->countriesObserved = true;
     }
 
+    public function confirmIps(): void
+    {
+        $this->ipsConfirmed = true;
+    }
+
     public function reset(): void
     {
         $this->removedConnection = null;
@@ -137,5 +144,6 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         $this->evaluateAction = null;
         $this->hourlessFindingAdded = false;
         $this->countriesObserved = false;
+        $this->ipsConfirmed = false;
     }
 }

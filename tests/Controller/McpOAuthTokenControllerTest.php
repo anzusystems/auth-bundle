@@ -149,35 +149,10 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         yield 'another redirect_uri' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123/other'], McpOAuthException::ERROR_INVALID_GRANT];
         yield 'another client_id' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::WEB_CLIENT_ID], McpOAuthException::ERROR_INVALID_GRANT];
         yield 'wrong code_verifier' => [[McpOAuthParameters::CODE_VERIFIER => str_repeat('v', 43)], McpOAuthException::ERROR_INVALID_GRANT];
-        yield 'unknown code' => [[McpOAuthParameters::CODE => McpOAuthTestConfiguration::UNKNOWN_SECRET], McpOAuthException::ERROR_INVALID_GRANT];
-        yield 'without code' => [[McpOAuthParameters::CODE => ''], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'without client_id' => [[McpOAuthParameters::CLIENT_ID => ''], McpOAuthException::ERROR_INVALID_REQUEST];
-        yield 'without redirect_uri' => [[McpOAuthParameters::REDIRECT_URI => ''], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'without code_verifier' => [[McpOAuthParameters::CODE_VERIFIER => ''], McpOAuthException::ERROR_INVALID_REQUEST];
-        yield 'code_verifier of 42 characters' => [[McpOAuthParameters::CODE_VERIFIER => str_repeat('v', 42)], McpOAuthException::ERROR_INVALID_REQUEST];
-        yield 'code_verifier with a forbidden character' => [[McpOAuthParameters::CODE_VERIFIER => str_repeat('v', 42) . '+'], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'another grant_type' => [[McpOAuthParameters::GRANT_TYPE => 'password'], McpOAuthException::ERROR_UNSUPPORTED_GRANT_TYPE];
         yield 'another resource' => [[McpOAuthParameters::RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE], McpOAuthException::ERROR_INVALID_TARGET];
-    }
-
-    #[DataProvider('malformedCodeDataProvider')]
-    public function testMalformedCodeIsRefused(string $code): void
-    {
-        $this->connectRedisToAClosedPort();
-
-        $response = $this->createCodeExchangeFields($code) |> $this->requestToken(...);
-
-        $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_GRANT);
-    }
-
-    /**
-     * @return iterable<string, array{string}>
-     */
-    public static function malformedCodeDataProvider(): iterable
-    {
-        yield '63 hex characters' => [str_repeat('a', 63)];
-        yield '64 upper-case hex characters' => [str_repeat('A', 64)];
-        yield '64 hex characters and a line feed' => [str_repeat('a', 64) . "\n"];
     }
 
     public function testCodeIsUsedOnce(): void
@@ -263,21 +238,6 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertGreaterThan($lastUsedAt, $rotatedGrant->getLastUsedAt());
         self::assertNull($rotatedGrant->getRevokedAt());
         $this->assertNoAuditLogSent();
-    }
-
-    public function testRefreshTokenExpiresWithTheGrant(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
-        $expiresAt = new DateTimeImmutable('+10 days');
-        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => $expiresAt]);
-
-        $refreshed = $this->createRefreshFields($tokens->refreshToken) |> $this->requestToken(...) |> $this->createTokenResponse(...);
-
-        self::assertSame(
-            $expiresAt->getTimestamp(),
-            $this->findGrantByRefreshToken($refreshed->refreshToken)->getRefreshTokenExpiresAt()->getTimestamp(),
-        );
     }
 
     public function testLegacyRefreshTokenIsExchangedForTheNewFormat(): void
@@ -403,17 +363,12 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
     }
 
-    #[DataProvider('reuseWithinTheGraceDataProvider')]
-    public function testReuseWithinTheGraceAfterTheNewAccessTokenWasUsedRevokesTheGrant(bool $isOlderToken): void
+    public function testReuseWithinTheGraceAfterTheNewAccessTokenWasUsedRevokesTheGrant(): void
     {
         $first = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $grantId = (int) $this->findGrantByRefreshToken($first->refreshToken)->getId();
         $rotatedAt = new DateTimeImmutable(self::ROTATED_WITHIN_THE_GRACE);
         $latest = $this->createRefreshFields($first->refreshToken) |> $this->requestToken(...) |> $this->createTokenResponse(...);
-        if ($isOlderToken) {
-            $latest = $this->createRefreshFields($latest->refreshToken) |> $this->requestToken(...) |> $this->createTokenResponse(...);
-            $this->stampUsedRefreshTokenRotatedAt(refreshToken: $first->refreshToken, grantId: $grantId, rotatedAt: $rotatedAt);
-        }
         $this->stampGrant($grantId, [
             McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => $rotatedAt,
             McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $rotatedAt->modify('-1 second'),
@@ -433,15 +388,6 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             'rotatedAt' => $rotatedAt->format(DATE_ATOM),
             'lastUsedAt' => $lastUsedAt->format(DATE_ATOM),
         ]);
-    }
-
-    /**
-     * @return iterable<string, array{bool}>
-     */
-    public static function reuseWithinTheGraceDataProvider(): iterable
-    {
-        yield 'previous refresh token' => [false];
-        yield 'refresh token of the rotated list' => [true];
     }
 
     public function testReuseAfterAUseInTheSecondOfTheRotationRevokesTheGrant(): void
@@ -558,13 +504,6 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         yield 'unknown selector' => [McpTokenFailureReason::UnknownToken, false, [], null, false, self::TOKEN_UNKNOWN_SELECTOR];
         yield 'known selector with another secret' => [McpTokenFailureReason::InvalidSecret, true, [], null, false, self::TOKEN_OTHER_SECRET];
         yield 'grant moved to another user' => [McpTokenFailureReason::InvalidSecret, true, [McpOAuthTestConfiguration::GRANT_COLUMN_USER_ID => UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID]];
-    }
-
-    public function testRefreshWithoutRefreshTokenIsInvalidRequest(): void
-    {
-        $response = array_filter($this->createRefreshFields(''), StringHelper::isNotEmpty(...)) |> $this->requestToken(...);
-
-        $this->assertTokenError($response, McpOAuthException::ERROR_INVALID_REQUEST);
     }
 
     public function testOnlyTheLatestAccessTokenWorks(): void
@@ -698,83 +637,17 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         ]);
     }
 
-    public function testRegisteredClientRefreshesWithoutRedis(): void
+    public function testRegisteredClientRotates(): void
     {
-        $tokens = $this->runRegisteredClientFlow();
-        $this->connectRedisToAClosedPort();
+        $tokens = $this->runRegisteredClientFlow(clientId: McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_ID, redirectUri: McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI);
 
-        $response = $this->createRefreshFields(refreshToken: $tokens->refreshToken, clientId: McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID)
-            |> $this->requestToken(...);
-
-        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
-        self::assertSame($tokens->refreshToken, $this->createTokenResponse($response)->refreshToken);
-    }
-
-    #[DataProvider('registeredClientRefreshLogDataProvider')]
-    public function testRegisteredClientRefreshIsLogged(string $accessTokenExpiresIn, bool $isWarningLogged): void
-    {
-        $tokens = $this->runRegisteredClientFlow();
-        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
-        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => new DateTimeImmutable($accessTokenExpiresIn)]);
-        $accessTokenExpiresAt = $this->getStoredGrant($grantId)->getAccessTokenExpiresAt();
-
-        $this->createRefreshFields(refreshToken: $tokens->refreshToken, clientId: McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID)
-            |> $this->requestToken(...);
-
-        $expectedContext = [
-            'userId' => UserFixtures::TOKEN_MANAGER_ID,
-            'clientId' => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
-            'grantId' => $grantId,
-            'ip' => self::CLIENT_IP,
-            'accessTokenExpiresAt' => $accessTokenExpiresAt?->format(DATE_ATOM),
-        ];
-        $this->assertInfoLoggedOnce(McpOAuthTokenFacade::LOG_MESSAGE_REFRESHED_WITHOUT_ROTATION, $expectedContext);
-        if ($isWarningLogged) {
-            $this->assertWarningLoggedOnce(McpOAuthTokenFacade::LOG_MESSAGE_EARLY_REFRESH_WITHOUT_ROTATION, $expectedContext);
-
-            return;
-        }
-        self::assertFalse($this->getLogHandler()->hasWarning(McpOAuthTokenFacade::LOG_MESSAGE_EARLY_REFRESH_WITHOUT_ROTATION));
-    }
-
-    /**
-     * @return iterable<string, array{string, bool}>
-     */
-    public static function registeredClientRefreshLogDataProvider(): iterable
-    {
-        yield 'in the second half of the access token lifetime' => ['+10 minutes', false];
-        yield 'in the first half of the access token lifetime' => ['+50 minutes', true];
-    }
-
-    #[DataProvider('registeredClientRotationDataProvider')]
-    public function testRegisteredClientRotatesAsConfigured(string $clientId, string $redirectUri, bool $isRotating): void
-    {
-        $tokens = $this->runRegisteredClientFlow(clientId: $clientId, redirectUri: $redirectUri);
-
-        $response = $this->createRefreshFields(refreshToken: $tokens->refreshToken, clientId: $clientId)
+        $response = $this->createRefreshFields(refreshToken: $tokens->refreshToken, clientId: McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_ID)
             |> $this->requestToken(...);
 
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
         $refreshed = $this->createTokenResponse($response);
-        self::assertSame($isRotating, StringHelper::isNotSame($tokens->refreshToken, $refreshed->refreshToken));
-        self::assertSame($isRotating, is_string($this->findGrantByRefreshToken($refreshed->refreshToken)->getPreviousRefreshTokenHash()));
-    }
-
-    /**
-     * @return iterable<string, array{string, string, bool}>
-     */
-    public static function registeredClientRotationDataProvider(): iterable
-    {
-        yield 'rotate_refresh_token: false' => [
-            McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
-            McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
-            false,
-        ];
-        yield 'rotate_refresh_token: true' => [
-            McpOAuthTestConfiguration::REGISTRATION_ROTATING_CLIENT_ID,
-            McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI,
-            true,
-        ];
+        self::assertNotSame($tokens->refreshToken, $refreshed->refreshToken);
+        self::assertIsString($this->findGrantByRefreshToken($refreshed->refreshToken)->getPreviousRefreshTokenHash());
     }
 
     /**

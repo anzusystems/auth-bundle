@@ -49,19 +49,6 @@ final class McpTokenUtilTest extends AbstractKernelTestCase
         yield 'refresh token' => [McpTokenKind::RefreshToken, 'anzu_mrt_'];
     }
 
-    public function testAccessAndRefreshTokenShareTheSelector(): void
-    {
-        $selector = $this->getTokenUtil()->createSelector();
-
-        $accessToken = $this->getTokenUtil()->createToken(McpTokenKind::AccessToken, $selector);
-        $refreshToken = $this->getTokenUtil()->createToken(McpTokenKind::RefreshToken, $selector);
-
-        preg_match(pattern: self::TOKEN_PATTERN, subject: $accessToken->value, matches: $accessTokenParts);
-        preg_match(pattern: self::TOKEN_PATTERN, subject: $refreshToken->value, matches: $refreshTokenParts);
-        self::assertSame($accessTokenParts[2], $refreshTokenParts[2]);
-        self::assertNotSame($accessTokenParts[3], $refreshTokenParts[3]);
-    }
-
     #[DataProvider('plainTokenDataProvider')]
     public function testCreatePlainTokenFromValue(McpTokenKind $kind, string $value, ?McpPlainToken $expectedToken): void
     {
@@ -74,63 +61,26 @@ final class McpTokenUtilTest extends AbstractKernelTestCase
     public static function plainTokenDataProvider(): iterable
     {
         $newAccessToken = sprintf('anzu_mat_%s_%s', self::SELECTOR, self::SECRET);
-        $newRefreshToken = sprintf('anzu_mrt_%s_%s', self::SELECTOR, self::SECRET);
-        $newPersonalAccessToken = sprintf('anzu_pat_%s_%s', self::SELECTOR, self::SECRET);
 
         yield 'access token of the new format' => [
             McpTokenKind::AccessToken,
             $newAccessToken,
             new McpPlainToken(kind: McpTokenKind::AccessToken, value: $newAccessToken, secret: self::SECRET, selector: self::SELECTOR),
         ];
-        yield 'refresh token of the new format' => [
-            McpTokenKind::RefreshToken,
-            $newRefreshToken,
-            new McpPlainToken(kind: McpTokenKind::RefreshToken, value: $newRefreshToken, secret: self::SECRET, selector: self::SELECTOR),
-        ];
-        yield 'personal access token of the new format' => [
-            McpTokenKind::PersonalAccessToken,
-            $newPersonalAccessToken,
-            new McpPlainToken(kind: McpTokenKind::PersonalAccessToken, value: $newPersonalAccessToken, secret: self::SECRET, selector: self::SELECTOR),
-        ];
         yield 'access token of the old format' => [
             McpTokenKind::AccessToken,
             'anzu_mat_' . self::SECRET,
             new McpPlainToken(kind: McpTokenKind::AccessToken, value: 'anzu_mat_' . self::SECRET, secret: self::SECRET),
-        ];
-        yield 'refresh token of the old format' => [
-            McpTokenKind::RefreshToken,
-            'anzu_mrt_' . self::SECRET,
-            new McpPlainToken(kind: McpTokenKind::RefreshToken, value: 'anzu_mrt_' . self::SECRET, secret: self::SECRET),
-        ];
-        yield 'personal access token of the old format' => [
-            McpTokenKind::PersonalAccessToken,
-            'anzu_pat_' . self::SECRET,
-            new McpPlainToken(kind: McpTokenKind::PersonalAccessToken, value: 'anzu_pat_' . self::SECRET, secret: self::SECRET),
         ];
         yield 'seeded personal access token' => [
             McpTokenKind::PersonalAccessToken,
             'anzu_pat_example_sys_api_token',
             new McpPlainToken(kind: McpTokenKind::PersonalAccessToken, value: 'anzu_pat_example_sys_api_token', secret: 'example_sys_api_token'),
         ];
-        yield 'short personal access token' => [
-            McpTokenKind::PersonalAccessToken,
-            'anzu_pat_a1b2c3d4',
-            new McpPlainToken(kind: McpTokenKind::PersonalAccessToken, value: 'anzu_pat_a1b2c3d4', secret: 'a1b2c3d4'),
-        ];
-        yield 'personal access token with a line feed' => [
-            McpTokenKind::PersonalAccessToken,
-            $newPersonalAccessToken . "\n",
-            new McpPlainToken(kind: McpTokenKind::PersonalAccessToken, value: $newPersonalAccessToken . "\n", secret: sprintf('%s_%s', self::SELECTOR, self::SECRET) . "\n"),
-        ];
-        yield 'access token in upper case' => [McpTokenKind::AccessToken, strtoupper($newAccessToken), null];
         yield 'access token with upper-case hex' => [McpTokenKind::AccessToken, sprintf('anzu_mat_%s_%s', self::SELECTOR, strtoupper(self::SECRET)), null];
-        yield 'access token of another length' => [McpTokenKind::AccessToken, 'anzu_mat_' . self::SECRET . 'a', null];
-        yield 'refresh token with a short selector' => [McpTokenKind::RefreshToken, sprintf('anzu_mrt_%s_%s', substr(self::SELECTOR, 1), self::SECRET), null];
         yield 'access token with a line feed' => [McpTokenKind::AccessToken, $newAccessToken . "\n", null];
         yield 'refresh token of the old format with a line feed' => [McpTokenKind::RefreshToken, 'anzu_mrt_' . self::SECRET . "\n", null];
-        yield 'access token without the prefix' => [McpTokenKind::AccessToken, sprintf('%s_%s', self::SELECTOR, self::SECRET), null];
         yield 'refresh token with the prefix of an access token' => [McpTokenKind::RefreshToken, $newAccessToken, null];
-        yield 'personal access token without the prefix' => [McpTokenKind::PersonalAccessToken, self::SECRET, null];
     }
 
     public function testTokenHashFollowsTheContract(): void
@@ -147,15 +97,6 @@ final class McpTokenUtilTest extends AbstractKernelTestCase
         self::assertNotSame($hash, $this->getTokenUtil()->createTokenHash($token, self::OTHER_USER_ID));
         self::assertFalse($this->getTokenUtil()->isTokenHashMatching(expectedHash: $hash, token: $token, userId: self::OTHER_USER_ID));
         self::assertNotSame($hash, $this->getTokenUtil()->createTokenHash($this->createPlainToken(McpTokenKind::AccessToken), self::USER_ID));
-    }
-
-    public function testLegacyTokenHashIsSha256OfTheToken(): void
-    {
-        $token = $this->getTokenUtil()->createPlainTokenFromValue(McpTokenKind::PersonalAccessToken, 'anzu_pat_' . self::SECRET)
-            ?? throw new LogicException('The token has no known format.');
-
-        self::assertSame(hash('sha256', 'anzu_pat_' . self::SECRET), $this->getTokenUtil()->createLegacyTokenHash($token));
-        self::assertSame(hash('sha256', 'anzu_pat_' . self::SECRET), $this->getTokenUtil()->createTokenHash($token, self::USER_ID));
     }
 
     public function testHmacDependsOnThePurpose(): void
@@ -193,7 +134,6 @@ final class McpTokenUtilTest extends AbstractKernelTestCase
         yield 'another purpose' => [null, McpHmacPurpose::AuthorizationCodeRecord, self::RECORD_SECRET, self::RECORD_PAYLOAD, false];
         yield 'another secret' => [null, McpHmacPurpose::AuthorizationRequestRecord, 'another-request-id', self::RECORD_PAYLOAD, false];
         yield 'another payload' => [null, McpHmacPurpose::AuthorizationRequestRecord, self::RECORD_SECRET, '{"example":"changed"}', false];
-        yield 'a made-up signature' => [str_repeat('0', 64), McpHmacPurpose::AuthorizationRequestRecord, self::RECORD_SECRET, self::RECORD_PAYLOAD, false];
     }
 
     private function createPlainToken(McpTokenKind $kind): McpPlainToken

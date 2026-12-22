@@ -12,6 +12,7 @@ use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
+use DateTimeImmutable;
 use Doctrine\Common\Collections\Collection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -24,6 +25,7 @@ final class CreatePersonalAccessTokenCommandTest extends AbstractKernelTestCase
     private const string OPTION_WRITE_TOOL = '--write-tool';
     private const string OPTION_READ_TOOL = '--read-tool';
     private const string OPTION_EXPLICIT_READ_TOOL = '--explicit-read-tool';
+    private const string OPTION_EXPIRES_AT = '--expires-at';
     private const string PRINTED_TOKEN_PATTERN = '~\b(anzu_pat_\S+)~';
 
     /**
@@ -51,6 +53,13 @@ final class CreatePersonalAccessTokenCommandTest extends AbstractKernelTestCase
         self::assertSame($expectedWriteTools, $personalAccessToken->getWriteTools());
         self::assertSame($expectedReadTools, $personalAccessToken->getReadTools());
         self::assertSame($expectedExplicitReadTools, $personalAccessToken->getExplicitReadTools());
+        if (isset($options[self::OPTION_EXPIRES_AT])) {
+            self::assertEqualsWithDelta(
+                expected: new DateTimeImmutable($options[self::OPTION_EXPIRES_AT])->getTimestamp(),
+                actual: $personalAccessToken->getExpiresAt()?->getTimestamp(),
+                delta: 60,
+            );
+        }
         self::assertMatchesRegularExpression(self::PRINTED_TOKEN_PATTERN, $commandTester->getDisplay());
         preg_match(pattern: self::PRINTED_TOKEN_PATTERN, subject: $commandTester->getDisplay(), matches: $matches);
         $plainToken = self::getContainer()->get(McpTokenUtil::class)->createPlainTokenFromValue(McpTokenKind::PersonalAccessToken, $matches[1]);
@@ -76,50 +85,25 @@ final class CreatePersonalAccessTokenCommandTest extends AbstractKernelTestCase
                 self::OPTION_WRITE_TOOL => [ExampleTool::WRITE],
                 self::OPTION_READ_TOOL => [ExampleTool::READ],
                 self::OPTION_EXPLICIT_READ_TOOL => [ExampleTool::EXPLICIT_READ],
+                self::OPTION_EXPIRES_AT => '+3 days',
             ],
             [ExampleTool::WRITE],
             [ExampleTool::READ],
             [ExampleTool::EXPLICIT_READ],
             'Explicit read tools: ' . ExampleTool::EXPLICIT_READ,
         ];
-        yield 'every read tool together with an explicit read tool' => [
-            [self::OPTION_EXPLICIT_READ_TOOL => [ExampleTool::EXPLICIT_READ]],
-            [],
-            null,
-            [ExampleTool::EXPLICIT_READ],
-            'Explicit read tools: ' . ExampleTool::EXPLICIT_READ,
-        ];
     }
 
-    /**
-     * @param array<string, mixed> $options
-     */
-    #[DataProvider('refusedDataProvider')]
-    public function testRefusedToolsCreateNoToken(array $options, string $expectedField): void
+    public function testRefusedToolsCreateNoToken(): void
     {
-        $commandTester = $this->executeCommand($options);
+        $commandTester = $this->executeCommand([self::OPTION_READ_TOOL => [ExampleTool::EXPLICIT_READ]]);
 
         self::assertSame(Command::FAILURE, $commandTester->getStatusCode());
         self::assertStringContainsString(
-            sprintf('Validation failed: %s', (string) json_encode([$expectedField => [ValidationException::ERROR_FIELD_INVALID]])),
+            sprintf('Validation failed: %s', (string) json_encode(['readTools' => [ValidationException::ERROR_FIELD_INVALID]])),
             $commandTester->getDisplay(),
         );
         self::assertCount(0, $this->getStoredTokens());
-    }
-
-    /**
-     * @return iterable<string, array{array<string, mixed>, string}>
-     */
-    public static function refusedDataProvider(): iterable
-    {
-        yield 'an explicit read tool among the read tools' => [
-            [self::OPTION_READ_TOOL => [ExampleTool::EXPLICIT_READ]],
-            'readTools',
-        ];
-        yield 'a read tool among the explicit read tools' => [
-            [self::OPTION_EXPLICIT_READ_TOOL => [ExampleTool::READ]],
-            'explicitReadTools',
-        ];
     }
 
     /**

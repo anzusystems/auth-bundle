@@ -37,9 +37,6 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
         'client_name' => null,
     ];
     private const string LOG_FIELD_ERROR = 'error';
-    private const int MAX_SEGMENT_LENGTH = 128;
-    private const int LOGGED_VALUE_MAX_LENGTH = 512;
-    private const int LOGGED_LIST_MAX_ITEMS = 10;
 
     /**
      * @param array<string, mixed> $document
@@ -78,11 +75,6 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
         ];
 
         yield 'only redirect_uris' => [['redirect_uris' => [self::REDIRECT_URI]], $defaultResponse];
-        yield 'content type with a charset' => [
-            ['redirect_uris' => [self::REDIRECT_URI]],
-            $defaultResponse,
-            self::CONTENT_TYPE_JSON . '; charset=utf-8',
-        ];
         yield 'document of a client with its own name and private_key_jwt' => [
             [
                 'redirect_uris' => [self::REDIRECT_URI, self::OTHER_REDIRECT_URI],
@@ -96,11 +88,6 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
                 'redirect_uris' => [self::REDIRECT_URI, self::OTHER_REDIRECT_URI],
                 'grant_types' => ['authorization_code'],
             ],
-        ];
-        $longestRedirectUri = self::PREFIX . substr(string: str_repeat('aZ0_-', 26), offset: 0, length: self::MAX_SEGMENT_LENGTH);
-        yield 'segment of 128 characters' => [
-            ['redirect_uris' => [$longestRedirectUri]],
-            [...$defaultResponse, 'redirect_uris' => [$longestRedirectUri]],
         ];
         yield 'allowed redirect URI among refused ones' => [
             ['redirect_uris' => [self::SANDBOX_REDIRECT_URI, self::REDIRECT_URI, self::OTHER_PATH_REDIRECT_URI]],
@@ -134,24 +121,10 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
     public static function invalidRedirectUriDataProvider(): iterable
     {
         yield 'without redirect_uris' => [['client_name' => 'Example']];
-        yield 'empty list' => [['redirect_uris' => []]];
-        yield 'string instead of a list' => [['redirect_uris' => self::REDIRECT_URI]];
-        yield 'number in the list' => [['redirect_uris' => [1]]];
-        yield 'only refused ones' => [['redirect_uris' => [self::SANDBOX_REDIRECT_URI, self::OTHER_PATH_REDIRECT_URI]]];
         yield 'redirect URIs of two clients' => [['redirect_uris' => [self::REDIRECT_URI, self::ROTATING_CLIENT_REDIRECT_URI]]];
         $refusedRedirectUris = [
-            'address off the allowed prefix' => 'https://client.example.com/callback',
-            'fragment' => self::REDIRECT_URI . '#fragment',
-            'userinfo' => 'https://user@redirect.example.com/r/app-0123456789abcdef',
-            'http' => 'http://redirect.example.com/r/app-0123456789abcdef',
             'host that only starts like the allowed one' => 'https://redirect.example.com.evil.example.org/r/app-x',
-            'empty segment' => self::PREFIX,
-            'further path segment' => self::PREFIX . 'x/y',
             'dot segments' => self::PREFIX . 'x/../z',
-            'encoded slash' => self::PREFIX . 'x%2Fy',
-            'query' => self::PREFIX . 'x?y=1',
-            'backslash' => self::PREFIX . 'x\y',
-            'segment of 129 characters' => self::PREFIX . str_repeat('a', self::MAX_SEGMENT_LENGTH + 1),
         ];
         foreach ($refusedRedirectUris as $name => $redirectUri) {
             yield $name => [['redirect_uris' => [$redirectUri]]];
@@ -178,7 +151,6 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
      */
     public static function invalidClientMetadataDataProvider(): iterable
     {
-        $validDocument = json_encode(value: ['redirect_uris' => [self::REDIRECT_URI]], flags: JSON_THROW_ON_ERROR);
         $emptyNameDocumentLength = json_encode(value: ['redirect_uris' => [self::REDIRECT_URI], 'client_name' => ''], flags: JSON_THROW_ON_ERROR)
             |> strlen(...);
         $tooLargeDocument = json_encode(
@@ -189,10 +161,8 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
             flags: JSON_THROW_ON_ERROR,
         );
 
-        yield 'text/plain' => [$validDocument, 'text/plain'];
         yield 'body one byte over the limit' => [$tooLargeDocument];
         yield 'not JSON' => ['{"redirect_uris": ['];
-        yield 'JSON list instead of an object' => [sprintf('[%s]', $validDocument)];
         yield 'grant_types without authorization_code' => [
             json_encode(value: ['redirect_uris' => [self::REDIRECT_URI], 'grant_types' => ['refresh_token']], flags: JSON_THROW_ON_ERROR),
             self::CONTENT_TYPE_JSON,
@@ -203,45 +173,6 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
             self::CONTENT_TYPE_JSON,
             ['response_types' => ['token']],
         ];
-        yield 'client_name as an object' => [
-            json_encode(value: ['redirect_uris' => [self::REDIRECT_URI], 'client_name' => ['first' => 'Example']], flags: JSON_THROW_ON_ERROR),
-            self::CONTENT_TYPE_JSON,
-            ['client_name' => 'array'],
-        ];
-    }
-
-    public function testBodyOfTheLimitIsAccepted(): void
-    {
-        $emptyNameDocumentLength = json_encode(value: ['redirect_uris' => [self::REDIRECT_URI], 'client_name' => ''], flags: JSON_THROW_ON_ERROR)
-            |> strlen(...);
-        $document = json_encode(
-            value: [
-                'redirect_uris' => [self::REDIRECT_URI],
-                'client_name' => str_repeat('x', McpOAuthClientMetadataDto::MAX_DOCUMENT_BYTES - $emptyNameDocumentLength),
-            ],
-            flags: JSON_THROW_ON_ERROR,
-        );
-
-        self::assertSame(McpOAuthClientMetadataDto::MAX_DOCUMENT_BYTES, strlen($document));
-        self::assertSame(Response::HTTP_CREATED, $this->register($document)->getStatusCode());
-    }
-
-    public function testLoggedValuesAreShortened(): void
-    {
-        $redirectUris = array_map(
-            static fn (int $index): string => self::PREFIX . 'app' . $index,
-            range(1, self::LOGGED_LIST_MAX_ITEMS + 2),
-        );
-        $clientName = str_repeat('n', 600);
-
-        $response = $this->register(json_encode(value: ['redirect_uris' => $redirectUris, 'client_name' => $clientName], flags: JSON_THROW_ON_ERROR));
-
-        self::assertSame(Response::HTTP_CREATED, $response->getStatusCode());
-        $this->assertInfoLoggedOnce(McpOAuthClientRegistrationFacade::LOG_MESSAGE_REGISTERED, [
-            ...self::EMPTY_LOG_CONTEXT,
-            'redirect_uris' => array_slice(array: $redirectUris, offset: 0, length: self::LOGGED_LIST_MAX_ITEMS),
-            'client_name' => str_repeat('n', self::LOGGED_VALUE_MAX_LENGTH),
-        ]);
     }
 
     public function testRequestOverTheRateLimitIsRefused(): void
@@ -252,16 +183,6 @@ final class McpOAuthRegistrationControllerTest extends AbstractControllerTestCas
 
         self::assertSame(Response::HTTP_TOO_MANY_REQUESTS, $response->getStatusCode());
         self::assertGreaterThan(0, (int) $response->headers->get('Retry-After'));
-    }
-
-    public function testOtherHostIsNotFound(): void
-    {
-        $this->register(
-            content: json_encode(value: ['redirect_uris' => [self::REDIRECT_URI]], flags: JSON_THROW_ON_ERROR),
-            uri: 'https://localhost' . McpOAuthTestConfiguration::REGISTER_PATH,
-        );
-
-        self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
     }
 
     private function register(

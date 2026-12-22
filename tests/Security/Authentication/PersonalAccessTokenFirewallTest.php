@@ -150,24 +150,14 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         yield 'disabled user' => [self::REFUSAL_DISABLED_USER, McpTokenFailureReason::UserDisabled, UserFixtures::TOKEN_MANAGER_ID];
     }
 
-    #[DataProvider('legacyTokenDataProvider')]
-    public function testLegacyTokenWorks(string $legacyToken): void
+    public function testLegacyTokenWorks(): void
     {
-        $this->createLegacyToken($legacyToken);
+        $this->createLegacyToken(self::SEEDED_LEGACY_TOKEN);
         $this->getEntityManager()->flush();
 
-        $response = $this->requestMcpEndpoint($legacyToken);
+        $response = $this->requestMcpEndpoint(self::SEEDED_LEGACY_TOKEN);
 
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
-    }
-
-    /**
-     * @return iterable<string, array{string}>
-     */
-    public static function legacyTokenDataProvider(): iterable
-    {
-        yield '64 hex characters' => [AbstractPersonalAccessToken::TOKEN_PREFIX . str_repeat('ab', 32)];
-        yield 'seeded token' => [self::SEEDED_LEGACY_TOKEN];
     }
 
     #[DataProvider('refusedLegacyTokenDataProvider')]

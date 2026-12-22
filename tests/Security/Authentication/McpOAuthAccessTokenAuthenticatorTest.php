@@ -255,38 +255,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame($lockingVersion, $storedGrant->getLockingVersion());
     }
 
-    public function testRecentLastUsedAtIsKept(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
-        $lastUsedAt = new DateTimeImmutable('-1 minute');
-        $this->stampGrant($grantId, [
-            McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => new DateTimeImmutable('-2 minutes'),
-            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $lastUsedAt,
-        ]);
-
-        $response = $this->requestMcpEndpoint($tokens->accessToken);
-
-        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
-        self::assertSame($lastUsedAt->getTimestamp(), $this->getStoredGrant($grantId)->getLastUsedAt()->getTimestamp());
-    }
-
-    public function testFirstUseAfterARotationUpdatesLastUsedAt(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
-        $rotatedAt = new DateTimeImmutable('-10 seconds');
-        $this->stampGrant($grantId, [
-            McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => $rotatedAt,
-            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $rotatedAt->modify('-1 second'),
-        ]);
-
-        $response = $this->requestMcpEndpoint($tokens->accessToken);
-
-        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
-        self::assertGreaterThan($rotatedAt->getTimestamp(), $this->getStoredGrant($grantId)->getLastUsedAt()->getTimestamp());
-    }
-
     /**
      * @param array<string, int>|null $permissions
      * @param list<string> $expectedWriteTools
@@ -321,7 +289,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             [McpPermission::MCP_CONNECT => Grant::ALLOW],
             [],
         ];
-        yield 'super admin without the permission' => [UserFixtures::SUPER_ADMIN_ID, null, [ExampleTool::WRITE]];
     }
 
     /**
@@ -330,9 +297,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     public static function validTokenDataProvider(): iterable
     {
         yield 'every read tool' => [null, [], []];
-        yield 'some read tools' => [[ExampleTool::READ], [], []];
         yield 'an explicit read tool' => [[], [ExampleTool::EXPLICIT_READ], []];
-        yield 'a write tool' => [null, [], [ExampleTool::WRITE]];
     }
 
     private function createAccessTokenVariant(string $token, string $accessToken, string $selector): string

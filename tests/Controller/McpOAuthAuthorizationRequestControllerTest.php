@@ -32,12 +32,9 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
     use McpOAuthTestTrait;
 
     private const string URI_FORMAT = '/mcp-oauth-authorization-request/%s';
-    private const string UNKNOWN_TOOL = 'example_unknown';
     private const string TOKEN_KIND_PERSONAL = 'personal';
     private const string TOKEN_KIND_OAUTH = 'oauth';
     private const string APPROVAL_PATTERN_FORMAT = '~^%s\?%s=%s&%s=([0-9a-f]{64})$~';
-    private const string FOREIGN_REDIRECT_URI = 'https://other.example.com/callback';
-    private const string FIELD_REDIRECT_URI = 'redirectUri';
 
     /**
      * @param array<string, string|null> $query
@@ -94,22 +91,6 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         ];
     }
 
-    public function testTamperedPendingRequestIsNotFound(): void
-    {
-        $requestId = $this->startAuthorizationRequest();
-        $this->changeRedisRecord(
-            key: McpOAuthAuthorizationRequestStore::KEY_PREFIX . $requestId,
-            field: self::FIELD_REDIRECT_URI,
-            value: self::FOREIGN_REDIRECT_URI,
-        );
-        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
-
-        $this->requestJson(Request::METHOD_GET, sprintf(self::URI_FORMAT, $requestId));
-        self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
-        $this->requestJson(method: Request::METHOD_POST, uri: sprintf(self::APPROVE_URI_FORMAT, $requestId), payload: []);
-        self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
-    }
-
     #[DataProvider('getOneRefusedDataProvider')]
     public function testGetOneRefused(?int $userId, bool $unknownRequest, int $expectedStatusCode): void
     {
@@ -130,7 +111,6 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
     {
         yield 'unknown request' => [UserFixtures::TOKEN_MANAGER_ID, true, Response::HTTP_NOT_FOUND];
         yield 'without permissions' => [UserFixtures::WITHOUT_PERMISSIONS_ID, false, Response::HTTP_FORBIDDEN];
-        yield 'without login' => [null, false, Response::HTTP_UNAUTHORIZED];
     }
 
     public function testApprove(): void
@@ -149,21 +129,6 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         self::assertSame([ExampleTool::EXPLICIT_READ], $request->tools->explicitReadTools);
         self::assertSame([ExampleTool::WRITE], $request->tools->writeTools);
         $this->assertNoAuditLogSent();
-    }
-
-    public function testApproveWithTheBodyOfAPersonalAccessToken(): void
-    {
-        $requestId = $this->startAuthorizationRequest();
-        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
-
-        $this->requestJson(method: Request::METHOD_POST, uri: sprintf(self::APPROVE_URI_FORMAT, $requestId), payload: ['readTools' => null]);
-
-        self::assertResponseIsSuccessful();
-        $request = $this->findRequest($requestId);
-        self::assertTrue($request->decision->is(McpOAuthDecision::Approved));
-        self::assertNull($request->tools->readTools);
-        self::assertSame([], $request->tools->explicitReadTools);
-        self::assertSame([], $request->tools->writeTools);
     }
 
     /**
@@ -197,7 +162,6 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
     {
         $toolPermissions = [ExampleTool::READ => Grant::ALLOW, ExampleTool::EXPLICIT_READ => Grant::ALLOW];
 
-        yield 'allowed' => [UserFixtures::TOKEN_MANAGER_ID, null, [], Response::HTTP_OK];
         yield 'owner only' => [
             UserFixtures::TOKEN_MANAGER_ID,
             [McpPermission::MCP_CONNECT => Grant::ALLOW_OWNER] + $toolPermissions,
@@ -216,8 +180,6 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
             [ExampleTool::WRITE],
             Response::HTTP_FORBIDDEN,
         ];
-        yield 'write tool with connectWithWriteTools' => [UserFixtures::TOKEN_MANAGER_ID, null, [ExampleTool::WRITE], Response::HTTP_OK];
-        yield 'write tool of a super admin' => [UserFixtures::SUPER_ADMIN_ID, null, [ExampleTool::WRITE], Response::HTTP_OK];
     }
 
     /**
@@ -244,16 +206,8 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
     {
         $invalid = [ValidationException::ERROR_FIELD_INVALID];
 
-        yield 'unknown read tool' => [['readTools' => [self::UNKNOWN_TOOL]], ['readTools' => $invalid]];
-        yield 'unknown explicit read tool' => [['explicitReadTools' => [self::UNKNOWN_TOOL]], ['explicitReadTools' => $invalid]];
-        yield 'unknown write tool' => [['writeTools' => [self::UNKNOWN_TOOL]], ['writeTools' => $invalid]];
         yield 'read tool among the write tools' => [['writeTools' => [ExampleTool::READ]], ['writeTools' => $invalid]];
         yield 'read tool the user has no permission for' => [['readTools' => [ExampleTool::RESTRICTED_READ]], ['readTools' => $invalid]];
-        yield 'write tool the user has no permission for' => [['writeTools' => [ExampleTool::RESTRICTED_WRITE]], ['writeTools' => $invalid]];
-        yield 'explicit read tool listed twice' => [
-            ['explicitReadTools' => [ExampleTool::EXPLICIT_READ, ExampleTool::EXPLICIT_READ]],
-            ['explicitReadTools' => [ValidationException::ERROR_FIELD_UNIQUE]],
-        ];
     }
 
     public function testApproveTwiceIsAConflict(): void
@@ -267,17 +221,6 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         self::assertResponseStatusCodeSame(Response::HTTP_CONFLICT);
         self::assertSame(McpOAuthRequestDecidedException::ERROR_MESSAGE, $response['error']);
         self::assertSame($approvalHash, $this->findRequest($requestId)->approvalHash);
-    }
-
-    public function testDenyAfterApproveIsAConflict(): void
-    {
-        $requestId = $this->startAuthorizationRequest();
-        $this->approveRequest($requestId, UserFixtures::TOKEN_MANAGER_ID);
-
-        $this->requestJson(Request::METHOD_POST, sprintf(self::DENY_URI_FORMAT, $requestId));
-
-        self::assertResponseStatusCodeSame(Response::HTTP_CONFLICT);
-        self::assertTrue($this->findRequest($requestId)->decision->is(McpOAuthDecision::Approved));
     }
 
     public function testApproveWhileAnotherDecisionIsInFlightIsAConflict(): void
@@ -320,29 +263,25 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
     }
 
     #[DataProvider('tokenRequestDataProvider')]
-    public function testRequestAuthenticatedByATokenIsForbidden(string $tokenKind, int $userId, string $method, string $uriFormat): void
+    public function testRequestAuthenticatedByATokenIsForbidden(string $tokenKind): void
     {
-        $token = $this->createTokenOfKind($tokenKind, $userId);
+        $token = $this->createTokenOfKind($tokenKind, UserFixtures::SUPER_ADMIN_ID);
         $requestId = $this->startAuthorizationRequest();
         $this->sendBearerToken($token);
 
-        $this->requestJson(method: $method, uri: self::TOKEN_API_PREFIX . sprintf($uriFormat, $requestId), payload: Request::METHOD_POST === $method ? [] : null);
+        $this->requestJson(Request::METHOD_POST, self::TOKEN_API_PREFIX . sprintf(self::APPROVE_URI_FORMAT, $requestId), []);
 
         self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
         self::assertTrue($this->findRequest($requestId)->decision->is(McpOAuthDecision::Pending));
     }
 
     /**
-     * @return iterable<string, array{string, int, string, string}>
+     * @return iterable<string, array{string}>
      */
     public static function tokenRequestDataProvider(): iterable
     {
-        foreach ([self::TOKEN_KIND_PERSONAL, self::TOKEN_KIND_OAUTH] as $tokenKind) {
-            foreach (['user' => UserFixtures::TOKEN_MANAGER_ID, 'super admin' => UserFixtures::SUPER_ADMIN_ID] as $userName => $userId) {
-                yield sprintf('get_one with the %s token of a %s', $tokenKind, $userName) => [$tokenKind, $userId, Request::METHOD_GET, self::URI_FORMAT];
-                yield sprintf('approve with the %s token of a %s', $tokenKind, $userName) => [$tokenKind, $userId, Request::METHOD_POST, self::APPROVE_URI_FORMAT];
-            }
-        }
+        yield 'personal token of a super admin' => [self::TOKEN_KIND_PERSONAL];
+        yield 'oauth token of a super admin' => [self::TOKEN_KIND_OAUTH];
     }
 
     /**

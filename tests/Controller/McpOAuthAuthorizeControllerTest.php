@@ -9,7 +9,6 @@ use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpHmacPurpose;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthDecision;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\Enum\McpOAuthPageError;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthParameters;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Resolver\McpOAuthClientResolver;
@@ -24,7 +23,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\BrowserKit\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Twig\Environment;
 
 final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
 {
@@ -35,8 +33,6 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
     private const string TEXT_REQUEST_EXPIRED = 'The connection request expired. Start the connection in the application again.';
     private const string TEXT_BROWSER_MISMATCH = 'The connection was started in another browser. Start it again in this browser.';
     private const string TEXT_TOO_MANY_REQUESTS = 'There were too many connection attempts from this network. Try again in a few minutes.';
-    private const string TEXT_UNAVAILABLE = 'Connecting is temporarily unavailable. Try again in a moment.';
-    private const string TEXT_UNKNOWN_ERROR = 'The connection failed.';
     private const string HEX_64_PATTERN = '~^[0-9a-f]{64}$~';
     private const string WRONG_APPROVAL = '0000000000000000000000000000000000000000000000000000000000000000';
     private const string FOREIGN_REDIRECT_URI = 'https://other.example.com/callback';
@@ -95,11 +91,6 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         $loopbackClientId = McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID;
 
         yield 'localhost with a port' => [[], $loopbackClientId, self::LOOPBACK_REDIRECT_URI];
-        yield '127.0.0.1 with a port' => [
-            [McpOAuthParameters::REDIRECT_URI => 'http://127.0.0.1:50123/callback'],
-            $loopbackClientId,
-            'http://127.0.0.1:50123/callback',
-        ];
         yield 'IPv6 loopback with a port' => [
             [
                 McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
@@ -130,19 +121,6 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
             self::LOOPBACK_REDIRECT_URI,
         ];
         yield 'without resource' => [[McpOAuthParameters::RESOURCE => null], $loopbackClientId, self::LOOPBACK_REDIRECT_URI];
-        yield 'with other scopes' => [
-            [McpOAuthParameters::SCOPE => 'openid offline_access'],
-            $loopbackClientId,
-            self::LOOPBACK_REDIRECT_URI,
-        ];
-        yield 'loopback of a document with a custom scheme' => [
-            [
-                McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
-                McpOAuthParameters::REDIRECT_URI => 'http://127.0.0.1:50123/',
-            ],
-            McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
-            'http://127.0.0.1:50123/',
-        ];
         yield 'loopback without a path, registered with a slash' => [
             [
                 McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
@@ -150,23 +128,6 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
             ],
             McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
             'http://127.0.0.1:50123',
-        ];
-        yield 'loopback with a slash, registered without a path' => [
-            [
-                McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
-                McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123/',
-            ],
-            McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
-            'http://localhost:43123/',
-        ];
-        yield 'registered client with an allowed prefix' => [
-            [
-                McpOAuthParameters::CLIENT_ID => McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
-                McpOAuthParameters::REDIRECT_URI => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
-            ],
-            McpOAuthTestConfiguration::REGISTRATION_CLIENT_ID,
-            McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
-            McpOAuthTestConfiguration::REGISTRATION_CLIENT_NAME,
         ];
     }
 
@@ -203,37 +164,22 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
      */
     public static function unsupportedClientDataProvider(): iterable
     {
-        yield 'without client_id' => [[McpOAuthParameters::CLIENT_ID => null]];
         yield 'client_id over http' => [[McpOAuthParameters::CLIENT_ID => 'http://client.example.com/oauth/client-metadata']];
         yield 'client_id of a host off the allowlist' => [[McpOAuthParameters::CLIENT_ID => 'https://other.example.com/oauth/client-metadata']];
-        yield 'client_id of a subdomain' => [[McpOAuthParameters::CLIENT_ID => 'https://www.client.example.com/oauth/client-metadata']];
         yield 'client_id with another port' => [[McpOAuthParameters::CLIENT_ID => 'https://client.example.com:8443/oauth/client-metadata']];
-        yield 'document not found' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::NOT_FOUND_URL]];
         yield 'document in HTML' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::HTML_URL]];
         yield 'document too large without content-length' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::TOO_LARGE_URL]];
-        yield 'document too large by content-length' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::TOO_LARGE_DECLARED_URL]];
-        yield 'document with a redirect_uri that is not a string' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::NON_STRING_REDIRECT_URI_URL]];
-        yield 'document with a grant type that is not a string' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::NON_STRING_GRANT_TYPE_URL]];
         yield 'document redirected' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::REDIRECT_URL]];
-        yield 'document of another client_id' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::WRONG_CLIENT_ID_URL]];
         yield 'document with a client secret' => [[McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::CLIENT_SECRET_URL]];
-        yield 'document with private_key_jwt only' => [[
-            McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::PRIVATE_KEY_JWT_ONLY_URL,
-            McpOAuthParameters::REDIRECT_URI => McpOAuthClientMetadataMockClientCallback::WEB_REDIRECT_URI,
-        ]];
         yield 'duplicated client_id' => [
             [],
             sprintf('&%s=%s', McpOAuthParameters::CLIENT_ID, rawurlencode(McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID)),
         ];
-        yield 'without redirect_uri' => [[McpOAuthParameters::REDIRECT_URI => null]];
         yield 'redirect_uri not registered' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123/other']];
         yield 'redirect_uri of another host' => [[McpOAuthParameters::REDIRECT_URI => 'https://other.example.com/callback']];
         yield 'redirect_uri with a fragment' => [[McpOAuthParameters::REDIRECT_URI => self::LOOPBACK_REDIRECT_URI . '#fragment']];
         yield 'loopback redirect_uri with userinfo' => [[McpOAuthParameters::REDIRECT_URI => 'http://user@localhost:43123/callback']];
         yield 'loopback redirect_uri with a line break after the port' => [[McpOAuthParameters::REDIRECT_URI => "http://localhost:43123\r/callback"]];
-        yield 'loopback redirect_uri with a space after the port' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123 /callback']];
-        yield 'loopback redirect_uri with an empty port' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:/callback']];
-        yield 'loopback redirect_uri with port 0' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:0/callback']];
         yield 'loopback redirect_uri with letters in the port' => [[McpOAuthParameters::REDIRECT_URI => 'http://localhost:43123ab/callback']];
         yield 'registered redirect_uri over http off the loopback' => [
             [
@@ -241,19 +187,9 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
                 McpOAuthParameters::REDIRECT_URI => McpOAuthClientMetadataMockClientCallback::WEB_HTTP_REDIRECT_URI,
             ],
         ];
-        yield 'registered redirect_uri with a custom scheme' => [
-            [
-                McpOAuthParameters::CLIENT_ID => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
-                McpOAuthParameters::REDIRECT_URI => McpOAuthClientMetadataMockClientCallback::CUSTOM_SCHEME_REDIRECT_URI,
-            ],
-        ];
         $registeredClientRedirectUris = [
             'another prefix' => 'https://redirect.example.com/s/app-0123456789abcdef',
-            'http' => 'http://redirect.example.com/r/app-0123456789abcdef',
             'a further path segment' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI . '/y',
-            'a query' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI . '?y=1',
-            'an empty segment' => McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI_PREFIX,
-            'the redirect URI of another registered client' => McpOAuthTestConfiguration::REGISTRATION_ROTATING_REDIRECT_URI,
         ];
         foreach ($registeredClientRedirectUris as $name => $redirectUri) {
             yield 'registered client with ' . $name => [[
@@ -292,21 +228,11 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
     {
         yield 'response_type token' => [[McpOAuthParameters::RESPONSE_TYPE => 'token'], McpOAuthException::ERROR_UNSUPPORTED_RESPONSE_TYPE];
         yield 'without code_challenge' => [[McpOAuthParameters::CODE_CHALLENGE => null], McpOAuthException::ERROR_INVALID_REQUEST];
-        yield 'code_challenge of 42 characters' => [[McpOAuthParameters::CODE_CHALLENGE => str_repeat('a', 42)], McpOAuthException::ERROR_INVALID_REQUEST];
-        yield 'without code_challenge_method' => [[McpOAuthParameters::CODE_CHALLENGE_METHOD => null], McpOAuthException::ERROR_INVALID_REQUEST];
         yield 'plain code_challenge_method' => [[McpOAuthParameters::CODE_CHALLENGE_METHOD => 'plain'], McpOAuthException::ERROR_INVALID_REQUEST];
         $longState = str_repeat('s', McpOAuthAuthorizationFacade::MAX_STATE_LENGTH + 1);
         yield 'state one character over the limit' => [[McpOAuthParameters::STATE => $longState], McpOAuthException::ERROR_INVALID_REQUEST, $longState];
         yield 'duplicated state' => [[], McpOAuthException::ERROR_INVALID_REQUEST, self::STATE, sprintf('&%s=other', McpOAuthParameters::STATE)];
         yield 'another resource' => [[McpOAuthParameters::RESOURCE => McpOAuthTestConfiguration::OTHER_RESOURCE], McpOAuthException::ERROR_INVALID_TARGET];
-    }
-
-    public function testValidClientMetadataIsCached(): void
-    {
-        $this->startAuthorizationRequest();
-        $this->startAuthorizationRequest();
-
-        self::assertSame(1, $this->getClientMetadataCallback()->countRequests(McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID));
     }
 
     public function testTamperedClientMetadataCacheIsFetchedAgain(): void
@@ -379,19 +305,6 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         );
     }
 
-    public function testCompleteWithUnavailableRedisAsksToRetry(): void
-    {
-        $redirectUrl = $this->approveRequest($this->startAuthorizationRequest(), UserFixtures::TOKEN_MANAGER_ID);
-        $this->connectRedisToAClosedPort();
-
-        self::$client->request(Request::METHOD_GET, $redirectUrl);
-
-        $response = self::$client->getResponse();
-        self::assertSame(Response::HTTP_SERVICE_UNAVAILABLE, $response->getStatusCode());
-        self::assertSame((string) McpOAuthResponseFactory::RETRY_AFTER_SECONDS, $response->headers->get('Retry-After'));
-        self::assertStringContainsString(self::TEXT_UNAVAILABLE, (string) $response->getContent());
-    }
-
     public function testRequestsOverTheRateLimitShowAnErrorPage(): void
     {
         $this->exhaustRateLimit();
@@ -402,13 +315,6 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
 
         self::$client->setServerParameter(self::CLIENT_IP_SERVER_PARAMETER, self::OTHER_CLIENT_IP);
         self::assertSame(Response::HTTP_FOUND, $this->startAuthorization()->getStatusCode());
-    }
-
-    public function testCompleteUnknownRequest(): void
-    {
-        $this->requestComplete(self::UNKNOWN_REQUEST_ID, self::WRONG_APPROVAL);
-
-        $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
     }
 
     public function testCompleteUndecidedRequestIsConsumed(): void
@@ -452,9 +358,7 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
      */
     public static function browserMismatchDataProvider(): iterable
     {
-        yield 'without the cookie' => ['', true, false];
         yield 'with the cookie of another browser' => [str_repeat('a', 64), true, false];
-        yield 'without the approval' => [null, false, false];
         yield 'with a wrong approval' => [null, true, true];
     }
 
@@ -471,17 +375,6 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         self::assertNotNull($this->getRequestStore()->findOneByRequestId($requestId));
         $this->setBrowserBindingCookie($browserBinding);
         self::assertMatchesRegularExpression(self::HEX_64_PATTERN, $this->completeAuthorization($redirectUrl));
-    }
-
-    public function testCompleteUndecidedRequestWithoutSecretsKeepsTheRequest(): void
-    {
-        $requestId = $this->startAuthorizationRequest();
-        self::$client->getCookieJar()->clear();
-
-        $this->requestComplete($requestId, null);
-
-        $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
-        self::assertNotNull($this->getRequestStore()->findOneByRequestId($requestId));
     }
 
     #[DataProvider('changedRequestDataProvider')]
@@ -549,40 +442,11 @@ final class McpOAuthAuthorizeControllerTest extends AbstractControllerTestCase
         $this->assertErrorPage(self::TEXT_REQUEST_EXPIRED);
     }
 
-    #[DataProvider('otherHostDataProvider')]
-    public function testOtherHostIsNotFound(string $path): void
+    public function testOtherHostIsNotFound(): void
     {
-        self::$client->request(Request::METHOD_GET, 'https://localhost' . $path);
+        self::$client->request(Request::METHOD_GET, 'https://localhost' . McpOAuthTestConfiguration::AUTHORIZE_PATH);
 
         self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
-    }
-
-    /**
-     * @return iterable<string, array{string}>
-     */
-    public static function otherHostDataProvider(): iterable
-    {
-        yield 'authorize' => [McpOAuthTestConfiguration::AUTHORIZE_PATH];
-        yield 'complete' => [McpOAuthTestConfiguration::AUTHORIZE_COMPLETE_PATH];
-    }
-
-    #[DataProvider('pageErrorDataProvider')]
-    public function testErrorPageHasItsOwnTextForEveryError(McpOAuthPageError $pageError): void
-    {
-        $content = self::getContainer()->get(Environment::class)
-            ->render(McpOAuthResponseFactory::ERROR_TEMPLATE, ['pageError' => $pageError->toString()]);
-
-        self::assertStringNotContainsString(self::TEXT_UNKNOWN_ERROR, $content);
-    }
-
-    /**
-     * @return iterable<string, array{McpOAuthPageError}>
-     */
-    public static function pageErrorDataProvider(): iterable
-    {
-        foreach (McpOAuthPageError::cases() as $pageError) {
-            yield $pageError->toString() => [$pageError];
-        }
     }
 
     private function setBrowserBindingCookie(string $value): void

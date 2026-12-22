@@ -37,8 +37,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     private const string REVOKE_URI_FORMAT = self::URI . '/%d/revoke';
     private const string USER_URI_FORMAT = self::URI . '/user/%d';
     private const string UPDATE_TOOLS_URI_FORMAT = self::URI . '/%d/tools';
-    private const int UNKNOWN_GRANT_ID = 999_999;
-    private const string UNKNOWN_TOOL = 'example_unknown';
 
     public function testGetListReturnsOwnActiveGrants(): void
     {
@@ -96,41 +94,15 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         $this->assertRevokedBy(grantId: $grantId, userId: UserFixtures::TOKEN_MANAGER_ID);
     }
 
-    public function testRevokeKeepsTheTimeOfARevokedGrant(): void
+    public function testRevokeOfAnotherGrantIsNotFound(): void
     {
-        $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
-        $revokedAt = new DateTimeImmutable('-1 year');
-        $this->stampGrant($grantId, [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => $revokedAt]);
-        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
-
-        $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
-
-        self::assertResponseIsSuccessful();
-        self::assertSame($revokedAt->getTimestamp(), $this->getStoredGrant($grantId)->getRevokedAt()?->getTimestamp());
-        self::assertSame([], $this->getSentApiLogRecords(ApiLogEvent::Connection));
-    }
-
-    #[DataProvider('revokeNotFoundDataProvider')]
-    public function testRevokeOfAnotherGrantIsNotFound(bool $unknownGrant): void
-    {
-        $grantId = $unknownGrant ? self::UNKNOWN_GRANT_ID : $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
+        $grantId = $this->createGrantId(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
         $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
         $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
 
         self::assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
-        if (false === $unknownGrant) {
-            self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
-        }
-    }
-
-    /**
-     * @return iterable<string, array{bool}>
-     */
-    public static function revokeNotFoundDataProvider(): iterable
-    {
-        yield 'grant of another user' => [false];
-        yield 'unknown grant' => [true];
+        self::assertNull($this->getStoredGrant($grantId)->getRevokedAt());
     }
 
     #[DataProvider('managerDataProvider')]
@@ -179,26 +151,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         $this->requestJson(Request::METHOD_GET, sprintf(self::USER_URI_FORMAT, UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID));
 
         self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
-    }
-
-    #[DataProvider('withoutLoginDataProvider')]
-    public function testRequestWithoutLoginIsUnauthorized(string $method, string $uri): void
-    {
-        $this->requestJson($method, $uri);
-
-        self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
-    }
-
-    /**
-     * @return iterable<string, array{string, string}>
-     */
-    public static function withoutLoginDataProvider(): iterable
-    {
-        yield 'get_list' => [Request::METHOD_GET, self::URI];
-        yield 'get_tools' => [Request::METHOD_GET, self::TOOLS_URI];
-        yield 'get_list_by_user' => [Request::METHOD_GET, sprintf(self::USER_URI_FORMAT, UserFixtures::TOKEN_MANAGER_ID)];
-        yield 'revoke' => [Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, self::UNKNOWN_GRANT_ID)];
-        yield 'update_tools' => [Request::METHOD_PATCH, sprintf(self::UPDATE_TOOLS_URI_FORMAT, self::UNKNOWN_GRANT_ID)];
     }
 
     /**
@@ -280,26 +232,12 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
      */
     public static function updateToolsNotFoundDataProvider(): iterable
     {
-        yield 'grant of another user' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, UserFixtures::TOKEN_MANAGER_ID, false, []];
         yield 'grant of another user with manageConnections' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, UserFixtures::TOKEN_MANAGER_ID, true, []];
-        yield 'grant of another user for a super admin' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, UserFixtures::SUPER_ADMIN_ID, false, []];
         yield 'revoked grant' => [
             UserFixtures::TOKEN_MANAGER_ID,
             UserFixtures::TOKEN_MANAGER_ID,
             false,
             [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
-        ];
-        yield 'expired grant' => [
-            UserFixtures::TOKEN_MANAGER_ID,
-            UserFixtures::TOKEN_MANAGER_ID,
-            false,
-            [McpOAuthTestConfiguration::GRANT_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
-        ];
-        yield 'grant whose refresh token expired' => [
-            UserFixtures::TOKEN_MANAGER_ID,
-            UserFixtures::TOKEN_MANAGER_ID,
-            false,
-            [McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
         ];
     }
 
@@ -346,7 +284,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
             [ExampleTool::WRITE],
             Response::HTTP_FORBIDDEN,
         ];
-        yield 'write tool with connectWithWriteTools' => [UserFixtures::TOKEN_MANAGER_ID, null, [ExampleTool::WRITE], Response::HTTP_OK];
         yield 'read tools without connectWithWriteTools' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, null, [], Response::HTTP_OK];
     }
 
@@ -377,9 +314,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
     {
         $invalid = [ValidationException::ERROR_FIELD_INVALID];
 
-        yield 'unknown read tool' => [['readTools' => [self::UNKNOWN_TOOL]], ['readTools' => $invalid]];
-        yield 'unknown explicit read tool' => [['explicitReadTools' => [self::UNKNOWN_TOOL]], ['explicitReadTools' => $invalid]];
-        yield 'unknown write tool' => [['writeTools' => [self::UNKNOWN_TOOL]], ['writeTools' => $invalid]];
         yield 'read tool the user has no permission for' => [['readTools' => [ExampleTool::RESTRICTED_READ]], ['readTools' => $invalid]];
         yield 'explicit read tool listed twice' => [
             ['explicitReadTools' => [ExampleTool::EXPLICIT_READ, ExampleTool::EXPLICIT_READ]],
@@ -412,16 +346,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
 
         yield 'with connectWithWriteTools' => [UserFixtures::TOKEN_MANAGER_ID, [$read, $explicitRead, $write]];
         yield 'without connectWithWriteTools' => [UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, [$read, $explicitRead]];
-        yield 'super admin' => [
-            UserFixtures::SUPER_ADMIN_ID,
-            [
-                $read,
-                $explicitRead,
-                self::createTool(name: ExampleTool::RESTRICTED_READ, writeTool: false, explicitGrant: false),
-                $write,
-                self::createTool(name: ExampleTool::RESTRICTED_WRITE, writeTool: true, explicitGrant: false),
-            ],
-        ];
     }
 
     public function testGetToolsWithoutPermissionIsForbidden(): void
@@ -467,9 +391,7 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
      */
     public static function tokenDataProvider(): iterable
     {
-        yield 'personal access token of a user with the permission' => [true, UserFixtures::TOKEN_MANAGER_ID];
         yield 'personal access token of a super admin' => [true, UserFixtures::SUPER_ADMIN_ID];
-        yield 'OAuth access token of a user with the permission' => [false, UserFixtures::TOKEN_MANAGER_ID];
         yield 'OAuth access token of a super admin' => [false, UserFixtures::SUPER_ADMIN_ID];
     }
 

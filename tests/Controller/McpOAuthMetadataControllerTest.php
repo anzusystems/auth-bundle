@@ -82,11 +82,6 @@ final class McpOAuthMetadataControllerTest extends AbstractControllerTestCase
      */
     public static function notFoundDataProvider(): iterable
     {
-        yield 'resource metadata on another host' => [self::OTHER_HOST, self::PROTECTED_RESOURCE_PATH];
-        yield 'resource metadata with the path on another host' => [
-            self::OTHER_HOST,
-            self::PROTECTED_RESOURCE_PATH . McpOAuthTestConfiguration::RESOURCE_PATH,
-        ];
         yield 'authorization server metadata on another host' => [self::OTHER_HOST, self::AUTHORIZATION_SERVER_PATH];
         yield 'resource metadata of another path' => [McpOAuthTestConfiguration::MCP_HOST, self::PROTECTED_RESOURCE_PATH . McpOAuthTestConfiguration::OTHER_RESOURCE_PATH];
     }

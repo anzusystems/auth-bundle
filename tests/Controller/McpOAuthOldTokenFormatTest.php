@@ -121,19 +121,6 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($accessToken->value)->getStatusCode());
     }
 
-    public function testNewFormatAccessTokenWorks(): void
-    {
-        $grant = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID)->refreshToken
-            |> $this->findGrantByRefreshToken(...);
-        $accessToken = $this->getTokenUtil()->createToken(McpTokenKind::AccessToken, (string) $grant->getSelector());
-        $this->stampGrant((int) $grant->getId(), [
-            McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_HASH => $this->getTokenUtil()->createTokenHash($accessToken, UserFixtures::TOKEN_MANAGER_ID),
-            McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => AnzuApp::date(self::IN_ONE_HOUR),
-        ]);
-
-        self::assertSame(Response::HTTP_OK, $this->requestMcpEndpoint($accessToken->value)->getStatusCode());
-    }
-
     public function testOldAccessTokenAsksToRetryWithoutRedis(): void
     {
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);

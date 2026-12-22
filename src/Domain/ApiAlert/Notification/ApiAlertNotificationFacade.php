@@ -31,9 +31,6 @@ final readonly class ApiAlertNotificationFacade
         $this->notifier->notifyEscalated($alert);
     }
 
-    /**
-     * Writes nothing: closing the other alerts of the connection may have closed the EntityManager before.
-     */
     public function notifyAutoDisconnected(AbstractApiAlert $alert): void
     {
         $this->logger->warning(self::LOG_MESSAGE_AUTO_DISCONNECTED, $this->createAlertLogContext($alert));

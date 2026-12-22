@@ -121,18 +121,11 @@ final readonly class ApiAlertEvidence
         return false === empty($this->pendingValues);
     }
 
-    /**
-     * A new value may be among the cut ones.
-     */
     public function hasCutList(): bool
     {
         return self::hasCutComparison($this->comparisons);
     }
 
-    /**
-     * Takes over the lists of the stored evidence, so a value the owner has not confirmed yet waits for them also when
-     * the later findings do not have it.
-     */
     public function withStoredValues(self $stored): self
     {
         $pendingValues = ApiAlertListedValues::merge(

@@ -195,8 +195,6 @@ trait ApiAlertTestTrait
     }
 
     /**
-     * Another process changes only the stored row, the loaded alert keeps its version.
-     *
      * @param array<string, string> $columns
      */
     protected function changeStoredAlert(AbstractApiAlert $alert, array $columns = []): void

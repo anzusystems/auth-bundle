@@ -74,8 +74,6 @@ final readonly class ApiAlertWindowHourFactory
     }
 
     /**
-     * The value null is counted under the empty text.
-     *
      * @param list<ApiLogHourlyGroup> $groups
      * @param callable(ApiLogHourlyGroup): list<ApiLogValueCount> $getValueCounts
      *

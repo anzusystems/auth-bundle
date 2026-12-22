@@ -11,9 +11,6 @@ use Doctrine\ORM\Events;
 use RuntimeException;
 use Symfony\Contracts\Service\ResetInterface;
 
-/**
- * Fails when a token is loaded or refreshed, so a revocation fails without a closed entity manager.
- */
 #[AsDoctrineListener(event: Events::postLoad)]
 final class PersonalAccessTokenLoadListener implements ResetInterface
 {

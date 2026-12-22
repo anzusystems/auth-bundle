@@ -106,8 +106,6 @@ final class McpOAuthClientMetadataMockClientCallback
     }
 
     /**
-     * The body comes without content-length, as a chunked response does.
-     *
      * @param array<string, mixed> $document
      */
     private function createJsonResponse(array $document): MockResponse

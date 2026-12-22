@@ -10,10 +10,6 @@ use Doctrine\ORM\Events;
 use RuntimeException;
 use Symfony\Contracts\Service\ResetInterface;
 
-/**
- * Fails inside the transaction of the flush, so the write is rolled back and the entity manager closes as on a real
- * database error.
- */
 #[AsDoctrineListener(event: Events::preUpdate)]
 final class FailingFlushListener implements ResetInterface
 {

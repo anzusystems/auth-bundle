@@ -745,8 +745,6 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     }
 
     /**
-     * The engine checks the state of the alert by a refresh, so the change comes right after that check.
-     *
      * @param array<string, string> $columns
      */
     private function changeAlertAfterItsNextLoad(AbstractApiAlert $alert, array $columns): void

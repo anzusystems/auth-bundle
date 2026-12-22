@@ -10,10 +10,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
-/**
- * The test app has no controller that uses these services, so without this the container removes or inlines them before
- * a test can get them.
- */
 final class PublicHostServicesPass implements CompilerPassInterface
 {
     private const array SERVICE_IDS = [

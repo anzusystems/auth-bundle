@@ -140,8 +140,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     }
 
     /**
-     * The groups of one connection always stay in one batch.
-     *
      * @param Collection<int, ApiLogHourlyGroup> $groups
      *
      * @return Generator<int, Collection<int, ApiLogHourlyGroup>>
@@ -246,9 +244,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         return $detected;
     }
 
-    /**
-     * A finding without a window hour fails in applyFinding(), here it only gets a key of its own.
-     */
     private function createHourKey(ApiAlertFinding $finding): int
     {
         return $finding->windowHour?->hour->getTimestamp() ?? 0;
@@ -311,9 +306,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         }
     }
 
-    /**
-     * An alert the owner confirmed keeps its connection; a value they did not confirm has already cleared the confirmation.
-     */
     private function isAutoDisconnectDue(AbstractApiAlert $alert, ApiAlertDetectedFinding $detected): bool
     {
         return $detected->config->autoDisconnect
@@ -341,10 +333,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         return null;
     }
 
-    /**
-     * Null for a finding of an hour older than the alert. The same hour writes only a higher severity or a listed value
-     * the last stored finding does not have. The confirmation of the owner holds only for the listed values they confirmed.
-     */
     private function updateAlert(AbstractApiAlert $alert, AbstractApiAlert $found): ?AbstractApiAlert
     {
         $alertHour = intdiv($alert->getLastSeenAt()->getTimestamp(), self::SECONDS_PER_HOUR);
@@ -374,8 +362,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     }
 
     /**
-     * False when the revocation failed; the alert then stays open and the admin is told to disconnect the connection. The
-     * alerts of a connection someone else revoked meanwhile are closed by that revocation, which knows its reason and user.
+     * False when the revocation failed. When someone else revoked the connection meanwhile, their revocation closes the alerts.
      *
      * @throws OptimisticLockException when the alert changed meanwhile; the connection stays and the next run decides again
      */

@@ -20,8 +20,7 @@ final readonly class ApiAlertListedValues
     }
 
     /**
-     * One list per metric without duplicates and without the excluded values. The limit cuts the last values, so the
-     * newest lists go first.
+     * The limit cuts the last values, so the newest lists go first.
      *
      * @param list<self> $lists
      * @param list<self> $excluded

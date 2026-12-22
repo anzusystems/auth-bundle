@@ -81,9 +81,6 @@ final class ApiAlertRuleUpdateValidValidator extends ConstraintValidator
         return null;
     }
 
-    /**
-     * A parameter left out of the update gets its default, which can be at or below the sent value of the lower one.
-     */
     private function findOrderError(ApiAlertParamInterface $param, ApiAlertRuleConfig $config): ?string
     {
         $lowerParam = $param->getDefinition()->greaterThan;

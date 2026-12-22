@@ -851,7 +851,9 @@ finding in the same hour (`relatedRules`) and, for a leak, the leak. Two more fi
 comparisons across the findings, as `ApiAlertListedValues` with `metric` and `values`: `pendingValues` the owner has not
 confirmed yet, and `confirmedValues`. Both are empty lists when there is nothing to keep, and each holds at most
 `ApiAlertEvidence::LISTED_VALUES_LIMIT` (50) values per metric. The newest pending values go first; the confirmation puts
-the values of the last finding first, then the other pending ones and the ones confirmed before.
+the values of the last finding first, then the other pending ones and the ones confirmed before. `pendingValuesCut` says
+that a finding the owner has not confirmed yet had a cut list, so `pendingValues` do not hold all of its values; the
+confirmation clears it.
 
 ### Lifecycle
 

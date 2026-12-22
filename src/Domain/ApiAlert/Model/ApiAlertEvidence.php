@@ -32,6 +32,7 @@ final readonly class ApiAlertEvidence
      * @param list<string> $relatedRules
      * @param list<ApiAlertListedValues> $pendingValues listed values of the findings the owner has not confirmed yet
      * @param list<ApiAlertListedValues> $confirmedValues
+     * @param bool $pendingValuesCut a finding the owner has not confirmed yet had a cut list, so some of its values are missing in the pending ones
      */
     public function __construct(
         #[Serialize]
@@ -62,6 +63,8 @@ final readonly class ApiAlertEvidence
         public array $pendingValues = [],
         #[Serialize(type: ApiAlertListedValues::class)]
         public array $confirmedValues = [],
+        #[Serialize]
+        public bool $pendingValuesCut = false,
     ) {
     }
 
@@ -91,6 +94,7 @@ final readonly class ApiAlertEvidence
             contextIds: array_slice(array: $hour->contextIds, offset: 0, length: self::CONTEXT_IDS_LIMIT),
             relatedRules: $relatedRules,
             pendingValues: ApiAlertListedValues::merge(self::collectListedValues($comparisons)),
+            pendingValuesCut: self::hasCutComparison($comparisons),
         );
     }
 
@@ -119,10 +123,7 @@ final readonly class ApiAlertEvidence
      */
     public function hasCutList(): bool
     {
-        return array_any(
-            $this->comparisons,
-            static fn (ApiAlertComparison $comparison): bool => $comparison->observedCut,
-        );
+        return self::hasCutComparison($this->comparisons);
     }
 
     /**
@@ -137,6 +138,7 @@ final readonly class ApiAlertEvidence
                 excluded: $stored->confirmedValues,
             ),
             'confirmedValues' => $stored->confirmedValues,
+            'pendingValuesCut' => $this->pendingValuesCut || $stored->pendingValuesCut,
         ]);
     }
 
@@ -152,7 +154,19 @@ final readonly class ApiAlertEvidence
                 ...$this->pendingValues,
                 ...$this->confirmedValues,
             ]),
+            'pendingValuesCut' => false,
         ]);
+    }
+
+    /**
+     * @param list<ApiAlertComparison> $comparisons
+     */
+    private static function hasCutComparison(array $comparisons): bool
+    {
+        return array_any(
+            $comparisons,
+            static fn (ApiAlertComparison $comparison): bool => $comparison->observedCut,
+        );
     }
 
     /**

@@ -54,10 +54,12 @@ trait ApiAlertTestTrait
     protected const string SERIALIZER_DATE_FORMAT = 'Y-m-d\TH:i:s.u\Z';
     protected const string EVIDENCE_COMPARISONS = 'comparisons';
     protected const string EVIDENCE_METRIC = 'metric';
+    protected const string EVIDENCE_VALUES = 'values';
     protected const string EVIDENCE_OBSERVED = 'observed';
     protected const string EVIDENCE_OBSERVED_CUT = 'observedCut';
     protected const string EVIDENCE_LEAK = 'leak';
     protected const string EVIDENCE_PENDING_VALUES = 'pendingValues';
+    protected const string EVIDENCE_PENDING_VALUES_CUT = 'pendingValuesCut';
     protected const string EVIDENCE_CONFIRMED_VALUES = 'confirmedValues';
 
     /**

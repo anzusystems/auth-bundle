@@ -59,6 +59,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     private const string CUT_COUNTRY = 'ZZ';
     private const string SEEN_IP = '192.0.2.1';
     private const string OTHER_IP = '198.51.100.1';
+    private const string LATER_IP_FORMAT = '198.51.100.%d';
     private const string THIRD_IP = '203.0.113.1';
     private const int HIGH_CALLS = 60;
 
@@ -369,7 +370,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     {
         $connection = $this->createConnection();
         $nextConnection = $this->createConnection();
-        $this->createRuleSetting(autoDisconnect: true);
+        $this->createRuleSetting(ownerNotify: true, autoDisconnect: true);
         self::getContainer()->get(PersonalAccessTokenLoadListener::class)->failOnLoad();
 
         $this->detectBothConnections($connection, $nextConnection);
@@ -379,6 +380,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertNull($this->getStoredToken($connection->id)->getRevokedAt());
         $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Warning, message: ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED);
         self::assertSame([$alert->getId()], $this->getAlertNotifier()->autoDisconnectFailedAlertIds);
+        self::assertSame([$alert->getId()], $this->getAlertNotifier()->ownerWarningAlertIds);
         $nextAlert = $this->findAlert($nextConnection);
         self::assertSame(ApiAlertResolution::AutoDisconnected, $nextAlert->getResolution());
         self::assertSame([$nextAlert->getId()], $this->getAlertNotifier()->autoDisconnectedAlertIds);
@@ -559,7 +561,13 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::getContainer()->get(TestCallVolumeRule::class)->observeInvalidSecretIps();
         $this->detectInvalidSecretIps(connection: $connection, hour: $hour, invalidSecretIps: [self::SEEN_IP]);
         $this->confirmAlert($this->findAlert($connection));
-        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+1 hour'), invalidSecretIps: [self::SEEN_IP, self::OTHER_IP]);
+        $cutList = [
+            self::SEEN_IP,
+            self::OTHER_IP,
+            ...array_map(static fn (int $index): string => sprintf(self::LATER_IP_FORMAT, $index), range(11, 9 + ApiAlertEvidence::COMPARISON_VALUES_LIMIT)),
+        ];
+        $keptPending = array_slice(array: $cutList, offset: 1, length: ApiAlertEvidence::COMPARISON_VALUES_LIMIT - 1);
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+1 hour'), invalidSecretIps: $cutList);
 
         $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+2 hours'), invalidSecretIps: [self::SEEN_IP, self::THIRD_IP]);
 
@@ -569,9 +577,10 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $this->assertOwnerValues(
             alert: $alert,
             metric: TestApiAlertMetric::InvalidSecretIps,
-            expectedPending: [self::THIRD_IP, self::OTHER_IP],
+            expectedPending: [self::THIRD_IP, ...$keptPending],
             expectedConfirmed: [self::SEEN_IP],
         );
+        self::assertTrue($alert->getEvidence()[self::EVIDENCE_PENDING_VALUES_CUT]);
         $this->confirmAlert($alert);
         $warnings = count($this->getAlertNotifier()->ownerWarningAlertIds);
 
@@ -583,8 +592,9 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             alert: $alert,
             metric: TestApiAlertMetric::InvalidSecretIps,
             expectedPending: [],
-            expectedConfirmed: [self::SEEN_IP, self::THIRD_IP, self::OTHER_IP],
+            expectedConfirmed: [self::SEEN_IP, self::THIRD_IP, ...$keptPending],
         );
+        self::assertFalse($alert->getEvidence()[self::EVIDENCE_PENDING_VALUES_CUT]);
         self::assertCount($warnings, $this->getAlertNotifier()->ownerWarningAlertIds);
     }
 
@@ -768,7 +778,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
      */
     private function createListedValuesData(TestApiAlertMetric $metric, array $values): array
     {
-        return empty($values) ? [] : [[self::EVIDENCE_METRIC => $metric->value, 'values' => $values]];
+        return empty($values) ? [] : [[self::EVIDENCE_METRIC => $metric->value, self::EVIDENCE_VALUES => $values]];
     }
 
     private function assertConnectionRevokedByConsole(McpConnection $connection): void

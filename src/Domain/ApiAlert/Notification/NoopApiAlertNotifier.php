@@ -19,6 +19,10 @@ final readonly class NoopApiAlertNotifier implements ApiAlertNotifierInterface
     {
     }
 
+    public function notifyAutoDisconnectFailed(AbstractApiAlert $alert): void
+    {
+    }
+
     public function notifyConnectionRevoked(AbstractApiAlert $alert): void
     {
     }

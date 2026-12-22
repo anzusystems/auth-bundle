@@ -10,7 +10,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints\ApiAlertOrderVa
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
-use AnzuSystems\CommonBundle\Serializer\Handler\Handlers\EnumArrayHandler;
+use AnzuSystems\CommonBundle\Serializer\Handler\Handlers\QueryEnumArrayHandler;
 use AnzuSystems\SerializerBundle\Attributes\Serialize;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\Order;
@@ -25,7 +25,7 @@ final class ApiAlertFilterDto extends AbstractApiAlertFilterDto
     /**
      * @var list<ApiAlertSeverity>
      */
-    #[Serialize(handler: EnumArrayHandler::class, type: ApiAlertSeverity::class)]
+    #[Serialize(handler: QueryEnumArrayHandler::class, type: ApiAlertSeverity::class)]
     public array $severities = [];
 
     #[Serialize]

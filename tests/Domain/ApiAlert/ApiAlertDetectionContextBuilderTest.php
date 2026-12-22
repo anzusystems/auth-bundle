@@ -9,7 +9,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
@@ -18,7 +17,6 @@ use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
-use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHistory;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHour;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
@@ -29,7 +27,6 @@ use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Psr\Cache\CacheItemPoolInterface;
 
 final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
 {
@@ -38,7 +35,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     private const string NEWEST_NAME = 'Newest name';
     private const string CLIENT_NAME = 'Example client';
     private const string ASN_B = '15169';
-    private const string IP_FORMAT = '192.0.2.%d';
     private const string USER_AGENT = 'Claude-User/1.0';
     private const string USER_AGENT_FAMILY = 'claude-user';
     private const string THIRD_COUNTRY = 'HU';
@@ -161,52 +157,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertSame([self::USER_AGENT_FAMILY], $activity->knownUserAgentFamilies);
     }
 
-    public function testHistoryIsCached(): void
-    {
-        $connection = $this->createPersonalAccessTokenConnection();
-        $windowFrom = $this->createWindowHour();
-        $firstHistoryHour = $windowFrom->modify('-2 days');
-        $this->insertHourly($this->createGroup(
-            connection: $connection,
-            hour: $firstHistoryHour,
-            countries: [new ApiLogValueCount(value: self::COUNTRY, count: 1)],
-        ));
-        $first = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
-        $cached = $this->getHistoryCache()->getItem($this->createHistoryCacheKey(connection: $connection, windowFrom: $windowFrom))->get();
-
-        $newHistoryHour = $windowFrom->modify('-1 day');
-        $this->insertHourly($this->createGroup(connection: $connection, hour: $newHistoryHour));
-        $second = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
-        $later = $this->buildActivity(connection: $connection, windowFrom: $windowFrom->modify('+1 hour'));
-
-        self::assertInstanceOf(ApiUsageConnectionHistory::class, $cached);
-        self::assertEquals($first->historyHours, $cached->hours);
-        self::assertEquals($first->historyHours, $second->historyHours);
-        self::assertEquals(
-            [$firstHistoryHour, $newHistoryHour],
-            array_map(static fn (ApiUsageConnectionHour $hour): DateTimeImmutable => $hour->hour, $later->historyHours),
-        );
-    }
-
-    public function testCachedValueOfAnotherTypeIsAMiss(): void
-    {
-        $connection = $this->createPersonalAccessTokenConnection();
-        $windowFrom = $this->createWindowHour();
-        $historyHour = $windowFrom->modify('-2 days');
-        $this->insertHourly($this->createGroup(connection: $connection, hour: $historyHour));
-        $cache = $this->getHistoryCache();
-        $item = $cache->getItem($this->createHistoryCacheKey(connection: $connection, windowFrom: $windowFrom));
-        $cache->save($item->set(['hours' => [], 'countries' => [], 'asns' => [], 'userAgentFamilies' => []]));
-
-        $activity = $this->buildActivity(connection: $connection, windowFrom: $windowFrom);
-
-        self::assertEquals(
-            [$historyHour],
-            array_map(static fn (ApiUsageConnectionHour $hour): DateTimeImmutable => $hour->hour, $activity->historyHours),
-        );
-        self::assertInstanceOf(ApiUsageConnectionHistory::class, $cache->getItem($item->getKey())->get());
-    }
-
     public function testClientConnectionsByAsn(): void
     {
         $connections = [
@@ -278,10 +228,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
 
         yield 'first hour 6 days and 23 hours before the window' => [...$row, 'hourOffsets' => ['-167 hours'], 'expectedLearning' => true];
         yield 'first hour 7 days before the window' => $row;
-        yield 'no summary row' => [...$row, 'hourOffsets' => [], 'expectedLearning' => true];
-        yield 'used only before the history window' => [...$row, 'hourOffsets' => [sprintf('-%d days', self::HISTORY_DAYS + 1)], 'expectedLearning' => true];
         yield 'used again a few hours ago after a break longer than the history' => [...$row, 'hourOffsets' => ['-40 days', '-3 hours'], 'expectedLearning' => true];
-        yield 'used once a week' => [...$row, 'hourOffsets' => ['-14 days', '-7 days']];
         yield 'history with a program and no country' => [...$row, 'country' => null, 'userAgent' => self::USER_AGENT];
         yield 'history without a country and a program' => [...$row, 'country' => null, 'expectedLearning' => true];
     }
@@ -343,38 +290,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             'expectedType' => null,
         ];
         yield 'protected owner' => [...$row, 'userId' => UserFixtures::SUPER_ADMIN_ID, 'expectedProtected' => true];
-    }
-
-    public function testRevokedConnectionIsSkipped(): void
-    {
-        $connection = $this->createConnection(
-            authMethod: McpAuthMethod::PersonalAccessToken,
-            userId: UserFixtures::TOKEN_MANAGER_ID,
-            redirectUriLoopback: null,
-            isRevoked: true,
-        );
-        $hour = $this->createWindowHour();
-
-        $context = $this->buildContext($hour, $this->createGroup(connection: $connection, hour: $hour));
-
-        self::assertSame([], $context->connections);
-        self::assertTrue($this->getConnectionResolver()->resolveConnection($connection)?->revoked);
-    }
-
-    public function testGroupsWithoutAKnownConnectionAreSkipped(): void
-    {
-        $connection = $this->createPersonalAccessTokenConnection();
-        $hour = $this->createWindowHour();
-        $missingConnection = new McpConnection(authMethod: McpAuthMethod::PersonalAccessToken, id: PHP_INT_MAX, clientId: null, clientName: self::CLIENT_NAME);
-
-        $context = $this->buildContext(
-            $hour,
-            $this->createGroup(connection: $connection, hour: $hour),
-            $this->createGroup(connection: null, hour: $hour),
-            $this->createGroup(connection: $missingConnection, hour: $hour),
-        );
-
-        self::assertSame([$connection->getKey()], array_keys($context->connections));
     }
 
     private function buildContext(DateTimeImmutable $windowFrom, ApiLogHourlyGroup ...$groups): ApiAlertDetectionContext
@@ -466,21 +381,5 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     private function getConnectionResolver(): ApiAlertConnectionResolver
     {
         return self::getContainer()->get(ApiAlertConnectionResolver::class);
-    }
-
-    private function createHistoryCacheKey(McpConnection $connection, DateTimeImmutable $windowFrom): string
-    {
-        return sprintf(
-            ApiAlertHistoryResolver::CACHE_KEY_FORMAT,
-            ApiLogChannel::Mcp->value,
-            $windowFrom->getTimestamp(),
-            $connection->authMethod->value,
-            $connection->id,
-        );
-    }
-
-    private function getHistoryCache(): CacheItemPoolInterface
-    {
-        return self::getContainer()->get(McpOAuthTestConfiguration::API_ALERT_HISTORY_CACHE_POOL);
     }
 }

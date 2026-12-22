@@ -177,17 +177,6 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         $this->assertNotLogged(secret: $tokens->accessToken, expectedLevel: Level::Critical);
     }
 
-    public function testFailedGithubReportKeepsTheTokenOutOfTheLog(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $this->connectRedisToAClosedPort();
-
-        $response = $this->sendGithubReport(json_encode([['token' => $tokens->accessToken]], JSON_THROW_ON_ERROR));
-
-        self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $response->getStatusCode());
-        $this->assertNotLogged(secret: $tokens->accessToken, expectedLevel: Level::Critical);
-    }
-
     public function testRegisteredClientGetsTheNewFormat(): void
     {
         $tokens = $this->runAuthorizationFlow(

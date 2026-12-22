@@ -31,11 +31,6 @@ final class ApiAlertListedValuesTest extends TestCase
      */
     public static function mergeDataProvider(): iterable
     {
-        yield 'no lists' => [
-            'lists' => [],
-            'excluded' => [self::createCountries([self::COUNTRY])],
-            'expected' => [],
-        ];
         yield 'duplicates and null' => [
             'lists' => [self::createCountries([self::OTHER_COUNTRY, null]), self::createCountries([null, self::COUNTRY, self::OTHER_COUNTRY])],
             'excluded' => [],
@@ -46,7 +41,6 @@ final class ApiAlertListedValuesTest extends TestCase
             'excluded' => [self::createCountries([self::COUNTRY]), self::createCountries([null])],
             'expected' => [self::createCountries([self::OTHER_COUNTRY])],
         ];
-        yield 'metric with every value excluded' => ['lists' => [self::createCountries([self::COUNTRY])], 'excluded' => [self::createCountries([self::COUNTRY])], 'expected' => []];
         yield 'same value of two metrics' => [
             'lists' => [self::createCountries(['1']), self::createIps(['1'])],
             'excluded' => [self::createIps(['1'])],

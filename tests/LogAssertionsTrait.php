@@ -134,6 +134,17 @@ trait LogAssertionsTrait
     /**
      * @return list<array<string, mixed>>
      */
+    protected function getConnectionRecordsByOperation(ApiLogConnectionOperation $operation): array
+    {
+        return array_filter(
+            $this->getSentApiLogRecords(ApiLogEvent::Connection),
+            static fn (array $record): bool => $operation->value === $record[ApiLog::FIELD_OPERATION],
+        ) |> array_values(...);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
     protected function getRevocationRecords(): array
     {
         return array_filter(

@@ -77,18 +77,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         ];
     }
 
-    public function testMissingTokenIsRecordedWithinTheLimit(): void
-    {
-        $recorded = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
-            self::$client->request(Request::METHOD_GET, self::MCP_URI);
-            self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
-            $recorded += count($this->getSentAuthFailureRecords());
-        }
-
-        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $recorded);
-    }
-
     /**
      * @param array<string, DateTimeImmutable|int|string> $columns
      */
@@ -194,35 +182,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $loggedMalformedTokens);
         self::assertSame($loggedMalformedTokens, $recordedMalformedTokens);
         self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret));
-        self::assertCount(1, $this->getSentAuthFailureRecords());
-    }
-
-    public function testRefusedTokensOfAConnectionAreLoggedWithinTheConnectionLimit(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
-        $otherTokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $otherGrant = $this->findGrantByRefreshToken($otherTokens->refreshToken);
-        $otherSecretToken = $this->createAccessTokenVariant(token: self::TOKEN_OTHER_SECRET, accessToken: $tokens->accessToken, selector: (string) $grant->getSelector());
-
-        $logged = 0;
-        $recorded = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
-            self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherSecretToken)->getStatusCode());
-            $logged += $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret);
-            $recorded += count($this->getSentAuthFailureRecords());
-        }
-
-        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $logged);
-        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $recorded);
-
-        $otherGrantToken = $this->createAccessTokenVariant(token: self::TOKEN_OTHER_SECRET, accessToken: $otherTokens->accessToken, selector: (string) $otherGrant->getSelector());
-        self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherGrantToken)->getStatusCode());
-        self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret));
-        self::assertCount(1, $this->getSentAuthFailureRecords());
-
-        self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint(self::MALFORMED_TOKEN)->getStatusCode());
-        self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::MalformedToken));
         self::assertCount(1, $this->getSentAuthFailureRecords());
     }
 

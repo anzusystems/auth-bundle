@@ -15,6 +15,7 @@ final readonly class ApiAlertComparison
     /**
      * @param int|float|string|list<string|null>|null $observed
      * @param int|float|string|list<string|null>|null $baseline
+     * @param bool $observedCut the finding had more observed values than the list keeps
      */
     public function __construct(
         #[Serialize]
@@ -25,6 +26,8 @@ final readonly class ApiAlertComparison
         public int|float|string|array|null $baseline,
         #[Serialize(handler: ApiAlertComparisonThresholdHandler::class)]
         public int|float|null $threshold,
+        #[Serialize]
+        public bool $observedCut = false,
     ) {
     }
 
@@ -42,6 +45,7 @@ final readonly class ApiAlertComparison
             observed: is_array($observed) ? self::toTexts($observed) : $observed,
             baseline: $baseline,
             threshold: $threshold,
+            observedCut: is_array($observed) && self::isCut($observed),
         );
     }
 
@@ -56,6 +60,7 @@ final readonly class ApiAlertComparison
             observed: self::toTexts($new),
             baseline: self::toTexts($known),
             threshold: null,
+            observedCut: self::isCut($new),
         );
     }
 
@@ -69,7 +74,16 @@ final readonly class ApiAlertComparison
             observed: self::toTexts($observed),
             baseline: null,
             threshold: null,
+            observedCut: self::isCut($observed),
         );
+    }
+
+    /**
+     * @param list<int|string|null> $values
+     */
+    private static function isCut(array $values): bool
+    {
+        return count($values) > ApiAlertEvidence::COMPARISON_VALUES_LIMIT;
     }
 
     /**

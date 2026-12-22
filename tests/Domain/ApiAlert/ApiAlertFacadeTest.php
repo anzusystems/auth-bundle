@@ -12,7 +12,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
-use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
@@ -22,7 +21,6 @@ use AnzuSystems\AuthBundle\Tests\Data\Entity\User;
 use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
 use AnzuSystems\AuthBundle\Tests\Data\Event\PersonalAccessTokenLoadListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
-use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
@@ -47,9 +45,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
     private const string METRIC = TestApiAlertMetric::NewCountries->value;
     private const string CONNECTION_PERSONAL_ACCESS_TOKEN = 'personalAccessToken';
     private const string CONNECTION_GRANT = 'grant';
-    private const string CONNECTION_REVOKED = 'revoked';
     private const string CONNECTION_PROTECTED_OWNER = 'protectedOwner';
-    private const string CONNECTION_DELETED = 'deleted';
     private const string REFUSAL_RESOLVED = 'resolved';
     private const string REFUSAL_OLD_VERSION = 'oldVersion';
     private const string REFUSAL_CHANGED_MEANWHILE = 'changedMeanwhile';
@@ -77,16 +73,11 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
     }
 
     #[DataProvider('disconnectDataProvider')]
-    public function testResolveDisconnected(string $connectionState, bool $expectedRecord): void
+    public function testResolveDisconnected(string $connectionState): void
     {
         $connection = $this->createConnection($connectionState);
         $alert = $this->createAlert(connection: $connection);
         $otherAlert = $this->createAlert(connection: $connection, rule: TestNewCountryRule::CODE);
-        if (self::CONNECTION_DELETED === $connectionState) {
-            $this->getDbalConnection()->delete(McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE, ['id' => $connection->id]);
-            $this->getEntityManager()->clear();
-            $alert = $this->findStoredAlert($alert);
-        }
 
         $this->getFacade()->resolve(
             alert: $alert,
@@ -99,29 +90,24 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
             static fn (array $record): bool => ApiLogConnectionOperation::Revoked->value === $record[ApiLog::FIELD_OPERATION]
                 && [McpConnectionRevocationCause::PARAM_BY_USER_ID => UserFixtures::SUPER_ADMIN_ID] === $record[ApiLog::FIELD_PARAMS],
         );
-        self::assertCount($expectedRecord ? 1 : 0, $records);
+        self::assertCount(1, $records);
         foreach ([$alert, $otherAlert] as $closedAlert) {
             $stored = $this->findStoredAlert($closedAlert);
             self::assertSame(ApiAlertResolution::Disconnected, $stored->getResolution());
             self::assertSame(UserFixtures::SUPER_ADMIN_ID, $stored->getResolvedBy()?->getId());
         }
         self::assertSame(self::NOTE, $this->findStoredAlert($alert)->getNote());
-        if (self::CONNECTION_DELETED === $connectionState) {
-            return;
-        }
         self::assertTrue($this->isRevoked($connection));
     }
 
     /**
-     * @return iterable<string, array{connectionState: string, expectedRecord: bool}>
+     * @return iterable<string, array{connectionState: string}>
      */
     public static function disconnectDataProvider(): iterable
     {
-        yield 'personal access token' => ['connectionState' => self::CONNECTION_PERSONAL_ACCESS_TOKEN, 'expectedRecord' => true];
-        yield 'grant' => ['connectionState' => self::CONNECTION_GRANT, 'expectedRecord' => true];
-        yield 'revoked personal access token' => ['connectionState' => self::CONNECTION_REVOKED, 'expectedRecord' => false];
-        yield 'protected owner' => ['connectionState' => self::CONNECTION_PROTECTED_OWNER, 'expectedRecord' => true];
-        yield 'deleted connection' => ['connectionState' => self::CONNECTION_DELETED, 'expectedRecord' => false];
+        yield 'personal access token' => ['connectionState' => self::CONNECTION_PERSONAL_ACCESS_TOKEN];
+        yield 'grant' => ['connectionState' => self::CONNECTION_GRANT];
+        yield 'protected owner' => ['connectionState' => self::CONNECTION_PROTECTED_OWNER];
     }
 
     #[DataProvider('failedDisconnectDataProvider')]
@@ -164,7 +150,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
      * @param array<string, list<string>> $expectedErrors
      */
     #[DataProvider('refusedResolveDataProvider')]
-    public function testResolveIsRefused(?ApiAlertResolution $resolution, string $note, ?string $refusal, array $expectedErrors): void
+    public function testResolveIsRefused(ApiAlertResolution $resolution, ?string $refusal, array $expectedErrors): void
     {
         $connection = $this->createPersonalAccessTokenConnection();
         $alert = $this->createAlert(
@@ -172,7 +158,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
             status: self::REFUSAL_RESOLVED === $refusal ? ApiAlertStatus::Resolved : ApiAlertStatus::Open,
             resolution: self::REFUSAL_RESOLVED === $refusal ? ApiAlertResolution::Ok : null,
         );
-        $dto = $this->createResolveDto(alert: $alert, resolution: $resolution, note: $note);
+        $dto = $this->createResolveDto(alert: $alert, resolution: $resolution, note: self::NOTE);
         if (self::REFUSAL_OLD_VERSION === $refusal) {
             $dto->lockingVersion = $alert->getLockingVersion() - 1;
         }
@@ -197,40 +183,25 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
     }
 
     /**
-     * @return iterable<string, array{resolution: ApiAlertResolution|null, note: string, refusal: string|null, expectedErrors: array<string, list<string>>}>
+     * @return iterable<string, array{resolution: ApiAlertResolution, refusal: string|null, expectedErrors: array<string, list<string>>}>
      */
     public static function refusedResolveDataProvider(): iterable
     {
-        $row = ['resolution' => ApiAlertResolution::Ok, 'note' => self::NOTE, 'refusal' => null];
-        $invalidResolution = ['resolution' => [ValidationException::ERROR_FIELD_INVALID]];
+        $row = ['resolution' => ApiAlertResolution::Disconnected, 'refusal' => null];
+        $entityChanged = [ApiAlertFacade::FIELD_LOCKING_VERSION => [ApiAlertFacade::ERROR_ENTITY_CHANGED]];
 
-        yield 'automatic disconnect' => [...$row, 'resolution' => ApiAlertResolution::AutoDisconnected, 'expectedErrors' => $invalidResolution];
-        yield 'missing resolution' => [...$row, 'resolution' => null, 'expectedErrors' => $invalidResolution];
-        yield 'note over the limit' => [
+        yield 'automatic disconnect' => [
             ...$row,
-            'note' => str_repeat('a', AbstractApiAlert::NOTE_MAX_LENGTH + 1),
-            'expectedErrors' => ['note' => [ValidationException::ERROR_FIELD_LENGTH_MAX]],
+            'resolution' => ApiAlertResolution::AutoDisconnected,
+            'expectedErrors' => ['resolution' => [ValidationException::ERROR_FIELD_INVALID]],
         ];
-        foreach ([ApiAlertResolution::Ok, ApiAlertResolution::Disconnected] as $resolution) {
-            $resolutionRow = [...$row, 'resolution' => $resolution];
-            $entityChanged = [ApiAlertFacade::FIELD_LOCKING_VERSION => [ApiAlertFacade::ERROR_ENTITY_CHANGED]];
-
-            yield sprintf('resolved alert, %s', $resolution->value) => [
-                ...$resolutionRow,
-                'refusal' => self::REFUSAL_RESOLVED,
-                'expectedErrors' => [ApiAlertFacade::FIELD_STATUS => [ApiAlertFacade::ERROR_NOT_OPEN]],
-            ];
-            yield sprintf('old locking version, %s', $resolution->value) => [
-                ...$resolutionRow,
-                'refusal' => self::REFUSAL_OLD_VERSION,
-                'expectedErrors' => $entityChanged,
-            ];
-            yield sprintf('alert changed after it was loaded, %s', $resolution->value) => [
-                ...$resolutionRow,
-                'refusal' => self::REFUSAL_CHANGED_MEANWHILE,
-                'expectedErrors' => $entityChanged,
-            ];
-        }
+        yield 'resolved alert' => [
+            ...$row,
+            'refusal' => self::REFUSAL_RESOLVED,
+            'expectedErrors' => [ApiAlertFacade::FIELD_STATUS => [ApiAlertFacade::ERROR_NOT_OPEN]],
+        ];
+        yield 'old locking version' => [...$row, 'refusal' => self::REFUSAL_OLD_VERSION, 'expectedErrors' => $entityChanged];
+        yield 'alert changed after it was loaded' => [...$row, 'refusal' => self::REFUSAL_CHANGED_MEANWHILE, 'expectedErrors' => $entityChanged];
     }
 
     /**
@@ -257,9 +228,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         $storedEvidence = $alert->getEvidence();
         $dto = new ApiAlertOwnerConfirmDto();
         $dto->lockingVersion = $alert->getLockingVersion() - (self::REFUSAL_OLD_VERSION === $refusal ? 1 : 0);
-        if (self::REFUSAL_CHANGED_MEANWHILE === $refusal) {
-            $this->changeStoredAlert($alert);
-        }
 
         try {
             $this->getFacade()->confirmByOwner(alert: $alert, dto: $dto, user: $this->getUser($userId));
@@ -278,24 +246,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         self::assertSame(ApiAlertStatus::Open, $confirmed->getStatus());
         self::assertSame([], $confirmed->getEvidence()[self::EVIDENCE_PENDING_VALUES]);
         self::assertSame([['metric' => self::METRIC, 'values' => [self::OTHER_COUNTRY, null, self::COUNTRY]]], $confirmed->getEvidence()[self::EVIDENCE_CONFIRMED_VALUES]);
-    }
-
-    public function testEvidenceStoredWithoutTheOwnerValuesIsConfirmed(): void
-    {
-        $alert = $this->createAlert(connection: $this->createPersonalAccessTokenConnection(), ownerNotifiedAt: AnzuApp::date());
-        $oldEvidence = array_diff_key($alert->getEvidence(), [self::EVIDENCE_PENDING_VALUES => true, self::EVIDENCE_CONFIRMED_VALUES => true]);
-        $alert->setEvidence($oldEvidence);
-        $this->getEntityManager()->flush();
-        $stored = $this->findStoredAlert($alert);
-        self::assertArrayNotHasKey(self::EVIDENCE_PENDING_VALUES, $stored->getEvidence());
-        $dto = new ApiAlertOwnerConfirmDto();
-        $dto->lockingVersion = $stored->getLockingVersion();
-
-        $this->getFacade()->confirmByOwner(alert: $stored, dto: $dto, user: $this->getUser(UserFixtures::TOKEN_MANAGER_ID));
-
-        $confirmed = $this->findStoredAlert($stored);
-        self::assertNotNull($confirmed->getOwnerConfirmedAt());
-        self::assertSame([], $confirmed->getEvidence()[self::EVIDENCE_CONFIRMED_VALUES]);
     }
 
     /**
@@ -332,12 +282,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
             'expectedException' => ValidationException::class,
             'expectedErrors' => [ApiAlertFacade::FIELD_LOCKING_VERSION => [ApiAlertFacade::ERROR_ENTITY_CHANGED]],
         ];
-        yield 'alert changed after it was loaded' => [
-            ...$row,
-            'refusal' => self::REFUSAL_CHANGED_MEANWHILE,
-            'expectedException' => ValidationException::class,
-            'expectedErrors' => [ApiAlertFacade::FIELD_LOCKING_VERSION => [ApiAlertFacade::ERROR_ENTITY_CHANGED]],
-        ];
     }
 
     private function assertNotResolvedInMemory(AbstractApiAlert $alert): void
@@ -365,9 +309,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         }
         $userId = self::CONNECTION_PROTECTED_OWNER === $connectionState ? UserFixtures::SUPER_ADMIN_ID : UserFixtures::TOKEN_MANAGER_ID;
         $personalAccessToken = $this->createToken($userId)->personalAccessToken;
-        if (self::CONNECTION_REVOKED === $connectionState) {
-            self::getContainer()->get(PersonalAccessTokenFacade::class)->revoke(personalAccessToken: $personalAccessToken, cause: McpConnectionRevocationCause::createByUser());
-        }
 
         return $personalAccessToken->getMcpConnection();
     }

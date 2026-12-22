@@ -11,10 +11,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
-use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
-use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Validator\Validator;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
@@ -101,7 +98,13 @@ final readonly class ApiAlertFacade
     {
         $connection = $alert->getMcpConnection();
         try {
-            $revokedCredential = $this->storeDisconnect(alert: $alert, connection: $connection, by: $by, note: $note);
+            $revokedCredential = $this->connectionFacade->storeDisconnect(
+                connection: $connection,
+                resolveAlerts: function () use ($alert, $connection, $by, $note): void {
+                    $this->alertManager->resolve(alert: $alert, resolution: ApiAlertResolution::Disconnected, by: $by, note: $note);
+                    $this->alertManager->resolveAllOpenByConnection(connection: $connection, resolution: ApiAlertResolution::Disconnected, by: $by);
+                },
+            );
         } catch (Throwable $exception) {
             $this->alertManager->revertResolution($alert);
             if ($exception instanceof OptimisticLockException) {
@@ -119,35 +122,6 @@ final readonly class ApiAlertFacade
             return;
         }
         $this->connectionFacade->recordRevocation(credential: $revokedCredential, cause: McpConnectionRevocationCause::createByUser($by));
-    }
-
-    /**
-     * The connection goes before the alert, as in the automatic disconnect: with the opposite order the two transactions
-     * could wait for each other. A change of the alert meanwhile rolls the revocation back.
-     *
-     * @return AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null the credential revoked by this call
-     *
-     * @throws Throwable
-     */
-    private function storeDisconnect(
-        AbstractApiAlert $alert,
-        McpConnection $connection,
-        AnzuUser $by,
-        ?string $note,
-    ): AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null {
-        $this->alertManager->beginTransaction();
-        try {
-            $revokedCredential = $this->connectionFacade->storeRevocation($connection);
-            $this->alertManager->resolve(alert: $alert, resolution: ApiAlertResolution::Disconnected, by: $by, note: $note);
-            $this->alertManager->resolveAllOpenByConnection(connection: $connection, resolution: ApiAlertResolution::Disconnected, by: $by);
-        } catch (Throwable $exception) {
-            $this->alertManager->rollback();
-
-            throw $exception;
-        }
-        $this->alertManager->commit();
-
-        return $revokedCredential;
     }
 
     private function assertOpen(AbstractApiAlert $alert): void

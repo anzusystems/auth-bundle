@@ -14,11 +14,8 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
-use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
-use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use Closure;
-use Doctrine\DBAL\Connection;
 use Symfony\Contracts\Service\ResetInterface;
 
 #[AsApiAlertRule(channel: ApiLogChannel::Mcp)]
@@ -27,17 +24,10 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
     public const string CODE = 'TEST_CALLS';
     public const string HISTORY_OPERATION = 'example_read';
 
-    private ?McpConnection $removedConnection = null;
-    private ?McpConnection $revokedConnection = null;
     private ?Closure $evaluateAction = null;
     private bool $hourlessFindingAdded = false;
     private bool $countriesObserved = false;
     private bool $invalidSecretIpsObserved = false;
-
-    public function __construct(
-        private readonly Connection $connection,
-    ) {
-    }
 
     public static function getCode(): string
     {
@@ -60,14 +50,6 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         ApiAlertDetectionContext $context,
         ApiAlertRuleConfig $config,
     ): iterable {
-        if ($this->removedConnection instanceof McpConnection) {
-            $this->connection->delete(McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE, ['id' => $this->removedConnection->id]);
-            $this->removedConnection = null;
-        }
-        if ($this->revokedConnection instanceof McpConnection) {
-            McpOAuthTestConfiguration::revokePersonalAccessToken($this->connection, $this->revokedConnection->id);
-            $this->revokedConnection = null;
-        }
         if ($this->evaluateAction instanceof Closure) {
             $action = $this->evaluateAction;
             $this->evaluateAction = null;
@@ -99,16 +81,6 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         }
     }
 
-    public function removeConnectionOnEvaluate(McpConnection $connection): void
-    {
-        $this->removedConnection = $connection;
-    }
-
-    public function revokeConnectionOnEvaluate(McpConnection $connection): void
-    {
-        $this->revokedConnection = $connection;
-    }
-
     /**
      * @param Closure(): mixed $action runs once, after the engine loaded the open alerts of the batch
      */
@@ -134,8 +106,6 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
 
     public function reset(): void
     {
-        $this->removedConnection = null;
-        $this->revokedConnection = null;
         $this->evaluateAction = null;
         $this->hourlessFindingAdded = false;
         $this->countriesObserved = false;

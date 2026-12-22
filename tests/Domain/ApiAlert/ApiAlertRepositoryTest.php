@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOpenCounts;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertOrder;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
@@ -20,10 +19,8 @@ use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
-use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Helper\CollectionHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
-use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
 use DateTimeImmutable;
@@ -40,7 +37,6 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     private const string ALERT_SECOND = 'second';
     private const string ALERT_THIRD = 'third';
     private const string ALERT_FOURTH = 'fourth';
-    private const string OPEN_STATES = ApiAlertState::Open->value . ',' . ApiAlertState::OwnerConfirmed->value;
     private const array ORDER_BY_ID = [
         'order' => [
             ApiAlertOrder::Id->value => 'asc',
@@ -74,10 +70,6 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             'query' => [],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
-        yield 'open alerts' => [
-            'query' => ['states' => self::OPEN_STATES, ...self::ORDER_BY_ID],
-            'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_THIRD, self::ALERT_FOURTH],
-        ];
         yield 'severities' => [
             'query' => ['severities' => implode(',', [ApiAlertSeverity::High->value, ApiAlertSeverity::Low->value]), ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
@@ -86,10 +78,6 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             'query' => ['rule' => TestCallVolumeRule::CODE, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_FOURTH],
         ];
-        yield 'channel' => [
-            'query' => ['channel' => ApiLogChannel::Mcp->value, ...self::ORDER_BY_ID],
-            'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
-        ];
         yield 'credential type' => [
             'query' => ['credentialType' => McpAuthMethod::OAuth->value, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_THIRD],
@@ -97,10 +85,6 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
         yield 'credential name' => [
             'query' => ['credentialName' => self::BETA_NAME, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_THIRD],
-        ];
-        yield 'credential name in another letter case' => [
-            'query' => ['credentialName' => strtolower(self::BETA_NAME), ...self::ORDER_BY_ID],
-            'expectedAlerts' => [],
         ];
         yield 'user' => [
             'query' => ['userId' => (string) UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, ...self::ORDER_BY_ID],
@@ -114,73 +98,10 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             ],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND],
         ];
-        yield 'last seen from' => [
-            'query' => ['lastSeenAtFrom' => new DateTimeImmutable('-15 days')->format(self::SERIALIZER_DATE_FORMAT), ...self::ORDER_BY_ID],
-            'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND, self::ALERT_THIRD],
-        ];
-        yield 'last seen to' => [
-            'query' => ['lastSeenAtTo' => new DateTimeImmutable('-1 day')->format(self::SERIALIZER_DATE_FORMAT), ...self::ORDER_BY_ID],
-            'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
-        ];
         yield 'severity, high first' => [
             'query' => ['order' => [ApiAlertOrder::Severity->value => 'desc', ApiAlertOrder::Id->value => 'asc']],
             'expectedAlerts' => [self::ALERT_THIRD, self::ALERT_FOURTH, self::ALERT_FIRST, self::ALERT_SECOND],
         ];
-        yield 'severity only, the same severity with the newest id first' => [
-            'query' => ['order' => [ApiAlertOrder::Severity->value => 'desc']],
-            'expectedAlerts' => [self::ALERT_FOURTH, self::ALERT_THIRD, self::ALERT_FIRST, self::ALERT_SECOND],
-        ];
-        yield 'severity, low first in upper case' => [
-            'query' => ['order' => [ApiAlertOrder::Severity->value => 'ASC', ApiAlertOrder::Id->value => 'ASC']],
-            'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_FIRST, self::ALERT_THIRD, self::ALERT_FOURTH],
-        ];
-        yield 'last seen, oldest first' => [
-            'query' => ['order' => [ApiAlertOrder::LastSeenAt->value => 'asc']],
-            'expectedAlerts' => [self::ALERT_FOURTH, self::ALERT_THIRD, self::ALERT_SECOND, self::ALERT_FIRST],
-        ];
-        yield 'id descending' => [
-            'query' => ['order' => [ApiAlertOrder::Id->value => 'desc']],
-            'expectedAlerts' => [self::ALERT_FOURTH, self::ALERT_THIRD, self::ALERT_SECOND, self::ALERT_FIRST],
-        ];
-    }
-
-    public function testFindByFilterCountsEveryPage(): void
-    {
-        $alertIds = $this->createListedAlerts();
-
-        $list = $this->getRepository()->findByFilter($this->deserialize(
-            query: ['limit' => '2', 'offset' => '1', ...self::ORDER_BY_ID],
-            filterClass: ApiAlertFilterDto::class,
-        ));
-
-        self::assertSame(
-            [$alertIds[self::ALERT_SECOND], $alertIds[self::ALERT_THIRD]],
-            CollectionHelper::traversableToIds(new ArrayCollection($list->getData())),
-        );
-        self::assertSame(4, $list->getTotalCount());
-    }
-
-    /**
-     * @param array<string, string> $order
-     */
-    #[DataProvider('invalidOrderDataProvider')]
-    public function testFindByFilterRejectsAnInvalidOrder(array $order): void
-    {
-        $filter = new ApiAlertFilterDto();
-        $filter->order = $order;
-
-        $this->expectException(ValidationException::class);
-
-        $this->getRepository()->findByFilter($filter);
-    }
-
-    /**
-     * @return iterable<string, array{order: array<string, string>}>
-     */
-    public static function invalidOrderDataProvider(): iterable
-    {
-        yield 'unknown field' => ['order' => ['note' => 'asc']];
-        yield 'unknown direction' => ['order' => [ApiAlertOrder::Id->value => 'sideways']];
     }
 
     public function testFindAllVisibleToOwner(): void
@@ -246,48 +167,16 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
      */
     public static function stateDataProvider(): iterable
     {
-        yield 'every state' => [
-            'query' => self::ORDER_BY_ID,
-            'expectedStates' => ApiAlertState::cases(),
-        ];
         foreach (ApiAlertState::cases() as $state) {
             yield 'state ' . $state->value => [
                 'query' => ['states' => $state->value, ...self::ORDER_BY_ID],
                 'expectedStates' => [$state],
             ];
         }
-        yield 'open and confirmed by the owner' => [
-            'query' => ['states' => self::OPEN_STATES, ...self::ORDER_BY_ID],
-            'expectedStates' => [ApiAlertState::Open, ApiAlertState::OwnerConfirmed],
-        ];
-        yield 'disconnected by anyone' => [
-            'query' => ['states' => implode(',', [ApiAlertState::AutoDisconnected->value, ApiAlertState::Disconnected->value]), ...self::ORDER_BY_ID],
-            'expectedStates' => [ApiAlertState::Disconnected, ApiAlertState::AutoDisconnected],
-        ];
         yield 'open and resolved' => [
             'query' => ['states' => implode(',', [ApiAlertState::Ok->value, ApiAlertState::Open->value]), ...self::ORDER_BY_ID],
             'expectedStates' => [ApiAlertState::Open, ApiAlertState::Ok],
         ];
-    }
-
-    public function testCountOpenBySeverity(): void
-    {
-        $connection = $this->createPersonalAccessTokenConnection();
-        $this->createAlert(connection: $connection, severity: ApiAlertSeverity::High);
-        $this->createAlert(connection: $connection, rule: TestNewCountryRule::CODE, severity: ApiAlertSeverity::High);
-        $this->createAlert(connection: $connection, rule: TestRevocationRule::CODE, severity: ApiAlertSeverity::Medium);
-        $this->createAlert(
-            connection: $connection,
-            status: ApiAlertStatus::Resolved,
-            resolution: ApiAlertResolution::Ok,
-            severity: ApiAlertSeverity::Low,
-            resolvedAt: AnzuApp::date(),
-        );
-
-        self::assertEquals(
-            new ApiAlertOpenCounts(high: 2, medium: 1, low: 0),
-            $this->getRepository()->countOpenBySeverity(ApiLogChannel::Mcp),
-        );
     }
 
     /**

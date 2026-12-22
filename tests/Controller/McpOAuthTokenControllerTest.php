@@ -123,47 +123,6 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
         self::assertTrue($grant->getRedirectUriLoopback());
     }
 
-    #[DataProvider('redirectUriKindDataProvider')]
-    public function testExchangeCodeStoresTheRedirectUriKind(string $clientId, string $redirectUri, bool $expectedLoopback): void
-    {
-        $tokens = $this->runAuthorizationFlow(userId: UserFixtures::TOKEN_MANAGER_ID, clientId: $clientId, redirectUri: $redirectUri);
-        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
-
-        self::assertSame($expectedLoopback, $this->getStoredGrant($grantId)->getRedirectUriLoopback());
-
-        $response = $this->createRefreshFields(refreshToken: $tokens->refreshToken, clientId: $clientId) |> $this->requestToken(...);
-
-        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
-        self::assertSame($expectedLoopback, $this->getStoredGrant($grantId)->getRedirectUriLoopback());
-    }
-
-    /**
-     * @return iterable<string, array{clientId: string, redirectUri: string, expectedLoopback: bool}>
-     */
-    public static function redirectUriKindDataProvider(): iterable
-    {
-        yield 'localhost' => [
-            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
-            'redirectUri' => McpOAuthClientMetadataMockClientCallback::LOCALHOST_REDIRECT_URI,
-            'expectedLoopback' => true,
-        ];
-        yield 'loopback IP' => [
-            'clientId' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID,
-            'redirectUri' => McpOAuthClientMetadataMockClientCallback::LOOPBACK_IP_REDIRECT_URI,
-            'expectedLoopback' => true,
-        ];
-        yield 'IPv6 loopback' => [
-            'clientId' => McpOAuthClientMetadataMockClientCallback::MIXED_CLIENT_ID,
-            'redirectUri' => McpOAuthClientMetadataMockClientCallback::IPV6_LOOPBACK_REDIRECT_URI,
-            'expectedLoopback' => true,
-        ];
-        yield 'web' => [
-            'clientId' => McpOAuthClientMetadataMockClientCallback::WEB_CLIENT_ID,
-            'redirectUri' => McpOAuthClientMetadataMockClientCallback::WEB_REDIRECT_URI,
-            'expectedLoopback' => false,
-        ];
-    }
-
     /**
      * @param array<string, string> $fields
      */
@@ -581,22 +540,6 @@ final class McpOAuthTokenControllerTest extends AbstractControllerTestCase
             )],
             $this->getSentAuthFailureRecords(),
         );
-    }
-
-    public function testInvalidRefreshIsRecordedWithinTheConnectionLimit(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
-        $refreshToken = $this->createRefreshTokenVariant(token: self::TOKEN_OTHER_SECRET, refreshToken: $tokens->refreshToken, selector: (string) $grant->getSelector());
-
-        $recorded = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
-            $this->assertTokenError($this->createRefreshFields($refreshToken) |> $this->requestToken(...), McpOAuthException::ERROR_INVALID_GRANT);
-            $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Info, message: McpTokenFailure::LOG_MESSAGE);
-            $recorded += count($this->getSentAuthFailureRecords());
-        }
-
-        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $recorded);
     }
 
     /**

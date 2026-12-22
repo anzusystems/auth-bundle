@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Data\HttpClient;
 
-use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Resolver\GithubSecretScanningKeyResolver;
 use OpenSSLAsymmetricKey;
-use Psr\Cache\CacheItemPoolInterface;
 use RuntimeException;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -16,6 +14,9 @@ final class GithubSecretScanningMockClientCallback implements ResetInterface
 {
     public const string KEY_IDENTIFIER = 'test-key-1';
     public const string ROTATED_KEY_IDENTIFIER = 'test-key-2';
+
+    // Not the constant of the client, a mistake in its URL would pass the tests.
+    private const string KEYS_URL = 'https://api.github.com/meta/public_keys/secret_scanning';
 
     /**
      * @var array<string, OpenSSLAsymmetricKey>
@@ -29,11 +30,9 @@ final class GithubSecretScanningMockClientCallback implements ResetInterface
     private bool $rotated = false;
     private bool $failing = false;
     private int $requests = 0;
-    private mixed $recordAtLastRequest = null;
 
-    public function __construct(
-        private readonly CacheItemPoolInterface $cache,
-    ) {
+    public function __construct()
+    {
         foreach ([self::KEY_IDENTIFIER, self::ROTATED_KEY_IDENTIFIER] as $keyIdentifier) {
             $privateKey = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
             if (false === $privateKey) {
@@ -46,8 +45,10 @@ final class GithubSecretScanningMockClientCallback implements ResetInterface
 
     public function __invoke(string $method, string $url): MockResponse
     {
+        if (self::KEYS_URL !== $url) {
+            return new MockResponse('', ['http_code' => Response::HTTP_NOT_FOUND]);
+        }
         ++$this->requests;
-        $this->recordAtLastRequest = $this->cache->getItem(GithubSecretScanningKeyResolver::CACHE_KEY)->get();
         if ($this->failing) {
             return new MockResponse('', ['http_code' => Response::HTTP_INTERNAL_SERVER_ERROR]);
         }
@@ -83,16 +84,10 @@ final class GithubSecretScanningMockClientCallback implements ResetInterface
         return $this->requests;
     }
 
-    public function getRecordAtLastRequest(): mixed
-    {
-        return $this->recordAtLastRequest;
-    }
-
     public function reset(): void
     {
         $this->rotated = false;
         $this->failing = false;
         $this->requests = 0;
-        $this->recordAtLastRequest = null;
     }
 }

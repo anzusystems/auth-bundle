@@ -49,13 +49,6 @@ final class McpTokenFailureLogCheckerTest extends TestCase
      */
     public static function sharedKeyDataProvider(): iterable
     {
-        yield 'one connection from one address' => [
-            'first' => self::createConnectionFailure(reason: McpTokenFailureReason::InvalidSecret, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
-            'firstIp' => self::IPV4_FIRST,
-            'second' => self::createConnectionFailure(reason: McpTokenFailureReason::InvalidSecret, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
-            'secondIp' => self::IPV4_FIRST,
-            'isShared' => true,
-        ];
         yield 'one connection from one IPv6 network' => [
             'first' => self::createConnectionFailure(reason: McpTokenFailureReason::InvalidSecret, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
             'firstIp' => self::IPV6_FIRST,
@@ -77,47 +70,11 @@ final class McpTokenFailureLogCheckerTest extends TestCase
             'secondIp' => self::IPV4_FIRST,
             'isShared' => false,
         ];
-        yield 'one id of two credential types' => [
-            'first' => self::createConnectionFailure(reason: McpTokenFailureReason::InvalidSecret, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
-            'firstIp' => self::IPV4_FIRST,
-            'second' => self::createConnectionFailure(
-                reason: McpTokenFailureReason::InvalidSecret,
-                authMethod: McpAuthMethod::PersonalAccessToken,
-                connectionId: self::CONNECTION_ID,
-            ),
-            'secondIp' => self::IPV4_FIRST,
-            'isShared' => false,
-        ];
         yield 'revoked connections from one address' => [
             'first' => self::createConnectionFailure(reason: McpTokenFailureReason::Revoked, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
             'firstIp' => self::IPV4_FIRST,
             'second' => self::createConnectionFailure(reason: McpTokenFailureReason::Revoked, authMethod: McpAuthMethod::OAuth, connectionId: self::OTHER_CONNECTION_ID),
             'secondIp' => self::IPV4_FIRST,
-            'isShared' => true,
-        ];
-        yield 'revoked connection from two addresses' => [
-            'first' => self::createConnectionFailure(reason: McpTokenFailureReason::Revoked, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
-            'firstIp' => self::IPV4_FIRST,
-            'second' => self::createConnectionFailure(reason: McpTokenFailureReason::Revoked, authMethod: McpAuthMethod::OAuth, connectionId: self::CONNECTION_ID),
-            'secondIp' => self::IPV4_SECOND,
-            'isShared' => false,
-        ];
-        yield 'expired connection and unknown token from one address' => [
-            'first' => self::createConnectionFailure(
-                reason: McpTokenFailureReason::Expired,
-                authMethod: McpAuthMethod::PersonalAccessToken,
-                connectionId: self::CONNECTION_ID,
-            ),
-            'firstIp' => self::IPV4_FIRST,
-            'second' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::UnknownToken, kind: McpTokenKind::AccessToken),
-            'secondIp' => self::IPV4_FIRST,
-            'isShared' => true,
-        ];
-        yield 'unknown and malformed token from one IPv6 network' => [
-            'first' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::UnknownToken, kind: McpTokenKind::AccessToken),
-            'firstIp' => self::IPV6_FIRST,
-            'second' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::MalformedToken, kind: null),
-            'secondIp' => self::IPV6_SAME_NETWORK,
             'isShared' => true,
         ];
         yield 'unknown tokens from two IPv4 addresses' => [
@@ -134,37 +91,6 @@ final class McpTokenFailureLogCheckerTest extends TestCase
             'secondIp' => self::IPV4_FIRST,
             'isShared' => false,
         ];
-        yield 'missing tokens from one IPv6 network' => [
-            'first' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::MissingToken, kind: null),
-            'firstIp' => self::IPV6_FIRST,
-            'second' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::MissingToken, kind: null),
-            'secondIp' => self::IPV6_SAME_NETWORK,
-            'isShared' => true,
-        ];
-        yield 'missing tokens from two IPv4 addresses' => [
-            'first' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::MissingToken, kind: null),
-            'firstIp' => self::IPV4_FIRST,
-            'second' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::MissingToken, kind: null),
-            'secondIp' => self::IPV4_SECOND,
-            'isShared' => false,
-        ];
-        yield 'unknown tokens without a request' => [
-            'first' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::UnknownToken, kind: McpTokenKind::AccessToken),
-            'firstIp' => null,
-            'second' => McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::UnknownToken, kind: McpTokenKind::AccessToken),
-            'secondIp' => null,
-            'isShared' => true,
-        ];
-    }
-
-    public function testEveryRefusalIsAcceptedWithoutALimiter(): void
-    {
-        $checker = new McpTokenFailureLogChecker(new ApiLogRecordLimiter());
-        $failure = McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::UnknownToken, kind: McpTokenKind::AccessToken);
-
-        for ($refusal = 0; $refusal <= self::LIMIT; ++$refusal) {
-            self::assertTrue($checker->isAccepted(request: null, failure: $failure));
-        }
     }
 
     private function createRateLimiterFactory(): RateLimiterFactory

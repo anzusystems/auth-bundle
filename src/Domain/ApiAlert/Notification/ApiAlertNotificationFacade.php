@@ -10,11 +10,13 @@ use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use DateTimeImmutable;
 use Psr\Log\LoggerInterface;
+use Throwable;
 
 final readonly class ApiAlertNotificationFacade
 {
     public const string LOG_MESSAGE_ESCALATED = 'API alert escalated.';
     public const string LOG_MESSAGE_AUTO_DISCONNECTED = 'API alert disconnected its connection automatically.';
+    public const string LOG_MESSAGE_AUTO_DISCONNECT_FAILED = 'API alert automatic disconnect failed.';
 
     public function __construct(
         private ApiAlertNotifierInterface $notifier,
@@ -29,12 +31,20 @@ final readonly class ApiAlertNotificationFacade
         $this->notifier->notifyEscalated($alert);
     }
 
+    /**
+     * Writes nothing: closing the other alerts of the connection may have closed the EntityManager before.
+     */
     public function notifyAutoDisconnected(AbstractApiAlert $alert): void
     {
-        $this->alertManager->markOwnerNotified($alert);
         $this->logger->warning(self::LOG_MESSAGE_AUTO_DISCONNECTED, $this->createAlertLogContext($alert));
         $this->notifier->notifyAutoDisconnected($alert);
         $this->notifier->notifyConnectionRevoked($alert);
+    }
+
+    public function notifyAutoDisconnectFailed(AbstractApiAlert $alert, ?Throwable $exception = null): void
+    {
+        $this->logger->warning(self::LOG_MESSAGE_AUTO_DISCONNECT_FAILED, [...$this->createAlertLogContext($alert), 'exception' => $exception]);
+        $this->notifier->notifyAutoDisconnectFailed($alert);
     }
 
     public function notifyConnectionRevoked(AbstractApiAlert $alert): void

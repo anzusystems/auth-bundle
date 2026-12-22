@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Data\McpOAuth;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
-use AnzuSystems\Contracts\AnzuApp;
-use Doctrine\DBAL\Connection;
-use Doctrine\DBAL\Types\Types;
 
 final class McpOAuthTestConfiguration
 {
@@ -58,8 +55,6 @@ final class McpOAuthTestConfiguration
     public const string UNKNOWN_SECRET = '0000000000000000000000000000000000000000000000000000000000000000';
     public const string UNKNOWN_SELECTOR = '0000000000000000';
     public const string ONE_HOUR_AGO = '-1 hour';
-    public const string CHANGED_MEANWHILE_AT = '2026-06-15 12:00:00';
-    public const int ALERT_ID = 7;
     public const string GRANT_TABLE = 'mcp_oauth_grant';
     public const string PERSONAL_ACCESS_TOKEN_TABLE = 'personal_access_token';
     public const string PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT = 'expires_at';
@@ -78,27 +73,9 @@ final class McpOAuthTestConfiguration
     public const string GRANT_COLUMN_SELECTOR = 'selector';
     public const string GRANT_COLUMN_USER_ID = 'user_id';
     public const string ALERT_TABLE = 'api_alert';
-    public const string ALERT_COLUMN_EVIDENCE = 'evidence';
     public const string ALERT_COLUMN_LOCKING_VERSION = 'locking_version';
-    public const string ALERT_COLUMN_OWNER_CONFIRMED_AT = 'owner_confirmed_at';
     public const string ALERT_COLUMN_RESOLUTION = 'resolution';
-    public const string ALERT_COLUMN_RESOLVED_AT = 'resolved_at';
-    public const string ALERT_COLUMN_RESOLVED_BY_ID = 'resolved_by_id';
     public const string ALERT_COLUMN_STATUS = 'status';
-    public const string ALERT_RULE_SETTING_COLUMN_LOCKING_VERSION = 'locking_version';
-
-    /**
-     * Another process revokes the token: only the stored row changes.
-     */
-    public static function revokePersonalAccessToken(Connection $connection, int $personalAccessTokenId): void
-    {
-        $connection->update(
-            table: self::PERSONAL_ACCESS_TOKEN_TABLE,
-            data: [self::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => AnzuApp::date()],
-            criteria: ['id' => $personalAccessTokenId],
-            types: [self::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => Types::DATETIME_IMMUTABLE],
-        );
-    }
 
     public static function createCodeChallenge(string $codeVerifier): string
     {

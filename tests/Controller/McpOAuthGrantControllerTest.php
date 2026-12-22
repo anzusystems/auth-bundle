@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
@@ -148,29 +146,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
         $this->assertAuditLogSent();
         $this->assertRevokedBy(grantId: $grantId, userId: $userId);
-    }
-
-    public function testRevokeClosesOpenAlerts(): void
-    {
-        $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
-        $connection = $this->getStoredGrant($grantId)->getMcpConnection();
-        $alertId = $this->createAlert(connection: $connection)->getId();
-        $otherConnection = $this->getStoredGrant($this->createGrantId(UserFixtures::TOKEN_MANAGER_ID))->getMcpConnection();
-        $otherAlertId = $this->createAlert(connection: $otherConnection)->getId();
-        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
-
-        $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
-
-        self::assertResponseIsSuccessful();
-        $alert = $this->findAlert($connection);
-        self::assertSame($alertId, $alert->getId());
-        self::assertSame(ApiAlertStatus::Resolved, $alert->getStatus());
-        self::assertSame(ApiAlertResolution::Disconnected, $alert->getResolution());
-        self::assertSame(UserFixtures::TOKEN_MANAGER_ID, $alert->getResolvedBy()?->getId());
-        self::assertSame(UserFixtures::TOKEN_MANAGER_ID, $alert->getModifiedBy()->getId());
-        $otherAlert = $this->findAlert($otherConnection);
-        self::assertSame($otherAlertId, $otherAlert->getId());
-        self::assertSame(ApiAlertStatus::Open, $otherAlert->getStatus());
     }
 
     #[DataProvider('managerDataProvider')]

@@ -26,6 +26,11 @@ final class RecordingApiAlertNotifier implements ApiAlertNotifierInterface, Rese
     /**
      * @var list<int>
      */
+    public private(set) array $autoDisconnectFailedAlertIds = [];
+
+    /**
+     * @var list<int>
+     */
     public private(set) array $connectionRevokedAlertIds = [];
 
     /**
@@ -48,6 +53,11 @@ final class RecordingApiAlertNotifier implements ApiAlertNotifierInterface, Rese
         $this->autoDisconnectedAlertIds[] = (int) $alert->getId();
     }
 
+    public function notifyAutoDisconnectFailed(AbstractApiAlert $alert): void
+    {
+        $this->autoDisconnectFailedAlertIds[] = (int) $alert->getId();
+    }
+
     public function notifyConnectionRevoked(AbstractApiAlert $alert): void
     {
         $this->connectionRevokedAlertIds[] = (int) $alert->getId();
@@ -67,6 +77,7 @@ final class RecordingApiAlertNotifier implements ApiAlertNotifierInterface, Rese
     {
         $this->escalatedAlertIds = [];
         $this->autoDisconnectedAlertIds = [];
+        $this->autoDisconnectFailedAlertIds = [];
         $this->connectionRevokedAlertIds = [];
         $this->ownerWarningAlertIds = [];
         $this->ruleChanges = [];

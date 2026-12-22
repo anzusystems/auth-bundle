@@ -18,6 +18,8 @@ interface ApiAlertNotifierInterface
 
     public function notifyAutoDisconnected(AbstractApiAlert $alert): void;
 
+    public function notifyAutoDisconnectFailed(AbstractApiAlert $alert): void;
+
     public function notifyConnectionRevoked(AbstractApiAlert $alert): void;
 
     public function notifyOwnerWarning(AbstractApiAlert $alert): void;

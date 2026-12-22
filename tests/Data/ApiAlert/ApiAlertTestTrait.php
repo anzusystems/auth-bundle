@@ -48,12 +48,14 @@ trait ApiAlertTestTrait
     protected const string BATCH_ASN = '13335';
     protected const string COUNTRY = 'SK';
     protected const string OTHER_COUNTRY = 'DE';
+    protected const string IP_FORMAT = '192.0.2.%d';
     protected const int FINDING_CALLS = 12;
     protected const int HISTORY_DAYS = 30;
-    protected const string DATETIME_FORMAT = 'Y-m-d H:i:s';
     protected const string SERIALIZER_DATE_FORMAT = 'Y-m-d\TH:i:s.u\Z';
     protected const string EVIDENCE_COMPARISONS = 'comparisons';
     protected const string EVIDENCE_OBSERVED = 'observed';
+    protected const string EVIDENCE_OBSERVED_CUT = 'observedCut';
+    protected const string EVIDENCE_LEAK = 'leak';
     protected const string EVIDENCE_PENDING_VALUES = 'pendingValues';
     protected const string EVIDENCE_CONFIRMED_VALUES = 'confirmedValues';
 
@@ -135,11 +137,6 @@ trait ApiAlertTestTrait
             until: $until,
             groups: new ArrayCollection(array_values($groups)),
         ));
-    }
-
-    protected function detectHour(DateTimeImmutable $hour, ApiLogHourlyGroup ...$groups): void
-    {
-        $this->detectProcessedHours($hour, $hour->modify('+1 hour'), ...$groups);
     }
 
     /**

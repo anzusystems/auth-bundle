@@ -24,8 +24,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingReposit
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
-use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageAnomalyDetectorInterface;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageProcessLock;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageProcessedHours;
@@ -51,7 +49,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     private const int SECONDS_PER_HOUR = 3_600;
     public const string LOG_MESSAGE_LOCK_LOST = 'API alert detection stopped: the API usage lock was taken over.';
     public const string LOG_MESSAGE_FINDING_FAILED = 'API alert finding failed.';
-    public const string LOG_MESSAGE_AUTO_DISCONNECT_FAILED = 'API alert automatic disconnect failed.';
 
     public function __construct(
         private ApiAlertRuleProvider $ruleProvider,
@@ -300,19 +297,26 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
             return;
         }
         $isEscalated = false === $wasHigh && $alert->getSeverity()->is(ApiAlertSeverity::High);
-        $isAutoDisconnectFailed = false;
-        if ($detected->config->autoDisconnect && false === $detected->connection->ownerProtected) {
+        if ($this->isAutoDisconnectDue(alert: $alert, detected: $detected)) {
             if ($this->disconnect(alert: $alert, detected: $detected, batch: $batch)) {
                 return;
             }
-            $isAutoDisconnectFailed = true;
-        }
-        if ($isEscalated || $isAutoDisconnectFailed) {
+        } elseif ($isEscalated) {
             $this->notificationFacade->notifyEscalated($alert);
         }
         if ($detected->config->ownerNotify) {
             $this->notificationFacade->notifyOwnerWarning($alert);
         }
+    }
+
+    /**
+     * An alert the owner confirmed keeps its connection; a value they did not confirm has already cleared the confirmation.
+     */
+    private function isAutoDisconnectDue(AbstractApiAlert $alert, ApiAlertDetectedFinding $detected): bool
+    {
+        return $detected->config->autoDisconnect
+            && false === $detected->connection->ownerProtected
+            && null === $alert->getOwnerConfirmedAt();
     }
 
     /**
@@ -363,21 +367,30 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
             evidence: $this->alertFactory->createEvidenceData($evidence),
             isNewerHour: $isNewerHour,
             isConfirmationLost: $alert->getOwnerConfirmedAt() instanceof DateTimeImmutable
-                && ($evidence->hasPendingValue() || $evidence->hasFullList()),
+                && ($evidence->hasPendingValue() || $evidence->hasCutList()),
         );
     }
 
     /**
-     * False when the revocation failed; the alert then stays open. The alerts of a connection someone else revoked
-     * meanwhile are closed by that revocation, which knows its reason and user.
+     * False when the revocation failed; the alert then stays open and the admin is told to disconnect the connection. The
+     * alerts of a connection someone else revoked meanwhile are closed by that revocation, which knows its reason and user.
      *
      * @throws OptimisticLockException when the alert changed meanwhile; the connection stays and the next run decides again
      */
     private function disconnect(AbstractApiAlert $alert, ApiAlertDetectedFinding $detected, ApiAlertDetectionBatch $batch): bool
     {
         $connection = $detected->connection->connection;
+        $ownerNotifiedAt = $alert->getOwnerNotifiedAt();
         try {
-            $revokedCredential = $this->storeDisconnect(alert: $alert, connection: $connection);
+            $revokedCredential = $this->connectionFacade->storeDisconnect(
+                connection: $connection,
+                resolveAlerts: function (bool $isRevokedNow) use ($alert): void {
+                    if ($isRevokedNow) {
+                        $this->alertManager->markOwnerNotified(alert: $alert, flush: false);
+                        $this->alertManager->resolve(alert: $alert, resolution: ApiAlertResolution::AutoDisconnected, by: null);
+                    }
+                },
+            );
         } catch (OptimisticLockException $exception) {
             $this->alertManager->revertResolution($alert);
 
@@ -385,8 +398,9 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         } catch (Throwable $exception) {
             if (false === $alert->isOpen()) {
                 $this->alertManager->revertResolution($alert);
+                $alert->setOwnerNotifiedAt($ownerNotifiedAt);
             }
-            $this->logAutoDisconnectFailed(alert: $alert, exception: $exception);
+            $this->notificationFacade->notifyAutoDisconnectFailed(alert: $alert, exception: $exception);
 
             return false;
         }
@@ -405,36 +419,9 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
 
             return true;
         }
-        $this->logAutoDisconnectFailed(alert: $alert, exception: null);
+        $this->notificationFacade->notifyAutoDisconnectFailed(alert: $alert);
 
         return false;
-    }
-
-    /**
-     * The version of the alert is checked when it is resolved, so a change of it meanwhile rolls the revocation back.
-     *
-     * @return AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null the credential revoked by this call
-     *
-     * @throws Throwable
-     */
-    private function storeDisconnect(
-        AbstractApiAlert $alert,
-        McpConnection $connection,
-    ): AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null {
-        $this->alertManager->beginTransaction();
-        try {
-            $revokedCredential = $this->connectionFacade->storeRevocation($connection);
-            if (null !== $revokedCredential) {
-                $this->alertManager->resolve(alert: $alert, resolution: ApiAlertResolution::AutoDisconnected, by: null);
-            }
-        } catch (Throwable $exception) {
-            $this->alertManager->rollback();
-
-            throw $exception;
-        }
-        $this->alertManager->commit();
-
-        return $revokedCredential;
     }
 
     /**
@@ -450,15 +437,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         $this->alertManager->getEntityManager()->refresh($alert);
 
         return false === $alert->isOpen();
-    }
-
-    private function logAutoDisconnectFailed(AbstractApiAlert $alert, ?Throwable $exception): void
-    {
-        $this->logger->warning(self::LOG_MESSAGE_AUTO_DISCONNECT_FAILED, [
-            ...$this->createLogContext(code: $alert->getRule(), connection: $alert->getMcpConnection()),
-            'alertId' => $alert->getId(),
-            'exception' => $exception,
-        ]);
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Facade;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
@@ -14,7 +15,9 @@ use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
+use Closure;
 use LogicException;
+use Throwable;
 
 final readonly class ApiAlertConnectionFacade
 {
@@ -26,26 +29,49 @@ final readonly class ApiAlertConnectionFacade
         private ?McpOAuthGrantManager $grantManager,
         private ?McpOAuthGrantRepository $grantRepository,
         private McpConnectionEventFacade $connectionEventFacade,
+        private ApiAlertManager $alertManager,
     ) {
     }
 
     /**
-     * Only writes the database, so a caller with its own transaction can still roll it back. The caller passes the returned
-     * credential to recordRevocation() after the commit, because a sent record or notification cannot be taken back.
+     * Revokes the connection and resolves its alerts in one transaction, so a change of an alert meanwhile rolls the
+     * revocation back. The connection always goes first: with different orders two transactions could wait for each other.
+     * The caller passes the returned credential to recordRevocation(), because a sent record or notification cannot be
+     * taken back.
+     *
+     * @param Closure(bool $connection): void $resolveAlerts
      *
      * @return AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null null when the connection was deleted or revoked meanwhile
+     *
+     * @throws Throwable
      */
-    public function storeRevocation(McpConnection $connection): AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null
+    public function storeDisconnect(McpConnection $connection, Closure $resolveAlerts): AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null
     {
-        return match ($connection->authMethod) {
-            McpAuthMethod::PersonalAccessToken => $this->storePersonalAccessTokenRevocation($connection),
-            McpAuthMethod::OAuth => $this->storeGrantRevocation($connection),
-        };
+        $this->alertManager->beginTransaction();
+        try {
+            $revokedCredential = $this->storeRevocation($connection);
+            $resolveAlerts(null !== $revokedCredential);
+        } catch (Throwable $exception) {
+            $this->alertManager->rollback();
+
+            throw $exception;
+        }
+        $this->alertManager->commit();
+
+        return $revokedCredential;
     }
 
     public function recordRevocation(AbstractPersonalAccessToken|AbstractMcpOAuthGrant $credential, McpConnectionRevocationCause $cause): void
     {
         $this->connectionEventFacade->recordRevoked($credential, $cause);
+    }
+
+    private function storeRevocation(McpConnection $connection): AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null
+    {
+        return match ($connection->authMethod) {
+            McpAuthMethod::PersonalAccessToken => $this->storePersonalAccessTokenRevocation($connection),
+            McpAuthMethod::OAuth => $this->storeGrantRevocation($connection),
+        };
     }
 
     private function storePersonalAccessTokenRevocation(McpConnection $connection): ?AbstractPersonalAccessToken

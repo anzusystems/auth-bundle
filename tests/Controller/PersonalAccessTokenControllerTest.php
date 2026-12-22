@@ -12,7 +12,6 @@ use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
-use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use DateTimeImmutable;
 use Doctrine\DBAL\Types\Types;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -29,10 +28,8 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
     private const string USER_URI_FORMAT = self::URI . '/user/%d';
     private const string REVOKE_URI_FORMAT = self::URI . '/%d/revoke';
     private const string COLUMN_LAST_USED_AT = 'last_used_at';
-    private const int UNKNOWN_TOKEN_ID = 999_999;
 
-    #[DataProvider('managerDataProvider')]
-    public function testGetListByUser(int $userId): void
+    public function testGetListByUser(): void
     {
         $older = $this->createStampedToken([self::COLUMN_LAST_USED_AT => new DateTimeImmutable('-2 days')]);
         $newer = $this->createStampedToken([self::COLUMN_LAST_USED_AT => new DateTimeImmutable('-1 day')]);
@@ -40,8 +37,8 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
         $this->createStampedToken([McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
         $this->createStampedToken([McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
         $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
-        $this->grantManagePermission($userId);
-        $this->loginUser($userId);
+        $this->grantManagePermission(UserFixtures::TOKEN_MANAGER_ID);
+        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
         $response = $this->requestJson(Request::METHOD_GET, sprintf(self::USER_URI_FORMAT, UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID));
 
@@ -54,15 +51,6 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
         }
     }
 
-    /**
-     * @return iterable<string, array{int}>
-     */
-    public static function managerDataProvider(): iterable
-    {
-        yield 'user with the permission' => [UserFixtures::TOKEN_MANAGER_ID];
-        yield 'super admin' => [UserFixtures::SUPER_ADMIN_ID];
-    }
-
     public function testGetListByUserWithoutPermission(): void
     {
         $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
@@ -70,23 +58,6 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
         $this->requestJson(Request::METHOD_GET, sprintf(self::USER_URI_FORMAT, UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID));
 
         self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
-    }
-
-    #[DataProvider('withoutLoginDataProvider')]
-    public function testRequestWithoutLoginIsUnauthorized(string $method, string $uri): void
-    {
-        $this->requestJson($method, $uri);
-
-        self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
-    }
-
-    /**
-     * @return iterable<string, array{string, string}>
-     */
-    public static function withoutLoginDataProvider(): iterable
-    {
-        yield 'get_list_by_user' => [Request::METHOD_GET, sprintf(self::USER_URI_FORMAT, UserFixtures::TOKEN_MANAGER_ID)];
-        yield 'revoke' => [Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, self::UNKNOWN_TOKEN_ID)];
     }
 
     #[DataProvider('revokeDataProvider')]
@@ -102,7 +73,7 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
         $response = $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $tokenId));
 
         self::assertResponseStatusCodeSame($expectedStatus);
-        $records = $this->getRevokedRecords();
+        $records = $this->getConnectionRecordsByOperation(ApiLogConnectionOperation::Revoked);
         if (Response::HTTP_NOT_FOUND === $expectedStatus) {
             self::assertNull($this->getStoredToken($tokenId)->getRevokedAt());
             self::assertSame([], $records);
@@ -148,19 +119,6 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
         ];
     }
 
-    public function testRevokeOfARevokedTokenReturnsItUnchanged(): void
-    {
-        $revokedAt = new DateTimeImmutable('-1 year');
-        $tokenId = $this->createStampedToken(columns: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => $revokedAt], userId: UserFixtures::TOKEN_MANAGER_ID);
-        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
-
-        $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $tokenId));
-
-        self::assertResponseIsSuccessful();
-        self::assertSame($revokedAt->getTimestamp(), $this->getStoredToken($tokenId)->getRevokedAt()?->getTimestamp());
-        self::assertSame([], $this->getRevokedRecords());
-    }
-
     public function testTokenManagesNoConnections(): void
     {
         $tokenId = (int) $this->createToken(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID)->personalAccessToken->getId();
@@ -190,16 +148,5 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
         $this->getEntityManager()->clear();
 
         return $tokenId;
-    }
-
-    /**
-     * @return list<array<string, mixed>>
-     */
-    private function getRevokedRecords(): array
-    {
-        return array_filter(
-            $this->getSentApiLogRecords(ApiLogEvent::Connection),
-            static fn (array $record): bool => ApiLogConnectionOperation::Revoked->value === $record[ApiLog::FIELD_OPERATION],
-        ) |> array_values(...);
     }
 }

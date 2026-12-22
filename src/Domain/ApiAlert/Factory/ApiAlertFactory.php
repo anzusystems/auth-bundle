@@ -17,6 +17,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertWindowHour;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Traits\SerializerAwareTrait;
 use AnzuSystems\Contracts\AnzuApp;
@@ -87,6 +88,7 @@ final class ApiAlertFactory
         McpConnectionRevocation $revocation,
     ): AbstractApiAlert {
         $now = AnzuApp::date();
+        $credential = ApiLogCredential::createFromConnection($connection->connection);
         $evidence = new ApiAlertEvidence(
             hour: null,
             connectionType: $connection->connectionType,
@@ -101,8 +103,8 @@ final class ApiAlertFactory
             finding: $finding,
             connection: $connection,
             evidence: $evidence,
-            credentialName: $connection->connection->clientName,
-            credentialClientId: $connection->connection->clientId,
+            credentialName: $credential->name,
+            credentialClientId: $credential->clientId,
         )
             ->setStatus(ApiAlertStatus::Resolved)
             ->setResolution(ApiAlertResolution::AutoDisconnected)

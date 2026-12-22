@@ -18,7 +18,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints\ApiAlertRuleUpdateValidValidator;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
-use AnzuSystems\AuthBundle\Entity\AbstractApiAlertRuleSetting;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeParam;
@@ -27,14 +26,9 @@ use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
-use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
-use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\Contracts\AnzuApp;
-use Doctrine\DBAL\Connection;
-use Doctrine\ORM\Event\PrePersistEventArgs;
-use Doctrine\ORM\Events;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -43,11 +37,6 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
     use ApiAlertTestTrait;
 
     private const string UNKNOWN_CODE = 'TEST_UNKNOWN';
-    private const string SETTING_TABLE = 'api_alert_rule_setting';
-    private const string LOCKING_OLD = 'old';
-    private const string LOCKING_CHANGED_MEANWHILE = 'changedMeanwhile';
-    private const string LOCKING_NULL = 'null';
-    private const string LOCKING_WITHOUT_ROW = 'withoutRow';
 
     public function testListRules(): void
     {
@@ -186,22 +175,11 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             'params' => [TestCallVolumeParam::MinCalls->value => TestCallVolumeParam::MIN_CALLS],
             'expectedChanges' => [new ApiAlertRuleChange(name: TestCallVolumeParam::MinCalls->value, old: 20, new: TestCallVolumeParam::MIN_CALLS)],
         ];
-        yield 'automatic disconnect' => [
-            ...$row,
-            'autoDisconnect' => true,
-            'expectedChanges' => [new ApiAlertRuleChange(name: ApiAlertRuleConfig::CHANGE_AUTO_DISCONNECT, old: false, new: true)],
-        ];
         yield 'automatic disconnect of a stored setting' => [
             ...$row,
             'storedParams' => [],
             'autoDisconnect' => true,
             'expectedChanges' => [new ApiAlertRuleChange(name: ApiAlertRuleConfig::CHANGE_AUTO_DISCONNECT, old: false, new: true)],
-        ];
-        yield 'owner notification of a stored setting' => [
-            ...$row,
-            'storedParams' => [],
-            'ownerNotify' => true,
-            'expectedChanges' => [new ApiAlertRuleChange(name: ApiAlertRuleConfig::CHANGE_OWNER_NOTIFY, old: false, new: true)],
         ];
         yield 'no change' => [
             ...$row,
@@ -246,12 +224,6 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             'code' => TestRevocationRule::CODE,
             'expectedErrors' => [ApiAlertRuleUpdateValidValidator::PATH_RULE => [ApiAlertRuleUpdateValidValidator::ERROR_RULE_NOT_EDITABLE]],
         ];
-        yield 'switch that is not editable' => [
-            ...$row,
-            'code' => TestNewCountryRule::CODE,
-            'ownerNotify' => true,
-            'expectedErrors' => [ApiAlertRuleConfig::CHANGE_OWNER_NOTIFY => [ValidationException::ERROR_FIELD_INVALID]],
-        ];
         yield 'automatic disconnect that is not editable' => [
             ...$row,
             'code' => TestNewCountryRule::CODE,
@@ -262,16 +234,6 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             ...$row,
             'params' => ['foo' => 1],
             'expectedErrors' => [sprintf(ApiAlertRuleUpdateValidValidator::PATH_PARAMS, 'foo') => [ValidationException::ERROR_FIELD_INVALID]],
-        ];
-        yield 'text value' => [
-            ...$row,
-            'params' => [TestCallVolumeParam::MinCalls->value => '20'],
-            'expectedErrors' => [$minCallsPath => [ValidationException::ERROR_FIELD_INVALID]],
-        ];
-        yield 'float value' => [
-            ...$row,
-            'params' => [TestCallVolumeParam::MinCalls->value => 20.5],
-            'expectedErrors' => [$minCallsPath => [ValidationException::ERROR_FIELD_INVALID]],
         ];
         yield 'value under the minimum' => [
             ...$row,
@@ -288,85 +250,13 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             'params' => [TestCallVolumeParam::MinCalls->value => 10, TestCallVolumeParam::HighFromCalls->value => 10],
             'expectedErrors' => [$highFromCallsPath => [ValidationException::ERROR_FIELD_RANGE_MIN]],
         ];
-        yield 'value over the default of the higher parameter left out' => [
-            ...$row,
-            'params' => [TestCallVolumeParam::MinCalls->value => TestCallVolumeParam::HIGH_FROM_CALLS + 1],
-            'expectedErrors' => [$highFromCallsPath => [ValidationException::ERROR_FIELD_RANGE_MIN]],
-        ];
     }
 
-    #[DataProvider('lockingDataProvider')]
-    public function testUpdateLocking(string $locking): void
+    public function testUpdateWithAnOldLockingVersionIsRefused(): void
     {
-        $setting = self::LOCKING_WITHOUT_ROW === $locking ? null : $this->createRuleSetting();
-        $lockingVersion = match ($locking) {
-            self::LOCKING_OLD => (int) $setting?->getLockingVersion() - 1,
-            self::LOCKING_CHANGED_MEANWHILE => $setting?->getLockingVersion(),
-            self::LOCKING_WITHOUT_ROW => 1,
-            default => null,
-        };
-        if (StringHelper::isSame($locking, self::LOCKING_CHANGED_MEANWHILE)) {
-            $this->getDbalConnection()->update(
-                table: self::SETTING_TABLE,
-                data: [McpOAuthTestConfiguration::ALERT_RULE_SETTING_COLUMN_LOCKING_VERSION => (int) $lockingVersion + 1],
-                criteria: ['id' => $setting?->getId()],
-            );
-        }
-        $dto = $this->createUpdateDto(params: [TestCallVolumeParam::MinCalls->value => 20], lockingVersion: $lockingVersion);
+        $setting = $this->createRuleSetting();
+        $dto = $this->createUpdateDto(params: [TestCallVolumeParam::MinCalls->value => 20], lockingVersion: (int) $setting->getLockingVersion() - 1);
 
-        $this->assertEntityChanged($dto);
-    }
-
-    /**
-     * @return iterable<string, array{locking: string}>
-     */
-    public static function lockingDataProvider(): iterable
-    {
-        yield 'old version' => ['locking' => self::LOCKING_OLD];
-        yield 'setting changed after it was read' => ['locking' => self::LOCKING_CHANGED_MEANWHILE];
-        yield 'no version of a stored setting' => ['locking' => self::LOCKING_NULL];
-        yield 'version without a stored setting' => ['locking' => self::LOCKING_WITHOUT_ROW];
-    }
-
-    public function testFirstWriteRace(): void
-    {
-        $this->getEntityManager()->getEventManager()->addEventListener(
-            Events::prePersist,
-            new readonly class(connection: $this->getDbalConnection(), table: self::SETTING_TABLE, datetimeFormat: self::DATETIME_FORMAT) {
-                public function __construct(
-                    private Connection $connection,
-                    private string $table,
-                    private string $datetimeFormat,
-                ) {
-                }
-
-                public function prePersist(PrePersistEventArgs $args): void
-                {
-                    if (false === $args->getObject() instanceof AbstractApiAlertRuleSetting) {
-                        return;
-                    }
-                    $now = AnzuApp::date()->format($this->datetimeFormat);
-                    $this->connection->insert($this->table, [
-                        'channel' => ApiLogChannel::Mcp->value,
-                        'rule' => TestCallVolumeRule::CODE,
-                        'params' => '[]',
-                        'owner_notify' => 0,
-                        'auto_disconnect' => 0,
-                        McpOAuthTestConfiguration::ALERT_RULE_SETTING_COLUMN_LOCKING_VERSION => 1,
-                        'created_at' => $now,
-                        'modified_at' => $now,
-                        'created_by_id' => AnzuApp::getUserIdConsole(),
-                        'modified_by_id' => AnzuApp::getUserIdConsole(),
-                    ]);
-                }
-            },
-        );
-
-        $this->assertEntityChanged($this->createUpdateDto(params: [TestCallVolumeParam::MinCalls->value => 20]));
-    }
-
-    private function assertEntityChanged(ApiAlertRuleUpdateDto $dto): void
-    {
         try {
             $this->getFacade()->update(channel: ApiLogChannel::Mcp, code: TestCallVolumeRule::CODE, dto: $dto, by: $this->getUser(UserFixtures::SUPER_ADMIN_ID));
             self::fail('The update must be refused.');

@@ -105,7 +105,6 @@ return static function (ContainerConfigurator $configurator): void {
     }
 
     $services->set(GithubSecretScanningMockClientCallback::class)
-        ->arg('$cache', service(McpOAuthTestConfiguration::GITHUB_KEYS_CACHE_POOL))
         ->public()
     ;
     $services->set(McpOAuthTestConfiguration::GITHUB_KEYS_HTTP_CLIENT, MockHttpClient::class)

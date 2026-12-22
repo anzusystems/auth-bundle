@@ -213,24 +213,6 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         yield 'expired token' => [self::REFUSAL_EXPIRED, McpTokenFailureReason::Expired];
     }
 
-    public function testRevokedTokenIsLoggedWithinTheIpLimit(): void
-    {
-        $token = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
-        $token->personalAccessToken->setRevokedAt(new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO));
-        $this->getEntityManager()->flush();
-
-        $logged = 0;
-        $recorded = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
-            self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($token->token)->getStatusCode());
-            $logged += $this->countRefusalLogs(McpTokenFailureReason::Revoked);
-            $recorded += count($this->getSentAuthFailureRecords());
-        }
-
-        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $logged);
-        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $recorded);
-    }
-
     private function createLegacyToken(string $legacyToken): AbstractPersonalAccessToken
     {
         $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;

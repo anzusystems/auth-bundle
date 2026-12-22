@@ -71,9 +71,9 @@ final readonly class McpLeakedTokenReportFactory
      */
     private function createFromItem(array $item): ?McpLeakedTokenReport
     {
-        $token = $item[McpLeakedTokenReport::FIELD_TOKEN] ?? null;
-        if (false === is_string($token)
-            || StringHelper::isEmpty($token)
+        $value = $item[McpLeakedTokenReport::FIELD_TOKEN] ?? null;
+        $token = is_string($value) ? trim($value) : '';
+        if (StringHelper::isEmpty($token)
             || mb_strlen($token) > McpLeakedTokenReport::TOKEN_MAX_LENGTH
         ) {
             return null;

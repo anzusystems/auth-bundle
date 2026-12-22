@@ -94,8 +94,15 @@ final readonly class ApiAlertEvidence
         );
     }
 
+    /**
+     * True also for a list that was not cut before: the cut value may be a new one.
+     */
     public function hasNewListedValue(self $stored): bool
     {
+        if ($this->hasCutList() && false === $stored->hasCutList()) {
+            return true;
+        }
+
         return false === empty(ApiAlertListedValues::merge(
             lists: self::collectListedValues($this->comparisons),
             excluded: self::collectListedValues($stored->comparisons),
@@ -108,14 +115,13 @@ final readonly class ApiAlertEvidence
     }
 
     /**
-     * The further values of a full list were cut, a new one may be among them.
+     * A new value may be among the cut ones.
      */
-    public function hasFullList(): bool
+    public function hasCutList(): bool
     {
         return array_any(
             $this->comparisons,
-            static fn (ApiAlertComparison $comparison): bool => is_array($comparison->observed)
-                && count($comparison->observed) >= self::COMPARISON_VALUES_LIMIT,
+            static fn (ApiAlertComparison $comparison): bool => $comparison->observedCut,
         );
     }
 

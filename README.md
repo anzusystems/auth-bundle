@@ -815,7 +815,8 @@ evidence stores the value of the case:
   confirmation (see *Lifecycle*).
 
 Every list of a comparison, also the one of `createThreshold()`, keeps its first
-`ApiAlertEvidence::COMPARISON_VALUES_LIMIT` (10) values.
+`ApiAlertEvidence::COMPARISON_VALUES_LIMIT` (10) values. The field `observedCut` of the comparison says that the finding
+had more observed values than the list keeps.
 
 ### Context and evidence
 
@@ -855,8 +856,8 @@ the values of the last finding first, then the other pending ones and the ones c
 ### Lifecycle
 
 * A connection has at most one open alert per rule. A finding of a newer hour raises its occurrences; a finding of the
-  same hour rewrites it only with a higher severity or with a listed value (such as a country) that the comparisons of the
-  stored evidence do not have. The severity never goes down.
+  same hour rewrites it only with a higher severity, with a listed value (such as a country) that the comparisons of the
+  stored evidence do not have, or with the first cut list. The severity never goes down.
 * The confirmation of the owner holds only for the values they confirmed. The listed values of a new alert (such as
   countries, networks or user agent families) are pending. A later finding replaces the comparisons, but adds its values
   to the pending ones, without those already confirmed, so a value stays pending until the owner confirms it, also when
@@ -866,14 +867,17 @@ the values of the last finding first, then the other pending ones and the ones c
   owner is warned again. Without `ownerNotify` the owner no longer sees the alert. A value confirmed in an earlier hour
   does not clear the confirmation when it comes back. A comparison of numbers has no such values and keeps the
   confirmation. A list of a comparison keeps only its first 10 values, and a cut value may be a new one, so a finding with
-  a full list clears the confirmation whenever it rewrites the evidence: in a newer hour, with a higher severity, and also
-  in the same hour with a value the last finding did not have, even a confirmed one.
+  a cut list (`observedCut`) clears the confirmation whenever it rewrites the evidence: in a newer hour, with a higher
+  severity, and also in the same hour when the list was not cut before or has a value the last finding did not have, even a
+  confirmed one. A list of exactly 10 confirmed values keeps the confirmation.
 * A revoked or expired connection is skipped. A rule resolved as `ok` for a connection is muted for it for
   `AbstractApiAlert::MUTE_DAYS` (30) days.
 * With `autoDisconnect` the engine revokes the connection (`autoRevoked`) and resolves the alert as
-  `autoDisconnected` in one transaction, unless the owner has one of `protected_roles`. The connection stays when someone
-  changed the alert after the engine read it, for example resolved it as `ok`: the run then logs an error and stops, and
-  the next one decides again. A failed disconnect leaves the alert open, escalates it and logs a warning.
+  `autoDisconnected` in one transaction, unless the owner has one of `protected_roles` or confirmed the alert. A finding
+  that clears the confirmation disconnects the connection again. The connection stays when someone changed the
+  alert after the engine read it, for example resolved it as `ok`: the run then logs an error and stops, and the next one
+  decides again. A failed disconnect leaves the alert open, logs a warning and calls `notifyAutoDisconnectFailed()`; when a
+  failed database write caused it, the run also stops and the next one processes the remaining connections.
 * A revocation of a connection resolves its open alerts: as `disconnected` by the user who revoked it, as
   `autoDisconnected` after another kind of revocation. A revocation rule creates its alert once per connection,
   already resolved as `autoDisconnected`.
@@ -892,8 +896,9 @@ alert or the rule setting is stored:
 
 | Method | When |
 |---|---|
-| `notifyEscalated($alert)` | an alert becomes `high` and the same finding does not disconnect its connection, or the automatic disconnect failed |
+| `notifyEscalated($alert)` | an alert becomes `high` and the same finding does not start an automatic disconnect |
 | `notifyAutoDisconnected($alert)` | the engine revoked the connection of an alert |
+| `notifyAutoDisconnectFailed($alert)` | the automatic disconnect failed: the alert is open, the connection still works and an admin has to disconnect it |
 | `notifyConnectionRevoked($alert)` | the owner is to be told that the connection was revoked: an automatic disconnect, or an alert of a revocation rule with `ownerNotify` |
 | `notifyOwnerWarning($alert)` | the owner is to be told about an open alert of a window rule with `ownerNotify`, once per alert and again after the engine cleared their confirmation |
 | `notifyRuleChanged($setting, $changes, $changedBy)` | an admin changed the setting of a rule |
@@ -901,23 +906,27 @@ alert or the rule setting is stored:
 `$changes` is a list of `ApiAlertRuleChange` with `name` (a parameter, `ownerNotify` or `autoDisconnect`), `old` and
 `new` (`int` for a parameter, `bool` for a switch), only for the values that changed.
 
-Each method is called at most once per change, and the engine does not repeat a lost call. Only `notifyEscalated()` is
-called again in every run in which the automatic disconnect fails again, so it must be idempotent per alert. The
+Each method is called at most once per change, and the engine does not repeat a lost call. Only
+`notifyAutoDisconnectFailed()` is called again in every run in which the automatic disconnect fails again, so it must be
+idempotent per alert. The
 implementation must not throw: the engine logs an exception as a failed finding or revocation rule, and
 `ApiAlertRuleFacade::update()` passes it to its caller after the setting is stored.
 
 `ApiAlertNotificationFacade` logs a warning before every `notifyEscalated()`, `API alert escalated.`
-(`ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED`), and before every `notifyAutoDisconnected()`,
-`API alert disconnected its connection automatically.` (`ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECTED`).
-Both carry `alertId`, `rule`, `severity`, `credentialType` and `credentialId`; the alert of a revocation rule after a
-leak also `origin`, `tokenKind`, `source` and `url` of the leak. A host can send the logs of
+(`ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED`), before every `notifyAutoDisconnected()`,
+`API alert disconnected its connection automatically.` (`ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECTED`), and
+before every `notifyAutoDisconnectFailed()`, `API alert automatic disconnect failed.`
+(`ApiAlertNotificationFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED`). All carry `alertId`, `rule`, `severity`,
+`credentialType` and `credentialId`; the failed disconnect also `exception`, and the escalated alert of a revocation rule
+after a leak `origin`, `tokenKind`, `source` and `url` of the leak. A host can send the logs of
 `ApiAlertNotificationFacade` to its own channel.
 
 ### Admin API of the host
 
 The bundle ships no controllers for alerts. The host application calls these services from its own admin controllers;
 they check no permissions, and the acting user is an argument. `findAllVisibleToOwner()` and `confirmByOwner()` return
-whole alerts, with the `note` and `resolvedBy` of the admin: an endpoint for the owner leaves these two fields out.
+whole alerts, with the `note` of the admin and their id in `resolvedBy` and `modifiedBy`: an endpoint for the owner
+leaves out `note`, `resolvedBy`, `createdBy` and `modifiedBy`.
 
 | Service | Method | Errors |
 |---|---|---|

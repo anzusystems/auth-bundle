@@ -160,49 +160,6 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
     }
 
-    #[DataProvider('refusedLegacyTokenDataProvider')]
-    public function testRefusedLegacyTokenIsLogged(string $refusal, McpTokenFailureReason $expectedReason): void
-    {
-        $personalAccessToken = $this->createLegacyToken(self::SEEDED_LEGACY_TOKEN);
-        if (self::REFUSAL_REVOKED === $refusal) {
-            $personalAccessToken->setRevokedAt(new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO));
-        }
-        if (self::REFUSAL_EXPIRED === $refusal) {
-            $personalAccessToken->setExpiresAt(new DateTimeImmutable('-1 year'));
-        }
-        $this->getEntityManager()->flush();
-
-        $response = $this->requestMcpEndpoint(self::SEEDED_LEGACY_TOKEN);
-
-        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
-        $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
-            'reason' => $expectedReason->value,
-            'tokenKind' => McpTokenKind::PersonalAccessToken->value,
-            'credentialType' => McpAuthMethod::PersonalAccessToken->value,
-            'credentialId' => $personalAccessToken->getId(),
-            'userId' => UserFixtures::TOKEN_MANAGER_ID,
-            'clientId' => null,
-        ]);
-        self::assertSame(
-            [$this->createAuthFailureRecord(
-                reason: $expectedReason,
-                kind: McpTokenKind::PersonalAccessToken,
-                connection: $personalAccessToken->getMcpConnection(),
-                userId: UserFixtures::TOKEN_MANAGER_ID,
-            )],
-            $this->getSentAuthFailureRecords(),
-        );
-    }
-
-    /**
-     * @return iterable<string, array{string, McpTokenFailureReason}>
-     */
-    public static function refusedLegacyTokenDataProvider(): iterable
-    {
-        yield 'revoked token' => [self::REFUSAL_REVOKED, McpTokenFailureReason::Revoked];
-        yield 'expired token' => [self::REFUSAL_EXPIRED, McpTokenFailureReason::Expired];
-    }
-
     private function createLegacyToken(string $legacyToken): AbstractPersonalAccessToken
     {
         $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;

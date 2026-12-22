@@ -9,8 +9,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertConnectionActivity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
-use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
-use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
@@ -241,7 +239,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         ?ApiAlertConnectionType $expectedType,
         bool $expectedProtected,
     ): void {
-        $connection = $this->createConnection(authMethod: $authMethod, userId: $userId, redirectUriLoopback: $redirectUriLoopback, isRevoked: false);
+        $connection = $this->createConnection(authMethod: $authMethod, userId: $userId, redirectUriLoopback: $redirectUriLoopback);
 
         $activity = $this->buildActivity(connection: $connection, windowFrom: $this->createWindowHour());
         $alertConnection = $this->getConnectionResolver()->resolveConnection($connection);
@@ -348,15 +346,10 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         return $ips;
     }
 
-    private function createConnection(McpAuthMethod $authMethod, int $userId, ?bool $redirectUriLoopback, bool $isRevoked): McpConnection
+    private function createConnection(McpAuthMethod $authMethod, int $userId, ?bool $redirectUriLoopback): McpConnection
     {
         if ($authMethod->is(McpAuthMethod::PersonalAccessToken)) {
-            $personalAccessToken = $this->createToken($userId)->personalAccessToken;
-            if ($isRevoked) {
-                self::getContainer()->get(PersonalAccessTokenFacade::class)->revoke(personalAccessToken: $personalAccessToken, cause: McpConnectionRevocationCause::createByUser());
-            }
-
-            return $personalAccessToken->getMcpConnection();
+            return $this->createPersonalAccessTokenConnection($userId);
         }
         $redirectUri = false === $redirectUriLoopback
             ? McpOAuthClientMetadataMockClientCallback::WEB_REDIRECT_URI

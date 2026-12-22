@@ -431,9 +431,11 @@ another body, and 429 with `Retry-After` over the limit of `mcp_oauth.rate_limit
 `{"token", "type", "url", "source"}` items of at most `McpLeakedTokenReport::GITHUB_CONTENT_MAX_BYTES` (1 MiB),
 signed in the `Github-Public-Key-Identifier` and `Github-Public-Key-Signature` headers. The bundle verifies the ECDSA
 signature with the public keys of GitHub and answers 200 `[]`, 401 `{}` for a missing or wrong signature, 400
-`{"error":"invalid_request"}` for a body that is over the size limit or not a list, and 503 `{}` when the keys cannot be downloaded. The keys
-are cached for 24 hours. A key identifier that is not in the cache downloads them again at most once in 5 minutes, and
-the attempt is stored before the download, so concurrent requests do not download them as well.
+`{"error":"invalid_request"}` for a body that is over the size limit or not a list, and 503 `{}` when the keys cannot
+be downloaded. When the alert of a token cannot be stored, the batch stops with 500 before the next token, and a
+repeated report does the rest. The keys are cached for 24 hours. A key identifier that is not in the cache downloads
+them again at most once in 5 minutes, and the attempt is stored before the download, so concurrent requests do not
+download them as well.
 
 ```yaml
 anzu_systems_auth:
@@ -852,8 +854,8 @@ comparisons across the findings, as `ApiAlertListedValues` with `metric` and `va
 confirmed yet, and `confirmedValues`. Both are empty lists when there is nothing to keep, and each holds at most
 `ApiAlertEvidence::LISTED_VALUES_LIMIT` (50) values per metric. The newest pending values go first; the confirmation puts
 the values of the last finding first, then the other pending ones and the ones confirmed before. `pendingValuesCut` says
-that a finding the owner has not confirmed yet had a cut list, so `pendingValues` do not hold all of its values; the
-confirmation clears it.
+that `pendingValues` are not complete: a finding the owner has not confirmed yet had a cut list, or the oldest pending
+values did not fit the limit; the confirmation clears it.
 
 ### Lifecycle
 

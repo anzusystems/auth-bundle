@@ -20,6 +20,9 @@ final readonly class ApiAlertEvidence
     public const int CONTEXT_IDS_LIMIT = 5;
     public const int COMPARISON_VALUES_LIMIT = 10;
     public const int LISTED_VALUES_LIMIT = 50;
+    public const string FIELD_PENDING_VALUES = 'pendingValues';
+    public const string FIELD_CONFIRMED_VALUES = 'confirmedValues';
+    public const string FIELD_PENDING_VALUES_CUT = 'pendingValuesCut';
 
     /**
      * @param list<ApiAlertComparison> $comparisons
@@ -32,7 +35,7 @@ final readonly class ApiAlertEvidence
      * @param list<string> $relatedRules
      * @param list<ApiAlertListedValues> $pendingValues listed values of the findings the owner has not confirmed yet
      * @param list<ApiAlertListedValues> $confirmedValues
-     * @param bool $pendingValuesCut a finding the owner has not confirmed yet had a cut list, so some of its values are missing in the pending ones
+     * @param bool $pendingValuesCut the pending values are not complete: a finding had a cut list, or the oldest values did not fit the limit
      */
     public function __construct(
         #[Serialize]
@@ -132,13 +135,19 @@ final readonly class ApiAlertEvidence
      */
     public function withStoredValues(self $stored): self
     {
+        $pendingValues = ApiAlertListedValues::merge(
+            lists: [...$this->pendingValues, ...$stored->pendingValues],
+            excluded: $stored->confirmedValues,
+        );
+        $droppedValues = ApiAlertListedValues::merge(
+            lists: $stored->pendingValues,
+            excluded: [...$pendingValues, ...$stored->confirmedValues],
+        );
+
         return clone ($this, [
-            'pendingValues' => ApiAlertListedValues::merge(
-                lists: [...$this->pendingValues, ...$stored->pendingValues],
-                excluded: $stored->confirmedValues,
-            ),
-            'confirmedValues' => $stored->confirmedValues,
-            'pendingValuesCut' => $this->pendingValuesCut || $stored->pendingValuesCut,
+            self::FIELD_PENDING_VALUES => $pendingValues,
+            self::FIELD_CONFIRMED_VALUES => $stored->confirmedValues,
+            self::FIELD_PENDING_VALUES_CUT => $this->pendingValuesCut || $stored->pendingValuesCut || false === empty($droppedValues),
         ]);
     }
 
@@ -148,13 +157,13 @@ final readonly class ApiAlertEvidence
     public function withPendingValuesConfirmed(): self
     {
         return clone ($this, [
-            'pendingValues' => [],
-            'confirmedValues' => ApiAlertListedValues::merge([
+            self::FIELD_PENDING_VALUES => [],
+            self::FIELD_CONFIRMED_VALUES => ApiAlertListedValues::merge([
                 ...self::collectListedValues($this->comparisons),
                 ...$this->pendingValues,
                 ...$this->confirmedValues,
             ]),
-            'pendingValuesCut' => false,
+            self::FIELD_PENDING_VALUES_CUT => false,
         ]);
     }
 

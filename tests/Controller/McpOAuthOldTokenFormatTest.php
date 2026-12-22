@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Model\McpLeakedTokenReport;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
@@ -161,7 +162,7 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         $this->connectRedisToAClosedPort();
 
         $response = $isGithubReport
-            ? $this->sendGithubReport(json_encode([['token' => $tokens->accessToken]], JSON_THROW_ON_ERROR))
+            ? $this->sendGithubReport(json_encode([[McpLeakedTokenReport::FIELD_TOKEN => $tokens->accessToken]], JSON_THROW_ON_ERROR))
             : $this->reportLeakedToken($tokens->accessToken);
 
         self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $response->getStatusCode());
@@ -204,7 +205,7 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
 
     private function reportLeakedToken(string $token): Response
     {
-        return $this->sendReport(uri: McpOAuthTestConfiguration::LEAKED_TOKENS_PATH, content: json_encode(['token' => $token], JSON_THROW_ON_ERROR));
+        return $this->sendReport(uri: McpOAuthTestConfiguration::LEAKED_TOKENS_PATH, content: json_encode([McpLeakedTokenReport::FIELD_TOKEN => $token], JSON_THROW_ON_ERROR));
     }
 
     private function getAccessTokenStore(): McpOAuthAccessTokenStore

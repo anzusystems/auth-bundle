@@ -173,6 +173,7 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
                 'expectedStates' => [$state],
             ];
         }
+
         yield 'open and resolved' => [
             'query' => ['states' => implode(',', [ApiAlertState::Ok->value, ApiAlertState::Open->value]), ...self::ORDER_BY_ID],
             'expectedStates' => [ApiAlertState::Open, ApiAlertState::Ok],

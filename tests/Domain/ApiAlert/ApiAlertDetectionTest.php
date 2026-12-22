@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertDetectionFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertListedValues;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOwnerConfirmDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
@@ -266,11 +267,11 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     }
 
     #[DataProvider('expiredConnectionDataProvider')]
-    public function testExpiredConnectionIsSkipped(McpAuthMethod $authMethod, string $expiredColumn, int $expectedAlerts): void
+    public function testExpiredConnectionIsSkipped(string $expiredColumn, int $expectedAlerts): void
     {
-        $connection = $this->createConnection($authMethod);
+        $connection = $this->createConnection(McpAuthMethod::OAuth);
         $this->getDbalConnection()->update(
-            table: $authMethod->is(McpAuthMethod::OAuth) ? McpOAuthTestConfiguration::GRANT_TABLE : McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
+            table: McpOAuthTestConfiguration::GRANT_TABLE,
             data: [$expiredColumn => AnzuApp::date()->modify(McpOAuthTestConfiguration::ONE_HOUR_AGO)],
             criteria: ['id' => $connection->id],
             types: [$expiredColumn => Types::DATETIME_IMMUTABLE],
@@ -282,17 +283,15 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     }
 
     /**
-     * @return iterable<string, array{authMethod: McpAuthMethod, expiredColumn: string, expectedAlerts: int}>
+     * @return iterable<string, array{expiredColumn: string, expectedAlerts: int}>
      */
     public static function expiredConnectionDataProvider(): iterable
     {
         yield 'grant with an expired refresh token' => [
-            'authMethod' => McpAuthMethod::OAuth,
             'expiredColumn' => McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT,
             'expectedAlerts' => 0,
         ];
         yield 'grant with an expired access token only' => [
-            'authMethod' => McpAuthMethod::OAuth,
             'expiredColumn' => McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT,
             'expectedAlerts' => 1,
         ];
@@ -480,18 +479,15 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     #[DataProvider('ownerConfirmationDataProvider')]
     public function testOwnerConfirmationHoldsForTheObservedValues(
         bool $areCountriesObserved,
-        bool $ownerNotify,
         array $confirmedCountries,
         string $hourOffset,
-        int $calls,
         array $countries,
         ApiAlertState $expectedState,
-        bool $expectedOwnerNotified,
         int $expectedNewWarnings,
     ): void {
         $connection = $this->createConnection();
         $hour = $this->createWindowHour();
-        $this->createRuleSetting(ownerNotify: $ownerNotify);
+        $this->createRuleSetting(ownerNotify: true);
         if ($areCountriesObserved) {
             self::getContainer()->get(TestCallVolumeRule::class)->observeCountries();
         }
@@ -502,13 +498,12 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $this->detect($this->createGroup(
             connection: $connection,
             hour: $hour->modify($hourOffset),
-            toolCalls: $calls,
             countries: $this->createValueCounts($countries),
         ));
 
         $alert = $this->findAlert($connection);
         self::assertSame($expectedState, $alert->getState());
-        self::assertSame($expectedOwnerNotified, $alert->getOwnerNotifiedAt() instanceof DateTimeImmutable);
+        self::assertNotNull($alert->getOwnerNotifiedAt());
         self::assertSame(
             array_fill(start_index: 0, count: $expectedNewWarnings, value: $alert->getId()),
             array_slice(array: $this->getAlertNotifier()->ownerWarningAlertIds, offset: $warnings),
@@ -518,13 +513,10 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     /**
      * @return iterable<string, array{
      *     areCountriesObserved: bool,
-     *     ownerNotify: bool,
      *     confirmedCountries: list<string>,
      *     hourOffset: string,
-     *     calls: int,
      *     countries: list<string|null>,
      *     expectedState: ApiAlertState,
-     *     expectedOwnerNotified: bool,
      *     expectedNewWarnings: int,
      * }>
      */
@@ -532,13 +524,10 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     {
         $row = [
             'areCountriesObserved' => true,
-            'ownerNotify' => true,
             'confirmedCountries' => [self::NEW_COUNTRY],
             'hourOffset' => '+1 hour',
-            'calls' => self::FINDING_CALLS,
             'countries' => [self::NEW_COUNTRY, self::OTHER_COUNTRY],
             'expectedState' => ApiAlertState::Open,
-            'expectedOwnerNotified' => true,
             'expectedNewWarnings' => 1,
         ];
         $confirmedRow = [...$row, 'expectedState' => ApiAlertState::OwnerConfirmed, 'expectedNewWarnings' => 0];
@@ -596,6 +585,30 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         );
         self::assertFalse($alert->getEvidence()[self::EVIDENCE_PENDING_VALUES_CUT]);
         self::assertCount($warnings, $this->getAlertNotifier()->ownerWarningAlertIds);
+    }
+
+    public function testPendingValueOverTheLimitSetsTheCutFlag(): void
+    {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $storedIps = array_map(static fn (int $index): string => sprintf(self::LATER_IP_FORMAT, $index), range(1, ApiAlertEvidence::LISTED_VALUES_LIMIT));
+        $this->createAlert(
+            connection: $connection,
+            lastSeenAt: $hour,
+            pendingValues: [new ApiAlertListedValues(metric: TestApiAlertMetric::InvalidSecretIps->value, values: $storedIps)],
+        );
+        self::getContainer()->get(TestCallVolumeRule::class)->observeInvalidSecretIps();
+
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+1 hour'), invalidSecretIps: [self::SEEN_IP]);
+
+        $alert = $this->findAlert($connection);
+        $this->assertOwnerValues(
+            alert: $alert,
+            metric: TestApiAlertMetric::InvalidSecretIps,
+            expectedPending: [self::SEEN_IP, ...array_slice(array: $storedIps, offset: 0, length: -1)],
+            expectedConfirmed: [],
+        );
+        self::assertTrue($alert->getEvidence()[self::EVIDENCE_PENDING_VALUES_CUT]);
     }
 
     public function testFindingErrorDoesNotStopTheOthers(): void

@@ -16,6 +16,7 @@ use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
+use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\GithubSecretScanningMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -28,6 +29,7 @@ use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
+use Doctrine\Persistence\ManagerRegistry;
 use LogicException;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -62,9 +64,9 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         [$token, $connection] = $this->createLeakedToken($tokenSetup);
 
         $response = $this->report([
-            'token' => "\u{00A0}" . $token . "\n",
-            'source' => self::SOURCE,
-            'url' => self::URL,
+            McpLeakedTokenReport::FIELD_TOKEN => "\u{00A0}" . $token . "\n",
+            McpLeakedTokenReport::FIELD_SOURCE => self::SOURCE,
+            McpLeakedTokenReport::FIELD_URL => self::URL,
         ]);
 
         $this->assertJsonBody(expectedStatus: Response::HTTP_ACCEPTED, expectedBody: '{}', response: $response);
@@ -108,7 +110,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         [$token, $connection] = $this->createIgnoredToken($tokenSetup);
         $revokedAt = $this->findRevokedAt($connection);
 
-        $response = $this->report(['token' => $token]);
+        $response = $this->report([McpLeakedTokenReport::FIELD_TOKEN => $token]);
 
         $this->assertJsonBody(expectedStatus: Response::HTTP_ACCEPTED, expectedBody: '{}', response: $response);
         self::assertSame([], $this->getConnectionRecordsByOperation(ApiLogConnectionOperation::LeakRevoked));
@@ -147,7 +149,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     {
         $result = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
 
-        $this->report(['token' => $result->token, 'source' => self::SOURCE, 'url' => 'javascript:alert(1)']);
+        $this->report([McpLeakedTokenReport::FIELD_TOKEN => $result->token, McpLeakedTokenReport::FIELD_SOURCE => self::SOURCE, McpLeakedTokenReport::FIELD_URL => 'javascript:alert(1)']);
 
         $records = $this->getConnectionRecordsByOperation(ApiLogConnectionOperation::LeakRevoked);
         self::assertCount(1, $records);
@@ -165,7 +167,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $token = $this->createToken(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID)->token;
         $text = $this->createTokenText(token: $token, textForm: $textForm);
 
-        $this->report(['token' => $result->token, 'source' => 'paste ' . $text, 'url' => self::URL . '?token=' . $text]);
+        $this->report([McpLeakedTokenReport::FIELD_TOKEN => $result->token, McpLeakedTokenReport::FIELD_SOURCE => 'paste ' . $text, McpLeakedTokenReport::FIELD_URL => self::URL . '?token=' . $text]);
 
         $records = $this->getConnectionRecordsByOperation(ApiLogConnectionOperation::LeakRevoked);
         self::assertCount(1, $records);
@@ -189,7 +191,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     {
         $this->exhaustRateLimit();
 
-        $response = $this->report(['token' => self::FOREIGN_TOKEN]);
+        $response = $this->report([McpLeakedTokenReport::FIELD_TOKEN => self::FOREIGN_TOKEN]);
 
         self::assertSame(Response::HTTP_TOO_MANY_REQUESTS, $response->getStatusCode());
         self::assertTrue($response->headers->has('Retry-After'));
@@ -200,9 +202,9 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $content = json_encode([
-            ['token' => $personalAccessToken->token, 'type' => 'anzu_personal_access_token', 'url' => self::URL, 'source' => 'commit'],
-            ['token' => $tokens->accessToken, 'type' => 'anzu_access_token', 'url' => self::URL, 'source' => 'issue'],
-            ['token' => self::FOREIGN_TOKEN, 'type' => 'other', 'url' => self::URL, 'source' => 'commit'],
+            [McpLeakedTokenReport::FIELD_TOKEN => $personalAccessToken->token, 'type' => 'anzu_personal_access_token', McpLeakedTokenReport::FIELD_URL => self::URL, McpLeakedTokenReport::FIELD_SOURCE => 'commit'],
+            [McpLeakedTokenReport::FIELD_TOKEN => $tokens->accessToken, 'type' => 'anzu_access_token', McpLeakedTokenReport::FIELD_URL => self::URL, McpLeakedTokenReport::FIELD_SOURCE => 'issue'],
+            [McpLeakedTokenReport::FIELD_TOKEN => self::FOREIGN_TOKEN, 'type' => 'other', McpLeakedTokenReport::FIELD_URL => self::URL, McpLeakedTokenReport::FIELD_SOURCE => 'commit'],
         ], JSON_THROW_ON_ERROR);
 
         $response = $this->sendGithubReport($content);
@@ -227,6 +229,32 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         );
     }
 
+    public function testGithubBatchStopsWhenTheAlertOfATokenFails(): void
+    {
+        $failing = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
+        $next = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
+        $this->createAlert(connection: $failing->personalAccessToken->getMcpConnection());
+        $content = json_encode([
+            [McpLeakedTokenReport::FIELD_TOKEN => $failing->token],
+            [McpLeakedTokenReport::FIELD_TOKEN => $next->token],
+        ], JSON_THROW_ON_ERROR);
+        $nextConnection = $next->personalAccessToken->getMcpConnection();
+        $this->resetServicesBeforeArming();
+        self::getContainer()->get(FailingFlushListener::class)->arm();
+
+        $response = $this->sendGithubReport($content);
+
+        self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $response->getStatusCode());
+        self::getContainer()->get(ManagerRegistry::class)->resetManager();
+        self::assertNotNull($this->findRevokedAt($failing->personalAccessToken->getMcpConnection()));
+        self::assertNull($this->findRevokedAt($nextConnection));
+
+        $response = $this->sendGithubReport($content);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        self::assertSame(ApiAlertResolution::AutoDisconnected, $this->findRevocationAlert($nextConnection)->getResolution());
+    }
+
     /**
      * @param array<string, string> $headers
      */
@@ -234,7 +262,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
     public function testGithubRefusesTheSignature(array $headers, ?string $signedKeyIdentifier, bool $isOtherContentSigned): void
     {
         $result = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
-        $content = json_encode([['token' => $result->token, 'type' => 'anzu_personal_access_token']], JSON_THROW_ON_ERROR);
+        $content = json_encode([[McpLeakedTokenReport::FIELD_TOKEN => $result->token, 'type' => 'anzu_personal_access_token']], JSON_THROW_ON_ERROR);
         if (is_string($signedKeyIdentifier)) {
             $headers[self::createServerKey(GithubSecretScanningSignatureChecker::HEADER_SIGNATURE)] = $this->getGithubCallback()->sign(
                 content: $isOtherContentSigned ? '[]' : $content,

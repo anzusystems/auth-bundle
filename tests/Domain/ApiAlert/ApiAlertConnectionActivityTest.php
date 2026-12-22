@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 
 final class ApiAlertConnectionActivityTest extends TestCase
 {
+    private const string CLIENT_NAME = 'Example client';
     private const string WINDOW_HOUR = '2026-06-15 12:00:00';
     private const string KNOWN_COUNTRY = 'SK';
     private const string NEW_COUNTRY = 'BR';
@@ -110,7 +111,7 @@ final class ApiAlertConnectionActivityTest extends TestCase
     private function createActivity(array $windowHours, array $historyHours, bool $learning = false): ApiAlertConnectionActivity
     {
         return new ApiAlertConnectionActivity(
-            connection: new McpConnection(authMethod: McpAuthMethod::OAuth, id: 1, clientId: null, clientName: 'Example client'),
+            connection: new McpConnection(authMethod: McpAuthMethod::OAuth, id: 1, clientId: null, clientName: self::CLIENT_NAME),
             ownerProtected: false,
             connectionType: null,
             learning: $learning,
@@ -154,7 +155,7 @@ final class ApiAlertConnectionActivityTest extends TestCase
             ips: [],
             invalidSecretIps: [],
             contextIds: [],
-            credentialName: 'Example client',
+            credentialName: self::CLIENT_NAME,
             credentialClientId: null,
             lastAt: new DateTimeImmutable($hour),
         );

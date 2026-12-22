@@ -74,17 +74,6 @@ final class McpOAuthGrantControllerTest extends AbstractControllerTestCase
         self::assertResponseIsSuccessful();
         self::assertSame([$grantId], array_column($list, 'id'));
 
-        $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
-
-        self::assertResponseIsSuccessful();
-        self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
-    }
-
-    public function testRevokeOwnGrant(): void
-    {
-        $grantId = $this->createGrantId(UserFixtures::TOKEN_MANAGER_ID);
-        $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
-
         $response = $this->requestJson(Request::METHOD_PATCH, sprintf(self::REVOKE_URI_FORMAT, $grantId));
 
         self::assertResponseIsSuccessful();

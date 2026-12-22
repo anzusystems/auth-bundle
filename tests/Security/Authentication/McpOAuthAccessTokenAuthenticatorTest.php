@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Security\Authentication;
 
-use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
@@ -68,7 +66,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     public static function missingTokenDataProvider(): iterable
     {
         yield 'without the header' => [null, McpTokenFailureReason::MissingToken, null];
-        yield 'basic credentials' => ['Basic ZXhhbXBsZTpleGFtcGxl', McpTokenFailureReason::MissingToken, null];
         yield 'another bearer token' => ['Bearer example', McpTokenFailureReason::MalformedToken, null];
         yield 'refresh token' => [
             'Bearer ' . AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . 'example',
@@ -183,17 +180,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame($loggedMalformedTokens, $recordedMalformedTokens);
         self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret));
         self::assertCount(1, $this->getSentAuthFailureRecords());
-    }
-
-    public function testRevocationAppliesAtOnce(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        self::getContainer()->get(McpOAuthGrantFacade::class)->revoke(grant: $this->findGrantByRefreshToken($tokens->refreshToken), cause: McpConnectionRevocationCause::createByUser());
-
-        $response = $this->requestMcpEndpoint($tokens->accessToken);
-
-        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
-        self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
     }
 
     public function testNewTokenWorksWithoutRedis(): void

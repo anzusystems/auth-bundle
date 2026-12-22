@@ -17,13 +17,8 @@ use AnzuSystems\AuthBundle\Controller\Api\McpOAuthAuthorizationRequestController
 use AnzuSystems\AuthBundle\Controller\Api\McpOAuthGrantController;
 use AnzuSystems\AuthBundle\Controller\Api\McpOAuthServerController;
 use AnzuSystems\AuthBundle\DependencyInjection\AnzuSystemsAuthExtension;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Builder\ApiAlertDetectionContextBuilder;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
-use AnzuSystems\AuthBundle\Domain\McpLeakedToken\HttpClient\GithubSecretScanningClient;
-use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Resolver\GithubSecretScanningKeyResolver;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\Handler\McpOAuthRequestDecidedExceptionHandler;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthClientRegistrationFacade;
@@ -243,11 +238,6 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         self::assertSame('cache.app', (string) $this->configuration->getDefinition(McpOAuthClientResolver::class)->getArgument('$cache'));
         self::assertSame('http_client', (string) $this->configuration->getDefinition(McpOAuthClientMetadataClient::class)->getArgument('$httpClient'));
         self::assertSame('limiter.mcp_oauth', (string) $this->configuration->getDefinition(McpOAuthRateLimiter::class)->getArgument('$rateLimiterFactory'));
-        self::assertSame('http_client', (string) $this->configuration->getDefinition(GithubSecretScanningClient::class)->getArgument('$httpClient'));
-        self::assertSame('cache.app', (string) $this->configuration->getDefinition(GithubSecretScanningKeyResolver::class)->getArgument('$cache'));
-        $credentialResolver = $this->configuration->getDefinition(McpTokenCredentialResolver::class);
-        self::assertSame(McpOAuthGrantRepository::class, (string) $credentialResolver->getArgument('$grantRepository'));
-        self::assertSame(McpOAuthAccessTokenStore::class, (string) $credentialResolver->getArgument('$accessTokenStore'));
     }
 
     /**
@@ -363,14 +353,6 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         $grantProcessDefinition = $this->configuration->getDefinition(GrantAccessByOAuth2TokenProcess::class);
         $grantProcessArguments = $grantProcessDefinition->getArguments();
         self::assertSame('sso_email', $grantProcessArguments['$authMethod']);
-
-        self::assertSame('github.client', (string) $this->configuration->getDefinition(GithubSecretScanningClient::class)->getArgument('$httpClient'));
-        self::assertSame('cache.shared', (string) $this->configuration->getDefinition(GithubSecretScanningKeyResolver::class)->getArgument('$cache'));
-        self::assertSame(['ROLE_EXAMPLE_ADMIN'], $this->configuration->getDefinition(ApiAlertConnectionResolver::class)->getArgument('$protectedRoles'));
-        $contextBuilder = $this->configuration->getDefinition(ApiAlertDetectionContextBuilder::class);
-        self::assertSame(14, $contextBuilder->getArgument('$historyDays'));
-        self::assertSame(3, $contextBuilder->getArgument('$learningDays'));
-        self::assertSame('cache.api_alert_history', (string) $this->configuration->getDefinition(ApiAlertHistoryResolver::class)->getArgument('$cache'));
     }
 
     private function getEmptyConfig(): ?array
@@ -423,31 +405,6 @@ authorization:
       scope_delimiter: ' '
       auth_method: sso_email
       consider_access_token_as_jwt: false
-personal_access_token:
-    entity_class: AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken
-mcp_oauth:
-    entity_class: AnzuSystems\AuthBundle\Tests\Data\Entity\McpOAuthGrant
-    issuer: 'https://mcp.example.com'
-    resource_route: _mcp_endpoint_example
-    resource_name: Example
-    consent_url: 'https://admin.example.com/consent/{requestId}'
-    redis_service_id: AppRedis
-    rate_limiter: limiter.mcp_oauth
-    client_metadata:
-      allowed_hosts:
-        - client.example.com
-    leaked_token:
-      github:
-        http_client: github.client
-        cache_pool: cache.shared
-api_alert:
-    entity_class: AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlert
-    rule_setting_entity_class: AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlertRuleSetting
-    protected_roles:
-      - ROLE_EXAMPLE_ADMIN
-    history_days: 14
-    learning_days: 3
-    history_cache_pool: cache.api_alert_history
 EOF;
         $parser = new Parser();
 

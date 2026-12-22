@@ -198,7 +198,7 @@ final class ApiAlertRepository extends AbstractAnzuRepository
     /**
      * @return Collection<string, ApiAlertRuleCountsDto> by rule code
      */
-    public function findRuleCountsSince(ApiLogChannel $channel, DateTimeImmutable $since): Collection
+    public function findAllRuleCountsByChannelSince(ApiLogChannel $channel, DateTimeImmutable $since): Collection
     {
         $rows = $this->createQueryBuilder(self::ALIAS)
             ->select('apiAlert.rule AS rule')

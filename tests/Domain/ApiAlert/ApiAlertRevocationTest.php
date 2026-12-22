@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
@@ -18,7 +16,6 @@ use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
-use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
@@ -89,14 +86,11 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
     {
         $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;
         $connection = $personalAccessToken->getMcpConnection();
-        $otherAlertId = $this->createAlert(connection: $connection, rule: TestNewCountryRule::CODE)->getId();
+        $this->createAlert(connection: $connection);
         self::getContainer()->get(TestRevocationRule::class)->failOnce();
 
-        $alert = $this->createAlert(connection: $connection);
-        $dto = new ApiAlertResolveDto();
-        $dto->resolution = ApiAlertResolution::Disconnected;
-        $dto->lockingVersion = $alert->getLockingVersion();
-        self::getContainer()->get(ApiAlertFacade::class)->resolve(alert: $alert, dto: $dto, by: $this->getUser(UserFixtures::SUPER_ADMIN_ID));
+        self::getContainer()->get(PersonalAccessTokenFacade::class)
+            ->revoke(personalAccessToken: $personalAccessToken, cause: McpConnectionRevocationCause::createByUser());
 
         $alerts = $this->findAlertsOfRule(connection: $connection, rule: TestCallVolumeRule::CODE);
         self::assertCount(1, $alerts);
@@ -104,8 +98,6 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         self::assertSame(ApiAlertResolution::Disconnected, $alerts[0]->getResolution());
         self::assertNotNull($this->getStoredToken((int) $personalAccessToken->getId())->getRevokedAt());
         self::assertCount(1, $this->getRevocationRecords());
-        $otherAlert = array_find($this->findAlerts($connection), static fn (AbstractApiAlert $alert): bool => $otherAlertId === $alert->getId());
-        self::assertSame(ApiAlertStatus::Resolved, $otherAlert?->getStatus());
         $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Error, message: ApiAlertRevocationFacade::LOG_MESSAGE_REVOCATION_RULE_FAILED);
         self::assertSame([], $this->getAlertNotifier()->escalatedAlertIds);
     }

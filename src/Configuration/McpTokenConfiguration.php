@@ -35,9 +35,6 @@ final class McpTokenConfiguration
     ) {
     }
 
-    /**
-     * An old access token is valid only with the old token format.
-     */
     public function isRefusedLegacyAccessToken(McpPlainToken $token): bool
     {
         return $token->isLegacy()

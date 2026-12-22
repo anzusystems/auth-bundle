@@ -163,17 +163,25 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
     {
         $row = ['storedParams' => null, 'params' => [], 'ownerNotify' => false, 'autoDisconnect' => false, 'expectedParams' => []];
 
-        yield 'changed threshold' => [
+        yield 'changed threshold and owner warning' => [
             ...$row,
             'params' => [TestCallVolumeParam::MinCalls->value => 20],
+            'ownerNotify' => true,
             'expectedParams' => [TestCallVolumeParam::MinCalls->value => 20],
-            'expectedChanges' => [new ApiAlertRuleChange(name: TestCallVolumeParam::MinCalls->value, old: TestCallVolumeParam::MIN_CALLS, new: 20)],
+            'expectedChanges' => [
+                new ApiAlertRuleChange(name: TestCallVolumeParam::MinCalls->value, old: TestCallVolumeParam::MIN_CALLS, new: 20),
+                new ApiAlertRuleChange(name: ApiAlertRuleConfig::CHANGE_OWNER_NOTIFY, old: false, new: true),
+            ],
         ];
-        yield 'back to the default' => [
+        yield 'back to the default with owner warning' => [
             ...$row,
             'storedParams' => [TestCallVolumeParam::MinCalls->value => 20],
             'params' => [TestCallVolumeParam::MinCalls->value => TestCallVolumeParam::MIN_CALLS],
-            'expectedChanges' => [new ApiAlertRuleChange(name: TestCallVolumeParam::MinCalls->value, old: 20, new: TestCallVolumeParam::MIN_CALLS)],
+            'ownerNotify' => true,
+            'expectedChanges' => [
+                new ApiAlertRuleChange(name: TestCallVolumeParam::MinCalls->value, old: 20, new: TestCallVolumeParam::MIN_CALLS),
+                new ApiAlertRuleChange(name: ApiAlertRuleConfig::CHANGE_OWNER_NOTIFY, old: false, new: true),
+            ],
         ];
         yield 'automatic disconnect of a stored setting' => [
             ...$row,
@@ -194,9 +202,9 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
      * @param array<string, list<string>> $expectedErrors
      */
     #[DataProvider('refusedUpdateDataProvider')]
-    public function testUpdateIsRefused(string $code, array $params, bool $ownerNotify, bool $autoDisconnect, array $expectedErrors): void
+    public function testUpdateIsRefused(string $code, array $params, bool $autoDisconnect, array $expectedErrors): void
     {
-        $dto = $this->createUpdateDto(params: $params, ownerNotify: $ownerNotify, autoDisconnect: $autoDisconnect);
+        $dto = $this->createUpdateDto(params: $params, autoDisconnect: $autoDisconnect);
 
         try {
             $this->getFacade()->update(channel: ApiLogChannel::Mcp, code: $code, dto: $dto, by: $this->getUser(UserFixtures::SUPER_ADMIN_ID));
@@ -210,11 +218,11 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
     }
 
     /**
-     * @return iterable<string, array{code: string, params: array<array-key, mixed>, ownerNotify: bool, autoDisconnect: bool, expectedErrors: array<string, list<string>>}>
+     * @return iterable<string, array{code: string, params: array<array-key, mixed>, autoDisconnect: bool, expectedErrors: array<string, list<string>>}>
      */
     public static function refusedUpdateDataProvider(): iterable
     {
-        $row = ['code' => TestCallVolumeRule::CODE, 'params' => [], 'ownerNotify' => false, 'autoDisconnect' => false];
+        $row = ['code' => TestCallVolumeRule::CODE, 'params' => [], 'autoDisconnect' => false];
         $minCallsPath = sprintf(ApiAlertRuleUpdateValidValidator::PATH_PARAMS, TestCallVolumeParam::MinCalls->value);
         $highFromCallsPath = sprintf(ApiAlertRuleUpdateValidValidator::PATH_PARAMS, TestCallVolumeParam::HighFromCalls->value);
 

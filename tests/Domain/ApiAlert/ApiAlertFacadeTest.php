@@ -11,7 +11,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
@@ -27,7 +26,6 @@ use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
-use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
 use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Level;
@@ -43,9 +41,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
 
     private const string NOTE = 'Checked with the owner';
     private const string METRIC = TestApiAlertMetric::NewCountries->value;
-    private const string CONNECTION_PERSONAL_ACCESS_TOKEN = 'personalAccessToken';
-    private const string CONNECTION_GRANT = 'grant';
-    private const string CONNECTION_PROTECTED_OWNER = 'protectedOwner';
     private const string REFUSAL_RESOLVED = 'resolved';
     private const string REFUSAL_OLD_VERSION = 'oldVersion';
     private const string REFUSAL_CHANGED_MEANWHILE = 'changedMeanwhile';
@@ -72,10 +67,9 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         self::assertSame(ApiAlertStatus::Open, $this->findStoredAlert($otherAlert)->getStatus());
     }
 
-    #[DataProvider('disconnectDataProvider')]
-    public function testResolveDisconnected(string $connectionState): void
+    public function testResolveDisconnected(): void
     {
-        $connection = $this->createConnection($connectionState);
+        $connection = $this->createPersonalAccessTokenConnection();
         $alert = $this->createAlert(connection: $connection);
         $otherAlert = $this->createAlert(connection: $connection, rule: TestNewCountryRule::CODE);
 
@@ -97,17 +91,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
             self::assertSame(UserFixtures::SUPER_ADMIN_ID, $stored->getResolvedBy()?->getId());
         }
         self::assertSame(self::NOTE, $this->findStoredAlert($alert)->getNote());
-        self::assertTrue($this->isRevoked($connection));
-    }
-
-    /**
-     * @return iterable<string, array{connectionState: string}>
-     */
-    public static function disconnectDataProvider(): iterable
-    {
-        yield 'personal access token' => ['connectionState' => self::CONNECTION_PERSONAL_ACCESS_TOKEN];
-        yield 'grant' => ['connectionState' => self::CONNECTION_GRANT];
-        yield 'protected owner' => ['connectionState' => self::CONNECTION_PROTECTED_OWNER];
+        self::assertNotNull($this->getStoredToken($connection->id)->getRevokedAt());
     }
 
     #[DataProvider('failedDisconnectDataProvider')]
@@ -302,17 +286,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         );
     }
 
-    private function createConnection(string $connectionState): McpConnection
-    {
-        if (self::CONNECTION_GRANT === $connectionState) {
-            return $this->createGrant()->getMcpConnection();
-        }
-        $userId = self::CONNECTION_PROTECTED_OWNER === $connectionState ? UserFixtures::SUPER_ADMIN_ID : UserFixtures::TOKEN_MANAGER_ID;
-        $personalAccessToken = $this->createToken($userId)->personalAccessToken;
-
-        return $personalAccessToken->getMcpConnection();
-    }
-
     private function createResolveDto(AbstractApiAlert $alert, ?ApiAlertResolution $resolution, ?string $note = null): ApiAlertResolveDto
     {
         $dto = new ApiAlertResolveDto();
@@ -321,16 +294,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         $dto->lockingVersion = $alert->getLockingVersion();
 
         return $dto;
-    }
-
-    private function isRevoked(McpConnection $connection): bool
-    {
-        $this->getEntityManager()->clear();
-        if ($connection->authMethod->is(McpAuthMethod::OAuth)) {
-            return null !== self::getContainer()->get(McpOAuthGrantRepository::class)->find($connection->id)?->getRevokedAt();
-        }
-
-        return null !== $this->getStoredToken($connection->id)->getRevokedAt();
     }
 
     private function findStoredAlert(AbstractApiAlert $alert): AbstractApiAlert

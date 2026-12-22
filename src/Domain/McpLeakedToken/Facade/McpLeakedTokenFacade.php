@@ -21,6 +21,8 @@ use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Exception\EntityManagerClosed;
 use Psr\Cache\InvalidArgumentException;
 use RedisException;
 
@@ -38,6 +40,7 @@ final readonly class McpLeakedTokenFacade
         private McpOAuthGrantFacade $grantFacade,
         private CurrentAnzuUserProvider $currentUserProvider,
         private McpTokenUtil $tokenUtil,
+        private EntityManagerInterface $entityManager,
     ) {
     }
 
@@ -54,6 +57,7 @@ final readonly class McpLeakedTokenFacade
      * @throws McpLeakedTokenRequestException
      * @throws GithubSecretScanningSignatureException
      * @throws GithubSecretScanningKeysUnavailableException
+     * @throws EntityManagerClosed when the alert of the previous token failed; a repeated report does the rest of the batch
      * @throws InvalidArgumentException
      * @throws RedisException
      * @throws SerializerException
@@ -67,6 +71,9 @@ final readonly class McpLeakedTokenFacade
             throw new GithubSecretScanningSignatureException();
         }
         foreach ($this->reportFactory->createAllFromGithubContent($content) as $report) {
+            if (false === $this->entityManager->isOpen()) {
+                throw EntityManagerClosed::create();
+            }
             $this->revoke(report: $report, origin: McpLeakedTokenOrigin::Github);
         }
     }

@@ -196,7 +196,7 @@ final readonly class ApiAlertRuleFacade
      */
     private function findRuleCounts(ApiLogChannel $channel): Collection
     {
-        return $this->alertRepository->findRuleCountsSince(
+        return $this->alertRepository->findAllRuleCountsByChannelSince(
             channel: $channel,
             since: AnzuApp::date()->modify(sprintf('-%d days', AbstractApiAlert::RULE_COUNTS_DAYS)),
         );

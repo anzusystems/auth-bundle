@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertComparison;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertWindowHour;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
+use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\SerializerBundle\Attributes\Serialize;
 use DateTimeImmutable;
 
@@ -84,5 +85,73 @@ final readonly class ApiAlertEvidence
             contextIds: array_slice(array: $hour->contextIds, offset: 0, length: self::CONTEXT_IDS_LIMIT),
             relatedRules: $relatedRules,
         );
+    }
+
+    public function hasNewListedValue(self $stored): bool
+    {
+        $storedValues = $stored->collectListedValues();
+
+        return array_any(
+            $this->collectListedValues(),
+            static fn (array $values, string $metric): bool => array_any(
+                $values,
+                static fn (?string $value): bool => false === in_array(needle: $value, haystack: $storedValues[$metric] ?? [], strict: true),
+            ),
+        );
+    }
+
+    /**
+     * The further values of a full list were cut, a new one may be among them.
+     */
+    public function hasFullList(): bool
+    {
+        return array_any(
+            $this->collectListedValues(),
+            static fn (array $values): bool => count($values) >= self::COMPARISON_VALUES_LIMIT,
+        );
+    }
+
+    /**
+     * Keeps the values the owner confirmed in the lists, so that one that comes back does not count as new. The numbers
+     * come from this evidence.
+     */
+    public function mergeConfirmedLists(self $confirmed): self
+    {
+        $confirmedLists = array_filter($confirmed->comparisons, static fn (ApiAlertComparison $comparison): bool => is_array($comparison->observed));
+        $confirmedMetrics = array_map(static fn (ApiAlertComparison $comparison): string => $comparison->metric, $confirmedLists);
+        $otherComparisons = array_filter(
+            $this->comparisons,
+            static fn (ApiAlertComparison $comparison): bool => false === is_array($comparison->observed)
+                || false === in_array(needle: $comparison->metric, haystack: $confirmedMetrics, strict: true),
+        );
+        $mergedLists = array_map(
+            fn (ApiAlertComparison $confirmedList): ApiAlertComparison => $this->findList($confirmedList->metric)?->mergeConfirmed($confirmedList) ?? $confirmedList,
+            $confirmedLists,
+        );
+
+        return clone ($this, ['comparisons' => [...array_values($otherComparisons), ...array_values($mergedLists)]]);
+    }
+
+    private function findList(string $metric): ?ApiAlertComparison
+    {
+        return array_find(
+            $this->comparisons,
+            static fn (ApiAlertComparison $comparison): bool => is_array($comparison->observed) && StringHelper::isSame($comparison->metric, $metric),
+        );
+    }
+
+    /**
+     * @return array<string, list<string|null>> by metric, without the comparisons of numbers
+     */
+    private function collectListedValues(): array
+    {
+        $values = [];
+        foreach ($this->comparisons as $comparison) {
+            if (is_array($comparison->observed)) {
+                $values[$comparison->metric] = [...$values[$comparison->metric] ?? [], ...$comparison->observed];
+            }
+        }
+
+        return $values;
     }
 }

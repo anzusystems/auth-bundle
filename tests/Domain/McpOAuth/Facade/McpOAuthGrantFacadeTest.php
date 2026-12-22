@@ -16,6 +16,7 @@ use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -28,16 +29,14 @@ use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
 {
     use LogAssertionsTrait;
 
-    private const string RULE = 'TEST_CALLS';
-    private const int ALERT_ID = 7;
     private const string SOURCE = 'example-paste';
     private const string URL = 'https://paste.example.com/1';
-    private const string REVOKED_MEANWHILE_AT = '2026-06-15 12:00:00';
 
     protected function setUp(): void
     {
@@ -111,53 +110,55 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         self::assertSame([], $this->getRevocationRecords());
     }
 
-    public function testRevokeAutomatically(): void
-    {
-        $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
-
-        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID));
-        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID));
-
-        $this->assertConnectionRecordedOnce(
-            grant: $grant,
-            operation: ApiLogConnectionOperation::AutoRevoked,
-            params: [McpConnectionRevocationCause::PARAM_RULE => self::RULE, McpConnectionRevocationCause::PARAM_ALERT_ID => self::ALERT_ID],
-        );
-    }
-
-    public function testRevokeLeaked(): void
-    {
-        $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
-        $leak = new McpTokenLeak(origin: McpLeakedTokenOrigin::Public, tokenKind: McpTokenKind::RefreshToken, source: self::SOURCE, url: self::URL);
-
-        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createLeak($leak));
-        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createLeak($leak));
-
-        $this->assertConnectionRecordedOnce(
-            grant: $grant,
-            operation: ApiLogConnectionOperation::LeakRevoked,
-            params: [
-                'origin' => McpLeakedTokenOrigin::Public->value,
-                'source' => self::SOURCE,
-                'url' => self::URL,
-                'tokenKind' => McpTokenKind::RefreshToken->value,
-            ],
-        );
-    }
-
     /**
-     * @param array<string, mixed> $params
+     * @param array<string, mixed> $expectedParams
      */
-    private function assertConnectionRecordedOnce(AbstractMcpOAuthGrant $grant, ApiLogConnectionOperation $operation, array $params): void
-    {
+    #[DataProvider('causeDataProvider')]
+    public function testRepeatedRevocationIsRecordedOnce(
+        McpConnectionRevocationCause $cause,
+        ApiLogConnectionOperation $expectedOperation,
+        array $expectedParams,
+    ): void {
+        $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
+
+        $this->getFacade()->revoke(grant: $grant, cause: $cause);
+        $this->getFacade()->revoke(grant: $grant, cause: $cause);
+
         self::assertNotNull($grant->getRevokedAt());
         self::assertSame(
-            [[$operation->value, $params, $this->createCredentialRecord($grant->getMcpConnection())]],
+            [[$expectedOperation->value, $expectedParams, $this->createCredentialRecord($grant->getMcpConnection())]],
             array_map(
                 static fn (array $record): array => [$record[ApiLog::FIELD_OPERATION], $record[ApiLog::FIELD_PARAMS], $record[ApiLog::FIELD_CREDENTIAL]],
                 $this->getRevocationRecords(),
             ),
         );
+    }
+
+    /**
+     * @return iterable<string, array{cause: McpConnectionRevocationCause, expectedOperation: ApiLogConnectionOperation, expectedParams: array<string, mixed>}>
+     */
+    public static function causeDataProvider(): iterable
+    {
+        yield 'by a rule' => [
+            'cause' => McpConnectionRevocationCause::createAuto(rule: TestCallVolumeRule::CODE, alertId: self::ALERT_ID),
+            'expectedOperation' => ApiLogConnectionOperation::AutoRevoked,
+            'expectedParams' => [
+                McpConnectionRevocationCause::PARAM_RULE => TestCallVolumeRule::CODE,
+                McpConnectionRevocationCause::PARAM_ALERT_ID => self::ALERT_ID,
+            ],
+        ];
+        yield 'after a leak' => [
+            'cause' => McpConnectionRevocationCause::createLeak(
+                new McpTokenLeak(origin: McpLeakedTokenOrigin::Public, tokenKind: McpTokenKind::RefreshToken, source: self::SOURCE, url: self::URL),
+            ),
+            'expectedOperation' => ApiLogConnectionOperation::LeakRevoked,
+            'expectedParams' => [
+                McpTokenLeak::PARAM_ORIGIN => McpLeakedTokenOrigin::Public->value,
+                McpTokenLeak::PARAM_SOURCE => self::SOURCE,
+                McpTokenLeak::PARAM_URL => self::URL,
+                McpTokenLeak::PARAM_TOKEN_KIND => McpTokenKind::RefreshToken->value,
+            ],
+        ];
     }
 
     private function createGrant(int $userId): AbstractMcpOAuthGrant

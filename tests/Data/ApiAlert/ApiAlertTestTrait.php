@@ -6,6 +6,7 @@ namespace AnzuSystems\AuthBundle\Tests\Data\ApiAlert;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
@@ -47,6 +48,8 @@ trait ApiAlertTestTrait
     protected const string BATCH_ASN = '13335';
     protected const int FINDING_CALLS = 12;
     protected const int HISTORY_DAYS = 30;
+    protected const string DATETIME_FORMAT = 'Y-m-d H:i:s';
+    protected const string SERIALIZER_DATE_FORMAT = 'Y-m-d\TH:i:s.u\Z';
 
     /**
      * @param list<ApiLogValueCount> $countries
@@ -148,6 +151,13 @@ trait ApiAlertTestTrait
         ?string $credentialName = null,
     ): AbstractApiAlert {
         $seenAt = $lastSeenAt ?? AnzuApp::date();
+        $evidence = new ApiAlertEvidence(
+            hour: $seenAt,
+            connectionType: null,
+            comparisons: [],
+            params: [],
+            historyDays: self::HISTORY_DAYS,
+        );
         $alert = new ApiAlert()
             ->setRule($rule)
             ->setSeverity($severity)
@@ -164,6 +174,7 @@ trait ApiAlertTestTrait
             ->setResolvedAt($resolvedAt)
             ->setOwnerNotifiedAt($ownerNotifiedAt)
             ->setOwnerConfirmedAt($ownerConfirmedAt)
+            ->setEvidence(self::getContainer()->get(Serializer::class)->toArray($evidence))
         ;
 
         return self::getContainer()->get(ApiAlertManager::class)->create($alert);

@@ -12,9 +12,11 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertDetectedFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertDetectionBatch;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
@@ -33,6 +35,9 @@ use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\Contracts\AnzuApp;
+use AnzuSystems\SerializerBundle\Exception\SerializerException;
+use AnzuSystems\SerializerBundle\Serializer;
+use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Generator;
@@ -61,6 +66,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         private ApiAlertNotificationFacade $notificationFacade,
         private ApiUsageProcessLock $processLock,
         private CurrentAnzuUserProvider $currentUserProvider,
+        private Serializer $serializer,
         private LoggerInterface $logger,
     ) {
     }
@@ -218,7 +224,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
                 }
                 foreach ($rule->evaluate(activity: $activity, context: $context, config: $config) as $finding) {
                     $findingsByCode[$code][$connectionKey][] = $finding;
-                    $codesByHour[$connectionKey][(int) $finding->windowHour?->hour->getTimestamp()][$code] = $code;
+                    $codesByHour[$connectionKey][$this->createHourKey($finding)][$code] = $code;
                 }
             }
         }
@@ -234,7 +240,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
                         finding: $finding,
                         relatedRules: $this->collectRelatedRules(
                             code: $code,
-                            hourCodes: $codesByHour[$connectionKey][(int) $finding->windowHour?->hour->getTimestamp()],
+                            hourCodes: $codesByHour[$connectionKey][$this->createHourKey($finding)],
                         ),
                     );
                 }
@@ -242,6 +248,14 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         }
 
         return $detected;
+    }
+
+    /**
+     * A finding without a window hour fails in applyFinding(), here it only gets a key of its own.
+     */
+    private function createHourKey(ApiAlertFinding $finding): int
+    {
+        return $finding->windowHour?->hour->getTimestamp() ?? 0;
     }
 
     /**
@@ -324,7 +338,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
 
     /**
      * Null for a finding of an hour older than the alert. The same hour writes only a higher severity or a listed value
-     * the stored evidence does not have.
+     * the stored evidence does not have. The confirmation of the owner holds only for the listed values they saw.
      */
     private function updateAlert(AbstractApiAlert $alert, AbstractApiAlert $found): ?AbstractApiAlert
     {
@@ -334,13 +348,34 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
             return null;
         }
         $isNewerHour = $foundHour > $alertHour;
-        $isWritten = $isNewerHour
-            || $found->getSeverity()->getOrder() > $alert->getSeverity()->getOrder()
-            || $this->alertManager->hasNewListedValue(alert: $alert, found: $found);
+        $storedEvidence = $this->deserializeEvidence($alert);
+        $foundEvidence = $this->deserializeEvidence($found);
+        $hasNewListedValue = $foundEvidence->hasNewListedValue($storedEvidence);
+        if (false === $isNewerHour && false === $hasNewListedValue && false === $found->getSeverity()->isHigherThan($alert->getSeverity())) {
+            return $alert;
+        }
+        $isConfirmed = $alert->getOwnerConfirmedAt() instanceof DateTimeImmutable;
+        /** @var array<string, mixed> $evidence */
+        $evidence = $this->serializer->toArray($isConfirmed ? $foundEvidence->mergeConfirmedLists($storedEvidence) : $foundEvidence);
 
-        return $isWritten
-            ? $this->alertManager->updateFromFinding(alert: $alert, found: $found, isNewerHour: $isNewerHour)
-            : $alert;
+        return $this->alertManager->updateFromFinding(
+            alert: $alert,
+            found: $found,
+            evidence: $evidence,
+            isNewerHour: $isNewerHour,
+            isConfirmationLost: $isConfirmed && ($hasNewListedValue || $foundEvidence->hasFullList()),
+        );
+    }
+
+    /**
+     * @throws SerializerException
+     */
+    private function deserializeEvidence(AbstractApiAlert $alert): ApiAlertEvidence
+    {
+        /** @var ApiAlertEvidence $evidence */
+        $evidence = $this->serializer->fromArray($alert->getEvidence(), ApiAlertEvidence::class);
+
+        return $evidence;
     }
 
     /**

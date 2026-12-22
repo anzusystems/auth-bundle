@@ -370,7 +370,7 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         self::assertSame(ApiAlertDetectionFacade::class, (string) $this->configuration->getAlias(ApiUsageAnomalyDetectorInterface::class));
         self::assertSame(
             ApiAlertRevocationFacade::class,
-            $this->createServiceId($this->configuration->getDefinition(McpConnectionEventFacade::class)->getArgument('$alertRevocationFacade')),
+            $this->resolveReferencedServiceId($this->configuration->getDefinition(McpConnectionEventFacade::class)->getArgument('$alertRevocationFacade')),
         );
         $connectionResolver = $this->configuration->getDefinition(ApiAlertConnectionResolver::class);
         self::assertSame($apiAlertConfig['protected_roles'] ?? [], $connectionResolver->getArgument('$protectedRoles'));
@@ -380,15 +380,15 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         self::assertSame($apiAlertConfig['learning_days'] ?? 7, $contextBuilder->getArgument('$learningDays'));
         self::assertSame(
             $apiAlertConfig['history_cache_pool'] ?? null,
-            $this->createServiceId($this->configuration->getDefinition(ApiAlertHistoryResolver::class)->getArgument('$cache')),
+            $this->resolveReferencedServiceId($this->configuration->getDefinition(ApiAlertHistoryResolver::class)->getArgument('$cache')),
         );
         $expectedGrantRepository = $mcpOAuthEnabled ? McpOAuthGrantRepository::class : null;
-        self::assertSame($expectedGrantRepository, $this->createServiceId($connectionResolver->getArgument('$grantRepository')));
+        self::assertSame($expectedGrantRepository, $this->resolveReferencedServiceId($connectionResolver->getArgument('$grantRepository')));
         $connectionFacade = $this->configuration->getDefinition(ApiAlertConnectionFacade::class);
-        self::assertSame($expectedGrantRepository, $this->createServiceId($connectionFacade->getArgument('$grantRepository')));
+        self::assertSame($expectedGrantRepository, $this->resolveReferencedServiceId($connectionFacade->getArgument('$grantRepository')));
         self::assertSame(
             $mcpOAuthEnabled ? McpOAuthGrantManager::class : null,
-            $this->createServiceId($connectionFacade->getArgument('$grantManager')),
+            $this->resolveReferencedServiceId($connectionFacade->getArgument('$grantManager')),
         );
         self::assertSame(
             [ApiAlertRuleProvider::RULE_TAG => [[]]],
@@ -812,7 +812,7 @@ EOF;
         return $parser->parse($yaml);
     }
 
-    private function createServiceId(mixed $argument): ?string
+    private function resolveReferencedServiceId(mixed $argument): ?string
     {
         if ($argument instanceof Reference) {
             return (string) $argument;

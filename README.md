@@ -858,7 +858,9 @@ finding in the same hour (`relatedRules`) and, for a leak, the leak.
   sees the alert. A comparison of numbers has no such values and keeps the confirmation. A list keeps only its first 10
   values, so a full list of a newer hour or of a higher severity always counts as new, and so does a value that was cut
   earlier. While the confirmation holds, the evidence keeps the confirmed lists and takes only the numbers of the
-  finding, so a value the owner confirmed in an earlier hour keeps the confirmation when it comes back.
+  finding. A finding that clears the confirmation adds its new values to the front of the confirmed lists, each still of
+  at most 10 values. So a value the owner confirmed in an earlier hour does not clear a confirmation when it comes back,
+  unless the limit cut it or a finding rewrote the evidence while the alert waited for a new confirmation.
 * A revoked or expired connection is skipped. A rule resolved as `ok` for a connection is muted for it for
   `AbstractApiAlert::MUTE_DAYS` (30) days.
 * With `autoDisconnect` the engine revokes the connection (`autoRevoked`) and resolves the alert as

@@ -76,7 +76,7 @@ final readonly class McpLeakedTokenFacade
      */
     private function revoke(McpLeakedTokenReport $report, McpLeakedTokenOrigin $origin): void
     {
-        $kind = McpTokenKind::findByToken($report->token);
+        $kind = McpTokenKind::createFromToken($report->token);
         $plainToken = null === $kind ? null : $this->tokenUtil->createPlainTokenFromValue($kind, $report->token);
         if (null === $plainToken) {
             return;

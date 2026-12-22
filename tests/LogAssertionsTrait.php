@@ -23,6 +23,8 @@ use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 
 trait LogAssertionsTrait
 {
+    protected const int ALERT_ID = 7;
+    protected const string REVOKED_MEANWHILE_AT = '2026-06-15 12:00:00';
     private const string LOG_HANDLER_ID = 'monolog.handler.main';
     private const string LOG_TRANSPORT_ID = 'messenger.transport.common_bundle_log';
 

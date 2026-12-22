@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\PersonalAccessToken\Facade;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
@@ -19,10 +20,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 final class PersonalAccessTokenRevocationTest extends AbstractKernelTestCase
 {
     use LogAssertionsTrait;
-
-    private const string RULE = 'TEST_CALLS';
-    private const int ALERT_ID = 7;
-    private const string REVOKED_MEANWHILE_AT = '2026-06-15 12:00:00';
 
     /**
      * @param array<string, mixed> $expectedParams
@@ -61,9 +58,9 @@ final class PersonalAccessTokenRevocationTest extends AbstractKernelTestCase
             'expectedParams' => [McpConnectionRevocationCause::PARAM_BY_USER_ID => null],
         ];
         yield 'by a rule' => [
-            'cause' => McpConnectionRevocationCause::createAuto(rule: self::RULE, alertId: self::ALERT_ID),
+            'cause' => McpConnectionRevocationCause::createAuto(rule: TestCallVolumeRule::CODE, alertId: self::ALERT_ID),
             'expectedOperation' => ApiLogConnectionOperation::AutoRevoked,
-            'expectedParams' => [McpConnectionRevocationCause::PARAM_RULE => self::RULE, McpConnectionRevocationCause::PARAM_ALERT_ID => self::ALERT_ID],
+            'expectedParams' => [McpConnectionRevocationCause::PARAM_RULE => TestCallVolumeRule::CODE, McpConnectionRevocationCause::PARAM_ALERT_ID => self::ALERT_ID],
         ];
     }
 

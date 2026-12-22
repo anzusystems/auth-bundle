@@ -153,10 +153,10 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
             ),
             'expectedRule' => TestLeakRevocationRule::CODE,
             'expectedLeakContext' => [
-                'origin' => McpLeakedTokenOrigin::Github->value,
-                'source' => self::LEAK_SOURCE,
-                'url' => null,
-                'tokenKind' => McpTokenKind::RefreshToken->value,
+                McpTokenLeak::PARAM_ORIGIN => McpLeakedTokenOrigin::Github->value,
+                McpTokenLeak::PARAM_SOURCE => self::LEAK_SOURCE,
+                McpTokenLeak::PARAM_URL => null,
+                McpTokenLeak::PARAM_TOKEN_KIND => McpTokenKind::RefreshToken->value,
             ],
         ];
     }

@@ -72,6 +72,14 @@ final class McpOAuthTestConfiguration
     public const string GRANT_COLUMN_REVOKED_AT = 'revoked_at';
     public const string GRANT_COLUMN_SELECTOR = 'selector';
     public const string GRANT_COLUMN_USER_ID = 'user_id';
+    public const string ALERT_TABLE = 'api_alert';
+    public const string ALERT_COLUMN_LOCKING_VERSION = 'locking_version';
+    public const string ALERT_COLUMN_OWNER_CONFIRMED_AT = 'owner_confirmed_at';
+    public const string ALERT_COLUMN_RESOLUTION = 'resolution';
+    public const string ALERT_COLUMN_RESOLVED_AT = 'resolved_at';
+    public const string ALERT_COLUMN_RESOLVED_BY_ID = 'resolved_by_id';
+    public const string ALERT_COLUMN_STATUS = 'status';
+    public const string ALERT_RULE_SETTING_COLUMN_LOCKING_VERSION = 'locking_version';
 
     public static function createCodeChallenge(string $codeVerifier): string
     {

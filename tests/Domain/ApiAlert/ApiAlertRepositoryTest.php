@@ -23,6 +23,7 @@ use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Helper\CollectionHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
@@ -38,7 +39,6 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     private const string ALERT_SECOND = 'second';
     private const string ALERT_THIRD = 'third';
     private const string ALERT_FOURTH = 'fourth';
-    private const string QUERY_DATE_FORMAT = 'Y-m-d\TH:i:s.u\Z';
     private const array ORDER_BY_ID = [
         'order' => [
             'id' => 'asc',
@@ -89,7 +89,7 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'credential type' => [
-            'query' => ['credentialType' => 'oauth', ...self::ORDER_BY_ID],
+            'query' => ['credentialType' => McpAuthMethod::OAuth->value, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_THIRD],
         ];
         yield 'credential name' => [
@@ -106,18 +106,18 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
         ];
         yield 'last seen range' => [
             'query' => [
-                'lastSeenAtFrom' => new DateTimeImmutable('-3 days')->format(self::QUERY_DATE_FORMAT),
-                'lastSeenAtTo' => new DateTimeImmutable('+1 minute')->format(self::QUERY_DATE_FORMAT),
+                'lastSeenAtFrom' => new DateTimeImmutable('-3 days')->format(self::SERIALIZER_DATE_FORMAT),
+                'lastSeenAtTo' => new DateTimeImmutable('+1 minute')->format(self::SERIALIZER_DATE_FORMAT),
                 ...self::ORDER_BY_ID,
             ],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND],
         ];
         yield 'last seen from' => [
-            'query' => ['lastSeenAtFrom' => new DateTimeImmutable('-15 days')->format(self::QUERY_DATE_FORMAT), ...self::ORDER_BY_ID],
+            'query' => ['lastSeenAtFrom' => new DateTimeImmutable('-15 days')->format(self::SERIALIZER_DATE_FORMAT), ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND, self::ALERT_THIRD],
         ];
         yield 'last seen to' => [
-            'query' => ['lastSeenAtTo' => new DateTimeImmutable('-1 day')->format(self::QUERY_DATE_FORMAT), ...self::ORDER_BY_ID],
+            'query' => ['lastSeenAtTo' => new DateTimeImmutable('-1 day')->format(self::SERIALIZER_DATE_FORMAT), ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'severity, high first' => [

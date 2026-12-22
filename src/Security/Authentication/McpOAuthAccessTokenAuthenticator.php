@@ -184,7 +184,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
 
         return McpTokenFailure::createWithoutConnection(
             reason: McpTokenFailureReason::MalformedToken,
-            kind: McpTokenKind::findByToken($this->extractPlainToken($request)),
+            kind: McpTokenKind::createFromToken($this->extractPlainToken($request)),
         );
     }
 

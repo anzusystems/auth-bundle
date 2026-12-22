@@ -12,9 +12,9 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
-use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -22,6 +22,7 @@ use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHistory;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageConnectionHour;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
+use AnzuSystems\CommonBundle\Log\Resolver\UserAgentFamilyResolver;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
@@ -36,11 +37,9 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
 
     private const string NEWEST_NAME = 'Newest name';
     private const string CLIENT_NAME = 'Example client';
-    private const string READ_OPERATION = TestCallVolumeRule::HISTORY_OPERATION;
-    private const string WRITE_OPERATION = 'example_write';
-    private const string ASN_A = '13335';
     private const string ASN_B = '15169';
     private const string IP_FORMAT = '192.0.2.%d';
+    private const string USER_AGENT = 'Claude-User/1.0';
     private const string COUNTRY = 'SK';
 
     public function testWindowHours(): void
@@ -56,18 +55,18 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
                 connection: $connection,
                 hour: $hour,
                 toolCalls: 3,
-                operation: self::READ_OPERATION,
+                operation: self::ALERT_OPERATION,
                 lastAt: $hour->modify('+10 minutes'),
                 credentialName: 'Older name',
                 countries: [
-                    new ApiLogValueCount(value: 'SK', count: 2),
+                    new ApiLogValueCount(value: self::COUNTRY, count: 2),
                     new ApiLogValueCount(value: 'HU', count: 3),
                     new ApiLogValueCount(value: null, count: 1),
                 ],
-                asns: [new ApiLogValueCount(value: self::ASN_A, count: 2), new ApiLogValueCount(value: self::ASN_B, count: 4)],
+                asns: [new ApiLogValueCount(value: self::BATCH_ASN, count: 2), new ApiLogValueCount(value: self::ASN_B, count: 4)],
                 ips: $this->createIps([5 => 5, 6 => 4, 7 => 3, 8 => 3, 9 => 3, 10 => 2, 11 => 1, 12 => 1]),
                 userAgents: [new ApiLogValueCount(value: 'Mozilla/5.0 (X11; Linux x86_64)', count: 2)],
-                failureReasons: [new ApiLogValueCount(value: 'invalidSecret', count: 1)],
+                failureReasons: [new ApiLogValueCount(value: McpTokenFailureReason::InvalidSecret->value, count: 1)],
                 contextIds: ['context-1', 'context-2', 'context-3'],
                 responseBytesSum: 100,
                 denied: 1,
@@ -76,14 +75,14 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
                 connection: $connection,
                 hour: $hour,
                 toolCalls: 4,
-                operation: self::WRITE_OPERATION,
+                operation: self::OTHER_OPERATION,
                 lastAt: $newestLastAt,
                 credentialName: self::NEWEST_NAME,
-                countries: [new ApiLogValueCount(value: 'CZ', count: 5), new ApiLogValueCount(value: 'SK', count: 1)],
-                asns: [new ApiLogValueCount(value: null, count: 1), new ApiLogValueCount(value: self::ASN_A, count: 3)],
+                countries: [new ApiLogValueCount(value: 'CZ', count: 5), new ApiLogValueCount(value: self::COUNTRY, count: 1)],
+                asns: [new ApiLogValueCount(value: null, count: 1), new ApiLogValueCount(value: self::BATCH_ASN, count: 3)],
                 ips: $this->createIps([1 => 10, 2 => 9, 3 => 8, 4 => 7, 5 => 1, 6 => 1]),
-                userAgents: [new ApiLogValueCount(value: 'Claude-User/1.0', count: 3)],
-                failureReasons: [new ApiLogValueCount(value: 'invalidSecret', count: 2), new ApiLogValueCount(value: 'revoked', count: 1)],
+                userAgents: [new ApiLogValueCount(value: self::USER_AGENT, count: 3)],
+                failureReasons: [new ApiLogValueCount(value: McpTokenFailureReason::InvalidSecret->value, count: 2), new ApiLogValueCount(value: McpTokenFailureReason::Revoked->value, count: 1)],
                 contextIds: ['context-4', 'context-7', 'context-8'],
                 responseBytesSum: 50,
                 limited: 2,
@@ -98,14 +97,14 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         $windowHour = $windowHours[1];
         self::assertEquals($hour, $windowHour->hour);
         self::assertSame(7, $windowHour->calls);
-        self::assertSame([self::WRITE_OPERATION => 4, self::READ_OPERATION => 3], $windowHour->operationCalls);
+        self::assertSame([self::OTHER_OPERATION => 4, self::ALERT_OPERATION => 3], $windowHour->operationCalls);
         self::assertSame(150, $windowHour->responseBytes);
         self::assertSame(1, $windowHour->denied);
         self::assertSame(2, $windowHour->limited);
-        self::assertSame(['invalidSecret' => 3, 'revoked' => 1], $windowHour->failureReasons);
-        self::assertSame(['CZ', 'HU', 'SK', null], $windowHour->countries);
+        self::assertSame([McpTokenFailureReason::InvalidSecret->value => 3, McpTokenFailureReason::Revoked->value => 1], $windowHour->failureReasons);
+        self::assertSame(['CZ', 'HU', self::COUNTRY, null], $windowHour->countries);
         self::assertSame([13_335, 15_169, null], $windowHour->asns);
-        self::assertSame(['claude-user', 'browser'], $windowHour->userAgentFamilies);
+        self::assertSame(['claude-user', UserAgentFamilyResolver::FAMILY_BROWSER], $windowHour->userAgentFamilies);
         self::assertSame(
             array_map(static fn (int $index): string => sprintf(self::IP_FORMAT, $index), range(1, 12)),
             $windowHour->ips,
@@ -119,7 +118,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     {
         $connection = $this->createPersonalAccessTokenConnection();
         $windowFrom = $this->createWindowHour();
-        $oldestHour = $windowFrom->modify('-31 days');
+        $oldestHour = $windowFrom->modify(sprintf('-%d days', self::HISTORY_DAYS + 1));
         $limitedHour = $windowFrom->modify('-3 days');
         $historyHour = $windowFrom->modify('-2 days');
         $this->insertHourly(
@@ -129,16 +128,16 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
                 connection: $connection,
                 hour: $historyHour,
                 toolCalls: 3,
-                operation: self::READ_OPERATION,
-                countries: [new ApiLogValueCount(value: 'SK', count: 3)],
-                asns: [new ApiLogValueCount(value: self::ASN_A, count: 3)],
-                userAgents: [new ApiLogValueCount(value: 'Claude-User/1.0', count: 3)],
+                operation: self::ALERT_OPERATION,
+                countries: [new ApiLogValueCount(value: self::COUNTRY, count: 3)],
+                asns: [new ApiLogValueCount(value: self::BATCH_ASN, count: 3)],
+                userAgents: [new ApiLogValueCount(value: self::USER_AGENT, count: 3)],
             ),
             $this->createGroup(
                 connection: $connection,
                 hour: $historyHour,
                 toolCalls: 4,
-                operation: self::WRITE_OPERATION,
+                operation: self::OTHER_OPERATION,
                 countries: [new ApiLogValueCount(value: 'CZ', count: 4)],
             ),
             $this->createGroup(connection: $connection, hour: $windowFrom, toolCalls: 7, countries: [new ApiLogValueCount(value: 'PL', count: 7)]),
@@ -152,11 +151,11 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertEquals(
             [
                 new ApiUsageConnectionHour(hour: $limitedHour, calls: 0, operationCalls: [], limited: 2),
-                new ApiUsageConnectionHour(hour: $historyHour, calls: 7, operationCalls: [self::READ_OPERATION => 3], limited: 0),
+                new ApiUsageConnectionHour(hour: $historyHour, calls: 7, operationCalls: [self::ALERT_OPERATION => 3], limited: 0),
             ],
             $activity->historyHours,
         );
-        self::assertEqualsCanonicalizing(['SK', 'CZ'], $activity->knownCountries);
+        self::assertEqualsCanonicalizing([self::COUNTRY, 'CZ'], $activity->knownCountries);
         self::assertSame([13_335], $activity->knownAsns);
         self::assertSame(['claude-user'], $activity->knownUserAgentFamilies);
     }
@@ -220,7 +219,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         $lastHour = $hour->modify('+2 hours');
         $groups = [
             ...array_map(
-                fn (McpConnection $connection): ApiLogHourlyGroup => $this->createClientGroup(connection: $connection, hour: $hour, asn: self::ASN_A),
+                fn (McpConnection $connection): ApiLogHourlyGroup => $this->createClientGroup(connection: $connection, hour: $hour, asn: self::BATCH_ASN),
                 array_slice(array: $connections, offset: 0, length: 3),
             ),
             $this->createClientGroup(connection: $connections[3], hour: $hour, asn: self::ASN_B),
@@ -240,9 +239,9 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             historyOperations: [],
         );
 
-        self::assertSame(3, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $hour, asn: (int) self::ASN_A));
+        self::assertSame(3, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $hour, asn: (int) self::BATCH_ASN));
         self::assertSame(1, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $hour, asn: (int) self::ASN_B));
-        self::assertSame(0, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $nextHour, asn: (int) self::ASN_A));
+        self::assertSame(0, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $nextHour, asn: (int) self::BATCH_ASN));
         self::assertSame(1, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $nextHour, asn: null));
         self::assertSame(2, $context->countClientConnectionsByAsn(connection: $connections[0], hour: $lastHour, asn: null));
     }
@@ -279,10 +278,10 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         yield 'first hour 6 days and 23 hours before the window' => [...$row, 'hourOffsets' => ['-167 hours'], 'expectedLearning' => true];
         yield 'first hour 7 days before the window' => $row;
         yield 'no summary row' => [...$row, 'hourOffsets' => [], 'expectedLearning' => true];
-        yield 'used only before the history window' => [...$row, 'hourOffsets' => ['-31 days'], 'expectedLearning' => true];
+        yield 'used only before the history window' => [...$row, 'hourOffsets' => [sprintf('-%d days', self::HISTORY_DAYS + 1)], 'expectedLearning' => true];
         yield 'used again a few hours ago after a break longer than the history' => [...$row, 'hourOffsets' => ['-40 days', '-3 hours'], 'expectedLearning' => true];
         yield 'used once a week' => [...$row, 'hourOffsets' => ['-14 days', '-7 days']];
-        yield 'history with a program and no country' => [...$row, 'country' => null, 'userAgent' => 'Claude-User/1.0'];
+        yield 'history with a program and no country' => [...$row, 'country' => null, 'userAgent' => self::USER_AGENT];
         yield 'history without a country and a program' => [...$row, 'country' => null, 'expectedLearning' => true];
     }
 
@@ -388,7 +387,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             groups: $groupCollection,
             connections: $this->getConnectionResolver()->resolveActiveConnections($groupCollection),
             clientConnectionCounts: $builder->buildClientConnectionCounts($groupCollection),
-            historyOperations: [self::READ_OPERATION],
+            historyOperations: [self::ALERT_OPERATION],
         );
     }
 

@@ -12,7 +12,7 @@ use OpenApi\Attributes as OA;
 use Symfony\Component\TypeInfo\TypeIdentifier;
 
 /**
- * A list holds only texts and null, so the networks of a comparison are written as texts like the keys of a breakdown.
+ * The serializer can neither describe nor check a union of a number, a text and a list of texts.
  */
 final class ApiAlertComparisonValueHandler extends AbstractHandler
 {

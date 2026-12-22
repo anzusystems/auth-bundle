@@ -25,4 +25,9 @@ enum ApiAlertSeverity: string implements EnumInterface
             self::Low => 1,
         };
     }
+
+    public function isHigherThan(self $other): bool
+    {
+        return $this->getOrder() > $other->getOrder();
+    }
 }

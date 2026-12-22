@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Checker\GithubSecretScanningSignatureChecker;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Model\GithubSecretScanningKeyDto;
 use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Model\GithubSecretScanningKeysRecordDto;
@@ -91,10 +92,10 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $this->assertJsonBody(expectedStatus: Response::HTTP_ACCEPTED, expectedBody: '{}', response: $response);
         $this->assertRevokedBy(connection: $connection, userId: $ownerId);
         $expectedLeak = [
-            'origin' => McpLeakedTokenOrigin::Public->value,
-            'source' => self::SOURCE,
-            'url' => self::URL,
-            'tokenKind' => $expectedKind->value,
+            McpTokenLeak::PARAM_ORIGIN => McpLeakedTokenOrigin::Public->value,
+            McpTokenLeak::PARAM_SOURCE => self::SOURCE,
+            McpTokenLeak::PARAM_URL => self::URL,
+            McpTokenLeak::PARAM_TOKEN_KIND => $expectedKind->value,
         ];
         self::assertSame([$expectedLeak], array_map(
             static fn (array $record): mixed => $record[ApiLog::FIELD_PARAMS],
@@ -198,10 +199,10 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         $records = $this->getLeakRecords();
         self::assertCount(1, $records);
-        self::assertSame($expectedSource, $records[0][ApiLog::FIELD_PARAMS]['source']);
+        self::assertSame($expectedSource, $records[0][ApiLog::FIELD_PARAMS][McpTokenLeak::PARAM_SOURCE]);
         self::assertSame(
             null === $expectedUrl ? null : mb_substr(string: $expectedUrl, start: 0, length: ApiLog::PARAMS_TEXT_MAX_LENGTH),
-            $records[0][ApiLog::FIELD_PARAMS]['url'],
+            $records[0][ApiLog::FIELD_PARAMS][McpTokenLeak::PARAM_URL],
         );
         $leak = $this->findRevocationAlert($result->personalAccessToken->getMcpConnection())->getEvidence()['leak'];
         self::assertSame($expectedSource, $leak['source']);
@@ -213,7 +214,8 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
      */
     public static function storedSourceAndUrlDataProvider(): iterable
     {
-        $longUrl = 'https://paste.example.com/' . str_repeat('a', McpLeakedTokenReport::URL_MAX_LENGTH + 1 - 26);
+        $urlPrefix = 'https://paste.example.com/';
+        $longUrl = $urlPrefix . str_repeat('a', McpLeakedTokenReport::URL_MAX_LENGTH + 1 - strlen($urlPrefix));
 
         yield 'texts over the limits' => [
             'source' => str_repeat('s', McpLeakedTokenReport::SOURCE_MAX_LENGTH + 1),
@@ -239,8 +241,8 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
 
         $records = $this->getLeakRecords();
         self::assertCount(1, $records);
-        self::assertNull($records[0][ApiLog::FIELD_PARAMS]['source']);
-        self::assertNull($records[0][ApiLog::FIELD_PARAMS]['url']);
+        self::assertNull($records[0][ApiLog::FIELD_PARAMS][McpTokenLeak::PARAM_SOURCE]);
+        self::assertNull($records[0][ApiLog::FIELD_PARAMS][McpTokenLeak::PARAM_URL]);
         $leak = $this->findRevocationAlert($result->personalAccessToken->getMcpConnection())->getEvidence()['leak'];
         self::assertNull($leak['source']);
         self::assertNull($leak['url']);
@@ -297,8 +299,18 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $this->assertJsonBody(expectedStatus: Response::HTTP_OK, expectedBody: '[]', response: $response);
         self::assertSame(
             [
-                ['origin' => McpLeakedTokenOrigin::Github->value, 'source' => 'commit', 'url' => self::URL, 'tokenKind' => McpTokenKind::PersonalAccessToken->value],
-                ['origin' => McpLeakedTokenOrigin::Github->value, 'source' => 'issue', 'url' => self::URL, 'tokenKind' => McpTokenKind::AccessToken->value],
+                [
+                    McpTokenLeak::PARAM_ORIGIN => McpLeakedTokenOrigin::Github->value,
+                    McpTokenLeak::PARAM_SOURCE => 'commit',
+                    McpTokenLeak::PARAM_URL => self::URL,
+                    McpTokenLeak::PARAM_TOKEN_KIND => McpTokenKind::PersonalAccessToken->value,
+                ],
+                [
+                    McpTokenLeak::PARAM_ORIGIN => McpLeakedTokenOrigin::Github->value,
+                    McpTokenLeak::PARAM_SOURCE => 'issue',
+                    McpTokenLeak::PARAM_URL => self::URL,
+                    McpTokenLeak::PARAM_TOKEN_KIND => McpTokenKind::AccessToken->value,
+                ],
             ],
             array_map(static fn (array $record): mixed => $record[ApiLog::FIELD_PARAMS], $this->getLeakRecords()),
         );

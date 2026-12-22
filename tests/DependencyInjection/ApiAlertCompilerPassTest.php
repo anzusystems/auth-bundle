@@ -15,6 +15,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleConfig;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
+use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
@@ -71,9 +72,9 @@ final class ApiAlertCompilerPassTest extends TestCase
             ],
             'expectedMessage' => sprintf('have the same code "%s" in the channel "%s"', TestCallVolumeRule::CODE, self::MCP),
         ];
-        yield 'a code longer than 32 characters' => [
+        yield 'a code over the length limit' => [
             'rules' => [['class' => self::createRuleWithALongCode()::class, 'channels' => [self::MCP]]],
-            'expectedMessage' => 'is longer than 32 characters',
+            'expectedMessage' => sprintf('is longer than %d characters', AbstractApiAlert::RULE_MAX_LENGTH),
         ];
     }
 
@@ -88,6 +89,16 @@ final class ApiAlertCompilerPassTest extends TestCase
         $this->expectExceptionMessage('anzu_systems_common.api_log.usage_hourly_entity_class');
 
         new ApiAlertCompilerPass()->process($container);
+    }
+
+    public function testDisabledAlertsDoNotStopTheBuild(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register('rule', TestCallVolumeRule::class)->addTag(ApiAlertRuleProvider::RULE_TAG);
+
+        new ApiAlertCompilerPass()->process($container);
+
+        self::assertFalse($container->has(ApiAlertRuleProvider::class));
     }
 
     public function testValidRulesPass(): void
@@ -232,7 +243,7 @@ final class ApiAlertCompilerPassTest extends TestCase
         return new class() implements ApiAlertRevocationRuleInterface {
             public static function getCode(): string
             {
-                return 'TEST_CODE_LONGER_THAN_THE_COLUMN_';
+                return str_repeat('A', AbstractApiAlert::RULE_MAX_LENGTH + 1);
             }
 
             public function getDefinition(): ApiAlertRuleDefinition

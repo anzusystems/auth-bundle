@@ -82,5 +82,53 @@ final class ApiAlertComparisonTest extends TestCase
                 'threshold' => null,
             ],
         ];
+        yield 'observed texts' => [
+            'comparison' => ApiAlertComparison::createObserved(metric: TestApiAlertMetric::FailureIps, observed: ['192.0.2.1', null]),
+            'expected' => ['metric' => 'failureIps', 'observed' => ['192.0.2.1', null], 'baseline' => null, 'threshold' => null],
+        ];
+        yield 'observed numbers become texts' => [
+            'comparison' => ApiAlertComparison::createObserved(metric: TestApiAlertMetric::FailureIps, observed: [13_335, null]),
+            'expected' => ['metric' => 'failureIps', 'observed' => ['13335', null], 'baseline' => null, 'threshold' => null],
+        ];
+        yield 'observed values over the limit' => [
+            'comparison' => ApiAlertComparison::createObserved(
+                metric: TestApiAlertMetric::FailureIps,
+                observed: range(1, ApiAlertEvidence::COMPARISON_VALUES_LIMIT + 1),
+            ),
+            'expected' => [
+                'metric' => 'failureIps',
+                'observed' => ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+                'baseline' => null,
+                'threshold' => null,
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string|null> $confirmed
+     * @param list<string|null> $found
+     * @param list<string|null> $expected
+     */
+    #[DataProvider('mergeConfirmedDataProvider')]
+    public function testMergeConfirmed(array $confirmed, array $found, array $expected): void
+    {
+        $merged = ApiAlertComparison::createObserved(metric: TestApiAlertMetric::FailureIps, observed: $found)
+            ->mergeConfirmed(ApiAlertComparison::createObserved(metric: TestApiAlertMetric::FailureIps, observed: $confirmed));
+
+        self::assertSame($expected, $merged->observed);
+    }
+
+    /**
+     * @return iterable<string, array{confirmed: list<string|null>, found: list<string|null>, expected: list<string|null>}>
+     */
+    public static function mergeConfirmedDataProvider(): iterable
+    {
+        yield 'only confirmed values' => ['confirmed' => ['A', 'B'], 'found' => ['B'], 'expected' => ['A', 'B']];
+        yield 'new values before the confirmed ones' => ['confirmed' => ['A', 'B'], 'found' => ['A', 'C', null], 'expected' => ['C', null, 'A', 'B']];
+        yield 'confirmed values over the limit' => [
+            'confirmed' => ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+            'found' => ['A'],
+            'expected' => ['A', '1', '2', '3', '4', '5', '6', '7', '8', '9'],
+        ];
     }
 }

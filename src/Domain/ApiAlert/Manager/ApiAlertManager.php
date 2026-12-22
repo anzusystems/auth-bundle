@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Manager;
 
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
@@ -32,25 +31,25 @@ final class ApiAlertManager extends AbstractManager
         return $alert;
     }
 
+    /**
+     * @param array<string, mixed> $evidence
+     */
     public function updateFromFinding(
         AbstractApiAlert $alert,
         AbstractApiAlert $found,
+        array $evidence,
         bool $isNewerHour,
+        bool $isConfirmationLost,
         bool $flush = true,
     ): AbstractApiAlert {
         $this->trackModification($alert);
-        $evidence = $found->getEvidence();
-        if ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable) {
-            if ($this->hasNewListedValue(alert: $alert, found: $found) || $this->hasFullList($found)) {
-                $alert
-                    ->setOwnerConfirmedAt(null)
-                    ->setOwnerNotifiedAt(null)
-                ;
-            } else {
-                $evidence = $this->keepConfirmedLists(evidence: $evidence, confirmed: $alert->getEvidence());
-            }
+        if ($isConfirmationLost) {
+            $alert
+                ->setOwnerConfirmedAt(null)
+                ->setOwnerNotifiedAt(null)
+            ;
         }
-        if ($found->getSeverity()->getOrder() > $alert->getSeverity()->getOrder()) {
+        if ($found->getSeverity()->isHigherThan($alert->getSeverity())) {
             $alert->setSeverity($found->getSeverity());
         }
         if ($found->getLastSeenAt() > $alert->getLastSeenAt()) {
@@ -150,72 +149,5 @@ final class ApiAlertManager extends AbstractManager
     {
         $alert->setOwnerConfirmedAt(null);
         $this->entityManager->detach($alert);
-    }
-
-    public function hasNewListedValue(AbstractApiAlert $alert, AbstractApiAlert $found): bool
-    {
-        $storedValues = $this->collectListedValues($alert->getEvidence());
-
-        return array_any(
-            $this->collectListedValues($found->getEvidence()),
-            static fn (array $values, string $metric): bool => array_any(
-                $values,
-                static fn (?string $value): bool => false === in_array(needle: $value, haystack: $storedValues[$metric] ?? [], strict: true),
-            ),
-        );
-    }
-
-    /**
-     * The further values of a full list were cut, a new one may be among them.
-     */
-    private function hasFullList(AbstractApiAlert $found): bool
-    {
-        return array_any(
-            $this->collectListedValues($found->getEvidence()),
-            static fn (array $values): bool => count($values) >= ApiAlertEvidence::COMPARISON_VALUES_LIMIT,
-        );
-    }
-
-    /**
-     * The lists of a finding that keeps the confirmation hold only confirmed values, so the confirmed lists stay: a value
-     * the owner saw in an earlier hour keeps the confirmation when it comes back. The numbers come from the finding.
-     *
-     * @param array<string, mixed> $evidence
-     * @param array<string, mixed> $confirmed
-     *
-     * @return array<string, mixed>
-     */
-    private function keepConfirmedLists(array $evidence, array $confirmed): array
-    {
-        $isList = static fn (array $comparison): bool => is_array($comparison['observed']);
-        $confirmedLists = array_filter($confirmed['comparisons'] ?? [], $isList);
-        $confirmedMetrics = array_column(array: $confirmedLists, column_key: 'metric');
-        $evidence['comparisons'] = [
-            ...array_filter(
-                $evidence['comparisons'] ?? [],
-                static fn (array $comparison): bool => false === $isList($comparison)
-                    || false === in_array(needle: $comparison['metric'], haystack: $confirmedMetrics, strict: true),
-            ),
-            ...$confirmedLists,
-        ] |> array_values(...);
-
-        return $evidence;
-    }
-
-    /**
-     * @param array<string, mixed> $evidence
-     *
-     * @return array<string, list<string|null>> by metric, without the comparisons of numbers
-     */
-    private function collectListedValues(array $evidence): array
-    {
-        $values = [];
-        foreach ($evidence['comparisons'] ?? [] as $comparison) {
-            if (is_array($comparison['observed'])) {
-                $values[$comparison['metric']] = [...$values[$comparison['metric']] ?? [], ...$comparison['observed']];
-            }
-        }
-
-        return $values;
     }
 }

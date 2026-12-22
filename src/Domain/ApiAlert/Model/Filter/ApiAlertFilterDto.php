@@ -13,6 +13,7 @@ use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\CommonBundle\Serializer\Handler\Handlers\EnumArrayHandler;
 use AnzuSystems\SerializerBundle\Attributes\Serialize;
 use DateTimeImmutable;
+use Doctrine\Common\Collections\Order;
 use Symfony\Component\Validator\Constraints as Assert;
 
 final class ApiAlertFilterDto extends AbstractApiAlertFilterDto
@@ -61,5 +62,5 @@ final class ApiAlertFilterDto extends AbstractApiAlertFilterDto
      */
     #[Serialize(strategy: Serialize::KEYS_VALUES)]
     #[ApiAlertOrderValid]
-    public array $order = [ApiAlertOrder::Default->value => 'desc'];
+    public array $order = [ApiAlertOrder::Default->value => Order::Descending->value];
 }

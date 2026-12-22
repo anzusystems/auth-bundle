@@ -73,6 +73,31 @@ final readonly class ApiAlertComparison
     }
 
     /**
+     * The new values come first, so the limit cuts only the confirmed ones and the owner always sees what is new.
+     */
+    public function mergeConfirmed(self $confirmed): self
+    {
+        if (false === is_array($this->observed) || false === is_array($confirmed->observed)) {
+            return $this;
+        }
+        $confirmedValues = $confirmed->observed;
+        $newValues = array_filter(
+            $this->observed,
+            static fn (?string $value): bool => false === in_array(needle: $value, haystack: $confirmedValues, strict: true),
+        );
+        if (empty($newValues)) {
+            return $confirmed;
+        }
+
+        return new self(
+            metric: $this->metric,
+            observed: array_slice(array: [...array_values($newValues), ...$confirmedValues], offset: 0, length: ApiAlertEvidence::COMPARISON_VALUES_LIMIT),
+            baseline: $this->baseline,
+            threshold: $this->threshold,
+        );
+    }
+
+    /**
      * Numbers such as networks become texts: a list of a comparison holds only texts and null. Each list keeps its first
      * ApiAlertEvidence::COMPARISON_VALUES_LIMIT values, because a client picks its User-Agents itself and could fill the evidence.
      *

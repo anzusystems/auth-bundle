@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertOrder;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\AbstractApiAlertFilterDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertFilterDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Filter\ApiAlertMyFilterDto;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
@@ -17,6 +18,7 @@ use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\SerializerBundle\Exception\DeserializationException;
 use DateTimeImmutable;
+use Doctrine\Common\Collections\Order;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
@@ -42,7 +44,7 @@ final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
         self::assertNull($filter->lastSeenAtTo);
         self::assertSame(ApiAlertFilterDto::LIMIT_DEFAULT, $filter->limit);
         self::assertSame(0, $filter->offset);
-        self::assertSame([ApiAlertOrder::LastSeenAt->value => 'desc'], $filter->order);
+        self::assertSame([ApiAlertOrder::LastSeenAt->value => Order::Descending->value], $filter->order);
         self::assertCount(0, $this->getValidator()->validate($filter));
     }
 
@@ -196,8 +198,8 @@ final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
     {
         yield 'lowest limit' => ['query' => ['limit' => (string) ApiAlertFilterDto::LIMIT_MIN], 'expectedViolations' => []];
         yield 'highest limit' => ['query' => ['limit' => (string) ApiAlertFilterDto::LIMIT_MAX], 'expectedViolations' => []];
-        yield 'limit 0' => ['query' => ['limit' => '0'], 'expectedViolations' => ['limit' => ValidationException::ERROR_FIELD_INVALID]];
-        yield 'limit 101' => ['query' => ['limit' => '101'], 'expectedViolations' => ['limit' => ValidationException::ERROR_FIELD_INVALID]];
+        yield 'limit under the lowest' => ['query' => ['limit' => (string) (ApiAlertFilterDto::LIMIT_MIN - 1)], 'expectedViolations' => ['limit' => ValidationException::ERROR_FIELD_INVALID]];
+        yield 'limit over the highest' => ['query' => ['limit' => (string) (ApiAlertFilterDto::LIMIT_MAX + 1)], 'expectedViolations' => ['limit' => ValidationException::ERROR_FIELD_INVALID]];
         yield 'offset 0' => ['query' => ['offset' => '0'], 'expectedViolations' => []];
         yield 'negative offset' => ['query' => ['offset' => '-1'], 'expectedViolations' => ['offset' => ValidationException::ERROR_FIELD_RANGE_MIN]];
         yield 'every order field' => [

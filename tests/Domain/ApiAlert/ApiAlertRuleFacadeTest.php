@@ -27,6 +27,7 @@ use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
@@ -43,7 +44,6 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
 
     private const string UNKNOWN_CODE = 'TEST_UNKNOWN';
     private const string SETTING_TABLE = 'api_alert_rule_setting';
-    private const string DATETIME_FORMAT = 'Y-m-d H:i:s';
     private const string LOCKING_OLD = 'old';
     private const string LOCKING_CHANGED_MEANWHILE = 'changedMeanwhile';
     private const string LOCKING_NULL = 'null';
@@ -302,7 +302,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
         if (StringHelper::isSame($locking, self::LOCKING_CHANGED_MEANWHILE)) {
             $this->getDbalConnection()->update(
                 table: self::SETTING_TABLE,
-                data: ['locking_version' => (int) $lockingVersion + 1],
+                data: [McpOAuthTestConfiguration::ALERT_RULE_SETTING_COLUMN_LOCKING_VERSION => (int) $lockingVersion + 1],
                 criteria: ['id' => $setting?->getId()],
             );
         }
@@ -346,7 +346,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
                         'params' => '[]',
                         'owner_notify' => 0,
                         'auto_disconnect' => 0,
-                        'locking_version' => 1,
+                        McpOAuthTestConfiguration::ALERT_RULE_SETTING_COLUMN_LOCKING_VERSION => 1,
                         'created_at' => $now,
                         'modified_at' => $now,
                         'created_by_id' => AnzuApp::getUserIdConsole(),

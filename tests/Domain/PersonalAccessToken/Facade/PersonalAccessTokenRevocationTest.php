@@ -70,7 +70,7 @@ final class PersonalAccessTokenRevocationTest extends AbstractKernelTestCase
     public function testTokenRevokedMeanwhileIsNotRecordedAgain(): void
     {
         $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;
-        $revokedMeanwhileAt = new DateTimeImmutable(McpOAuthTestConfiguration::REVOKED_MEANWHILE_AT);
+        $revokedMeanwhileAt = new DateTimeImmutable(McpOAuthTestConfiguration::CHANGED_MEANWHILE_AT);
         $this->getEntityManager()->getConnection()->update(
             table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
             data: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => $revokedMeanwhileAt],

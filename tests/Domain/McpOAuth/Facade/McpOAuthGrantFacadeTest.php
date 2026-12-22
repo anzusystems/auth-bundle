@@ -97,7 +97,7 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
     public function testGrantRevokedMeanwhileIsNotRecordedAgain(): void
     {
         $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
-        $revokedMeanwhileAt = new DateTimeImmutable(McpOAuthTestConfiguration::REVOKED_MEANWHILE_AT);
+        $revokedMeanwhileAt = new DateTimeImmutable(McpOAuthTestConfiguration::CHANGED_MEANWHILE_AT);
         $this->getDbalConnection()->update(
             table: McpOAuthTestConfiguration::GRANT_TABLE,
             data: [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => $revokedMeanwhileAt],

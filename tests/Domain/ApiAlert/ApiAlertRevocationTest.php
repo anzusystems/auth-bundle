@@ -118,8 +118,8 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         self::assertNull($evidence['hour']);
         self::assertSame(self::HISTORY_DAYS, $evidence['historyDays']);
         self::assertEquals(
-            [['metric' => $expectedRule, 'observed' => 1, 'baseline' => null, 'threshold' => 1]],
-            $evidence['comparisons'],
+            [['metric' => $expectedRule, self::EVIDENCE_OBSERVED => 1, 'baseline' => null, 'threshold' => 1]],
+            $evidence[self::EVIDENCE_COMPARISONS],
         );
         self::assertSame([$alerts[0]->getId()], $this->getAlertNotifier()->escalatedAlertIds);
         $this->assertWarningLoggedOnce(ApiAlertNotificationFacade::LOG_MESSAGE_ESCALATED, [
@@ -168,7 +168,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         self::assertNull($finding->severity);
         self::assertNull($finding->windowHour);
         self::assertSame(
-            [['metric' => TestLeakRevocationRule::CODE, 'observed' => 1, 'baseline' => null, 'threshold' => 1]],
+            [['metric' => TestLeakRevocationRule::CODE, self::EVIDENCE_OBSERVED => 1, 'baseline' => null, 'threshold' => 1]],
             array_map(get_object_vars(...), $finding->comparisons),
         );
     }

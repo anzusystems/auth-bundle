@@ -133,9 +133,9 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
                     ...$this->createLogContext(code: $detected->rule::getCode(), connection: $detected->connection->connection),
                     'exception' => $exception,
                 ]);
-                if (false === $this->alertManager->getEntityManager()->isOpen()) {
-                    return false;
-                }
+            }
+            if (false === $this->alertManager->getEntityManager()->isOpen()) {
+                return false;
             }
         }
 

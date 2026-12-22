@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertDetectionFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOwnerConfirmDto;
@@ -66,9 +67,8 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     use LogAssertionsTrait;
 
     private const string DETECTED_NAME = 'Detected name';
-    private const string KNOWN_COUNTRY = 'SK';
+    private const string KNOWN_COUNTRY = self::COUNTRY;
     private const string NEW_COUNTRY = 'CZ';
-    private const string OTHER_COUNTRY = 'DE';
     private const string SEEN_IP = '192.0.2.1';
     private const string OTHER_IP = '198.51.100.1';
     private const string THIRD_IP = '203.0.113.1';
@@ -118,8 +118,8 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame(self::HISTORY_DAYS, $evidence['historyDays']);
         self::assertSame(ApiAlertConnectionType::Local->value, $evidence['connectionType']);
         self::assertEquals(
-            [['metric' => TestApiAlertMetric::CallsPerHour->value, 'observed' => self::FINDING_CALLS, 'baseline' => null, 'threshold' => TestCallVolumeParam::MIN_CALLS]],
-            $evidence['comparisons'],
+            [['metric' => TestApiAlertMetric::CallsPerHour->value, self::EVIDENCE_OBSERVED => self::FINDING_CALLS, 'baseline' => null, 'threshold' => TestCallVolumeParam::MIN_CALLS]],
+            $evidence[self::EVIDENCE_COMPARISONS],
         );
         self::assertSame(
             [TestCallVolumeParam::MinCalls->value => TestCallVolumeParam::MIN_CALLS, TestCallVolumeParam::HighFromCalls->value => TestCallVolumeParam::HIGH_FROM_CALLS],
@@ -511,6 +511,24 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame([], $this->findAlerts($nextConnection));
     }
 
+    public function testFailedWriteOfTheAutoDisconnectStopsTheChannel(): void
+    {
+        $connection = $this->createConnection();
+        $nextConnection = $this->createConnection();
+        $this->createAlert(connection: $connection, lastSeenAt: $this->createWindowHour());
+        $this->createRuleSetting(autoDisconnect: true);
+        self::getContainer()->get(FailingFlushListener::class)->arm();
+
+        $this->detectBothConnections($connection, $nextConnection);
+
+        self::getContainer()->get(ManagerRegistry::class)->resetManager();
+        $this->assertLoggedMessageCount(expectedCount: 1, level: Level::Warning, message: ApiAlertDetectionFacade::LOG_MESSAGE_AUTO_DISCONNECT_FAILED);
+        $this->assertLoggedMessageCount(expectedCount: 0, level: Level::Error, message: ApiAlertDetectionFacade::LOG_MESSAGE_FINDING_FAILED);
+        self::assertSame(ApiAlertStatus::Open, $this->findAlert($connection)->getStatus());
+        self::assertNull($this->getStoredToken($connection->id)->getRevokedAt());
+        self::assertSame([], $this->findAlerts($nextConnection));
+    }
+
     public function testConnectionRevokedDuringTheRunGetsNoAlert(): void
     {
         $connection = $this->createConnection();
@@ -652,7 +670,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             'expectedState' => ApiAlertState::Ok,
         ];
         yield 'confirmed by the owner' => [
-            'columns' => [McpOAuthTestConfiguration::ALERT_COLUMN_OWNER_CONFIRMED_AT => McpOAuthTestConfiguration::REVOKED_MEANWHILE_AT],
+            'columns' => [McpOAuthTestConfiguration::ALERT_COLUMN_OWNER_CONFIRMED_AT => McpOAuthTestConfiguration::CHANGED_MEANWHILE_AT],
             'expectedState' => ApiAlertState::OwnerConfirmed,
         ];
     }
@@ -879,8 +897,8 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $alert = $this->findAlert($connection);
         self::assertSame(ApiAlertState::OwnerConfirmed, $alert->getState());
         self::assertSame(3, $alert->getOccurrences());
-        self::assertSame(self::FINDING_CALLS + 5, $alert->getEvidence()['comparisons'][0]['observed']);
-        self::assertSame([self::NEW_COUNTRY], $alert->getEvidence()['comparisons'][1]['observed']);
+        self::assertSame(self::FINDING_CALLS + 5, $alert->getEvidence()[self::EVIDENCE_COMPARISONS][0][self::EVIDENCE_OBSERVED]);
+        self::assertSame([self::NEW_COUNTRY], $alert->getEvidence()[self::EVIDENCE_COMPARISONS][1][self::EVIDENCE_OBSERVED]);
         $this->assertOwnerValues(
             alert: $alert,
             metric: TestApiAlertMetric::NewCountries,
@@ -902,7 +920,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+1 hour'), invalidSecretIps: [self::SEEN_IP, self::THIRD_IP]);
         $alert = $this->findAlert($connection);
         self::assertSame(ApiAlertState::Open, $alert->getState());
-        self::assertSame([self::SEEN_IP, self::THIRD_IP], $alert->getEvidence()['comparisons'][1]['observed']);
+        self::assertSame([self::SEEN_IP, self::THIRD_IP], $alert->getEvidence()[self::EVIDENCE_COMPARISONS][1][self::EVIDENCE_OBSERVED]);
         $this->assertOwnerValues(
             alert: $alert,
             metric: TestApiAlertMetric::InvalidSecretIps,
@@ -928,15 +946,15 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $this->confirmAlert($this->findAlert($connection));
         $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+1 hour'), invalidSecretIps: [self::SEEN_IP, self::OTHER_IP]);
 
-        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+2 hours'), invalidSecretIps: [self::SEEN_IP]);
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+2 hours'), invalidSecretIps: [self::SEEN_IP, self::THIRD_IP]);
 
         $alert = $this->findAlert($connection);
         self::assertSame(ApiAlertState::Open, $alert->getState());
-        self::assertSame([self::SEEN_IP], $alert->getEvidence()['comparisons'][1]['observed']);
+        self::assertSame([self::SEEN_IP, self::THIRD_IP], $alert->getEvidence()[self::EVIDENCE_COMPARISONS][1][self::EVIDENCE_OBSERVED]);
         $this->assertOwnerValues(
             alert: $alert,
             metric: TestApiAlertMetric::InvalidSecretIps,
-            expectedPending: [self::OTHER_IP],
+            expectedPending: [self::THIRD_IP, self::OTHER_IP],
             expectedConfirmed: [self::SEEN_IP],
         );
         $this->confirmAlert($alert);
@@ -950,8 +968,34 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             alert: $alert,
             metric: TestApiAlertMetric::InvalidSecretIps,
             expectedPending: [],
-            expectedConfirmed: [self::OTHER_IP, self::SEEN_IP],
+            expectedConfirmed: [self::SEEN_IP, self::THIRD_IP, self::OTHER_IP],
         );
+        self::assertCount($warnings, $this->getAlertNotifier()->ownerWarningAlertIds);
+    }
+
+    public function testFullPendingListDoesNotCutTheConfirmedValueOfTheLastFinding(): void
+    {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $this->createRuleSetting(ownerNotify: true);
+        self::getContainer()->get(TestCallVolumeRule::class)->observeInvalidSecretIps();
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour, invalidSecretIps: [self::SEEN_IP]);
+        $this->confirmAlert($this->findAlert($connection));
+        $pendingIps = array_map(static fn (int $index): string => sprintf('198.51.100.%d', $index), range(1, ApiAlertEvidence::LISTED_VALUES_LIMIT));
+        foreach (array_chunk($pendingIps, ApiAlertEvidence::COMPARISON_VALUES_LIMIT) as $ips) {
+            $hour = $hour->modify('+1 hour');
+            $this->detectInvalidSecretIps(connection: $connection, hour: $hour, invalidSecretIps: $ips);
+        }
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+1 hour'), invalidSecretIps: [self::SEEN_IP]);
+        $alert = $this->findAlert($connection);
+        $pendingValues = array_first($alert->getEvidence()[self::EVIDENCE_PENDING_VALUES]);
+        self::assertCount(ApiAlertEvidence::LISTED_VALUES_LIMIT, $pendingValues['values'] ?? []);
+        $this->confirmAlert($alert);
+        $warnings = count($this->getAlertNotifier()->ownerWarningAlertIds);
+
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+2 hours'), invalidSecretIps: [self::SEEN_IP]);
+
+        self::assertSame(ApiAlertState::OwnerConfirmed, $this->findAlert($connection)->getState());
         self::assertCount($warnings, $this->getAlertNotifier()->ownerWarningAlertIds);
     }
 
@@ -996,8 +1040,8 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
 
         $alert = $this->findAlert($connection);
         self::assertSame(ApiAlertState::Open, $alert->getState());
-        $comparison = $alert->getEvidence()['comparisons'][0];
-        self::assertSame([self::OTHER_COUNTRY], $comparison['observed']);
+        $comparison = $alert->getEvidence()[self::EVIDENCE_COMPARISONS][0];
+        self::assertSame([self::OTHER_COUNTRY], $comparison[self::EVIDENCE_OBSERVED]);
         self::assertEqualsCanonicalizing([self::KNOWN_COUNTRY, self::NEW_COUNTRY], $comparison['baseline']);
         $this->assertOwnerValues(
             alert: $alert,
@@ -1035,7 +1079,12 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::getContainer()->get(TestCallVolumeRule::class)->observeCountries();
         $this->detect($this->createGroup(connection: $connection, hour: $hour, countries: $this->createValueCounts([self::NEW_COUNTRY])));
         $alert = $this->findAlert($connection);
-        $this->changeAlertOnEvaluate($alert, [McpOAuthTestConfiguration::ALERT_COLUMN_OWNER_CONFIRMED_AT => AnzuApp::date()->format(self::DATETIME_FORMAT)]);
+        $alertFactory = self::getContainer()->get(ApiAlertFactory::class);
+        $confirmedEvidence = $alertFactory->createEvidenceFromAlert($alert)->withPendingValuesConfirmed();
+        $this->changeAlertOnEvaluate($alert, [
+            McpOAuthTestConfiguration::ALERT_COLUMN_OWNER_CONFIRMED_AT => AnzuApp::date()->format(self::DATETIME_FORMAT),
+            McpOAuthTestConfiguration::ALERT_COLUMN_EVIDENCE => json_encode($alertFactory->createEvidenceData($confirmedEvidence), JSON_THROW_ON_ERROR),
+        ]);
 
         $this->detect($this->createGroup(
             connection: $connection,
@@ -1043,7 +1092,14 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             countries: $this->createValueCounts([self::OTHER_COUNTRY]),
         ));
 
-        self::assertSame(ApiAlertState::Open, $this->findAlert($connection)->getState());
+        $reopened = $this->findAlert($connection);
+        self::assertSame(ApiAlertState::Open, $reopened->getState());
+        $this->assertOwnerValues(
+            alert: $reopened,
+            metric: TestApiAlertMetric::NewCountries,
+            expectedPending: [self::OTHER_COUNTRY],
+            expectedConfirmed: [self::NEW_COUNTRY],
+        );
         self::assertSame([$alert->getId(), $alert->getId()], $this->getAlertNotifier()->ownerWarningAlertIds);
         $this->assertLoggedMessageCount(expectedCount: 0, level: Level::Error, message: ApiAlertDetectionFacade::LOG_MESSAGE_FINDING_FAILED);
     }
@@ -1237,18 +1293,6 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     }
 
     /**
-     * @param array<string, string> $columns
-     */
-    private function changeStoredAlert(AbstractApiAlert $alert, array $columns): void
-    {
-        $this->getDbalConnection()->update(
-            table: McpOAuthTestConfiguration::ALERT_TABLE,
-            data: [...$columns, McpOAuthTestConfiguration::ALERT_COLUMN_LOCKING_VERSION => $alert->getLockingVersion() + 1],
-            criteria: ['id' => $alert->getId()],
-        );
-    }
-
-    /**
      * The engine checks the state of the alert by a refresh, so the change comes right after that check.
      *
      * @param array<string, string> $columns
@@ -1354,8 +1398,8 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     {
         $evidence = $alert->getEvidence();
 
-        self::assertSame($this->createListedValuesData($metric, $expectedPending), $evidence['pendingValues']);
-        self::assertSame($this->createListedValuesData($metric, $expectedConfirmed), $evidence['confirmedValues']);
+        self::assertSame($this->createListedValuesData($metric, $expectedPending), $evidence[self::EVIDENCE_PENDING_VALUES]);
+        self::assertSame($this->createListedValuesData($metric, $expectedConfirmed), $evidence[self::EVIDENCE_CONFIRMED_VALUES]);
     }
 
     /**

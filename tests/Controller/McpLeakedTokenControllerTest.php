@@ -645,7 +645,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         $item = $pool->getItem(GithubSecretScanningKeyResolver::CACHE_KEY);
         $record = $this->getSerializer()->deserialize((string) $item->get(), GithubSecretScanningKeysRecordDto::class);
         $pool->save($item->set($this->getSerializer()->serialize(new GithubSecretScanningKeysRecordDto(
-            fetchedAt: $record->fetchedAt->modify(self::ROTATED_LONG_AGO),
+            fetchedAt: $record->fetchedAt->modify(sprintf('-%d seconds', GithubSecretScanningKeyResolver::REFETCH_INTERVAL_SECONDS + 1)),
             publicKeys: $record->publicKeys,
             fetchFailed: $record->fetchFailed,
         ))));

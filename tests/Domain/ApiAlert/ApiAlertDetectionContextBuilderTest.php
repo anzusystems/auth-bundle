@@ -41,8 +41,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     private const string IP_FORMAT = '192.0.2.%d';
     private const string USER_AGENT = 'Claude-User/1.0';
     private const string USER_AGENT_FAMILY = 'claude-user';
-    private const string COUNTRY = 'SK';
-    private const string OTHER_COUNTRY = 'CZ';
+    private const string THIRD_COUNTRY = 'HU';
 
     public function testWindowHours(): void
     {
@@ -62,7 +61,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
                 credentialName: 'Older name',
                 countries: [
                     new ApiLogValueCount(value: self::COUNTRY, count: 2),
-                    new ApiLogValueCount(value: 'HU', count: 3),
+                    new ApiLogValueCount(value: self::THIRD_COUNTRY, count: 3),
                     new ApiLogValueCount(value: null, count: 1),
                 ],
                 asns: [new ApiLogValueCount(value: self::BATCH_ASN, count: 2), new ApiLogValueCount(value: self::ASN_B, count: 4)],
@@ -104,8 +103,8 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertSame(1, $windowHour->denied);
         self::assertSame(2, $windowHour->limited);
         self::assertSame([McpTokenFailureReason::InvalidSecret->value => 3, McpTokenFailureReason::Revoked->value => 1], $windowHour->failureReasons);
-        self::assertSame([self::OTHER_COUNTRY, 'HU', self::COUNTRY, null], $windowHour->countries);
-        self::assertSame([13_335, 15_169, null], $windowHour->asns);
+        self::assertSame([self::OTHER_COUNTRY, self::THIRD_COUNTRY, self::COUNTRY, null], $windowHour->countries);
+        self::assertSame([(int) self::BATCH_ASN, (int) self::ASN_B, null], $windowHour->asns);
         self::assertSame([self::USER_AGENT_FAMILY, UserAgentFamilyResolver::FAMILY_BROWSER], $windowHour->userAgentFamilies);
         self::assertSame(
             array_map(static fn (int $index): string => sprintf(self::IP_FORMAT, $index), range(1, 12)),
@@ -158,7 +157,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             $activity->historyHours,
         );
         self::assertEqualsCanonicalizing([self::COUNTRY, self::OTHER_COUNTRY], $activity->knownCountries);
-        self::assertSame([13_335], $activity->knownAsns);
+        self::assertSame([(int) self::BATCH_ASN], $activity->knownAsns);
         self::assertSame([self::USER_AGENT_FAMILY], $activity->knownUserAgentFamilies);
     }
 

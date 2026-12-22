@@ -849,7 +849,8 @@ countries and networks, 5 user agent families and 5 context ids of the hour, the
 finding in the same hour (`relatedRules`) and, for a leak, the leak. Two more fields keep the values of the lists in the
 comparisons across the findings, as `ApiAlertListedValues` with `metric` and `values`: `pendingValues` the owner has not
 confirmed yet, and `confirmedValues`. Both are empty lists when there is nothing to keep, and each holds at most
-`ApiAlertEvidence::LISTED_VALUES_LIMIT` (50) values per metric, the newest first.
+`ApiAlertEvidence::LISTED_VALUES_LIMIT` (50) values per metric. The newest pending values go first; the confirmation puts
+the values of the last finding first, then the other pending ones and the ones confirmed before.
 
 ### Lifecycle
 
@@ -864,8 +865,9 @@ confirmed yet, and `confirmedValues`. Both are empty lists when there is nothing
   confirmation and the notification of the owner: the alert is `open` again and, when the rule has `ownerNotify`, the
   owner is warned again. Without `ownerNotify` the owner no longer sees the alert. A value confirmed in an earlier hour
   does not clear the confirmation when it comes back. A comparison of numbers has no such values and keeps the
-  confirmation. A list of a comparison keeps only its first 10 values, so a full list of a newer hour or of a higher
-  severity always clears the confirmation, because a cut value may be a new one.
+  confirmation. A list of a comparison keeps only its first 10 values, and a cut value may be a new one, so a finding with
+  a full list clears the confirmation whenever it rewrites the evidence: in a newer hour, with a higher severity, and also
+  in the same hour with a value the last finding did not have, even a confirmed one.
 * A revoked or expired connection is skipped. A rule resolved as `ok` for a connection is muted for it for
   `AbstractApiAlert::MUTE_DAYS` (30) days.
 * With `autoDisconnect` the engine revokes the connection (`autoRevoked`) and resolves the alert as
@@ -948,4 +950,6 @@ The list of the owner keeps its own order and limit.
 
 ### Deleting a user
 
-The alerts of a user block the delete of the user: their foreign keys have no `ON DELETE` rule.
+The alerts of a user block the delete of the user, and so do the alerts the user resolved, created or last changed
+(`resolvedBy`, `createdBy`, `modifiedBy`) and the rule settings the user created or last changed: these foreign keys have
+no `ON DELETE` rule.

@@ -13,11 +13,16 @@ use AnzuSystems\SerializerBundle\OpenApi\SerializerModelDescriber;
 
 /**
  * The column holds the serializer output of ApiAlertEvidence, so it goes out as stored and is described as that class.
- * Only the empty object of a rule without parameters is an empty array after the read from the database.
+ * Two things differ: the empty object of a rule without parameters is an empty array after the read from the database, and
+ * an alert stored before the lists of the owner existed does not have them.
  */
 final class ApiAlertEvidenceHandler extends AbstractHandler
 {
     private const string FIELD_PARAMS = 'params';
+    private const array MISSING_LISTS = [
+        'pendingValues' => [],
+        'confirmedValues' => [],
+    ];
 
     /**
      * @return array<array-key, mixed>
@@ -29,7 +34,7 @@ final class ApiAlertEvidenceHandler extends AbstractHandler
             $evidence[self::FIELD_PARAMS] = (object) [];
         }
 
-        return $evidence;
+        return $evidence + self::MISSING_LISTS;
     }
 
     /**

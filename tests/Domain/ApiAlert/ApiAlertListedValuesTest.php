@@ -12,6 +12,9 @@ use PHPUnit\Framework\TestCase;
 
 final class ApiAlertListedValuesTest extends TestCase
 {
+    private const string COUNTRY = 'SK';
+    private const string OTHER_COUNTRY = 'DE';
+
     /**
      * @param list<ApiAlertListedValues> $lists
      * @param list<ApiAlertListedValues> $excluded
@@ -30,20 +33,20 @@ final class ApiAlertListedValuesTest extends TestCase
     {
         yield 'no lists' => [
             'lists' => [],
-            'excluded' => [self::createCountries(['SK'])],
+            'excluded' => [self::createCountries([self::COUNTRY])],
             'expected' => [],
         ];
         yield 'duplicates and null' => [
-            'lists' => [self::createCountries(['HU', null]), self::createCountries([null, 'SK', 'HU'])],
+            'lists' => [self::createCountries([self::OTHER_COUNTRY, null]), self::createCountries([null, self::COUNTRY, self::OTHER_COUNTRY])],
             'excluded' => [],
-            'expected' => [self::createCountries(['HU', null, 'SK'])],
+            'expected' => [self::createCountries([self::OTHER_COUNTRY, null, self::COUNTRY])],
         ];
         yield 'excluded values' => [
-            'lists' => [self::createCountries(['HU', null, 'SK'])],
-            'excluded' => [self::createCountries(['SK']), self::createCountries([null])],
-            'expected' => [self::createCountries(['HU'])],
+            'lists' => [self::createCountries([self::OTHER_COUNTRY, null, self::COUNTRY])],
+            'excluded' => [self::createCountries([self::COUNTRY]), self::createCountries([null])],
+            'expected' => [self::createCountries([self::OTHER_COUNTRY])],
         ];
-        yield 'metric with every value excluded' => ['lists' => [self::createCountries(['SK'])], 'excluded' => [self::createCountries(['SK'])], 'expected' => []];
+        yield 'metric with every value excluded' => ['lists' => [self::createCountries([self::COUNTRY])], 'excluded' => [self::createCountries([self::COUNTRY])], 'expected' => []];
         yield 'same value of two metrics' => [
             'lists' => [self::createCountries(['1']), self::createIps(['1'])],
             'excluded' => [self::createIps(['1'])],

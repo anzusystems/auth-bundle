@@ -105,7 +105,7 @@ final class ApiAlertOpenApiDescriptionTest extends AbstractKernelTestCase
         ];
         yield 'threshold of a comparison' => [
             'className' => ApiAlert::class,
-            'path' => ['evidence', 'comparisons', 'threshold'],
+            'path' => ['evidence', self::EVIDENCE_COMPARISONS, 'threshold'],
             'expectedType' => 'number',
             'expectedNullable' => true,
         ];
@@ -117,13 +117,13 @@ final class ApiAlertOpenApiDescriptionTest extends AbstractKernelTestCase
         ];
         yield 'pending values' => [
             'className' => ApiAlert::class,
-            'path' => ['evidence', 'pendingValues'],
+            'path' => ['evidence', self::EVIDENCE_PENDING_VALUES],
             'expectedType' => TypeIdentifier::ARRAY->value,
             'expectedNullable' => false,
         ];
         yield 'values of a metric in the confirmed values' => [
             'className' => ApiAlert::class,
-            'path' => ['evidence', 'confirmedValues', 'values'],
+            'path' => ['evidence', self::EVIDENCE_CONFIRMED_VALUES, 'values'],
             'expectedType' => TypeIdentifier::ARRAY->value,
             'expectedNullable' => false,
         ];
@@ -164,8 +164,8 @@ final class ApiAlertOpenApiDescriptionTest extends AbstractKernelTestCase
      */
     public static function comparisonValueDataProvider(): iterable
     {
-        yield 'observed' => ['path' => ['evidence', 'comparisons', 'observed']];
-        yield 'baseline' => ['path' => ['evidence', 'comparisons', 'baseline']];
+        yield 'observed' => ['path' => ['evidence', self::EVIDENCE_COMPARISONS, self::EVIDENCE_OBSERVED]];
+        yield 'baseline' => ['path' => ['evidence', self::EVIDENCE_COMPARISONS, 'baseline']];
     }
 
     /**

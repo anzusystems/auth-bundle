@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOpenCounts;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertOrder;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
@@ -39,9 +40,10 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     private const string ALERT_SECOND = 'second';
     private const string ALERT_THIRD = 'third';
     private const string ALERT_FOURTH = 'fourth';
+    private const string OPEN_STATES = ApiAlertState::Open->value . ',' . ApiAlertState::OwnerConfirmed->value;
     private const array ORDER_BY_ID = [
         'order' => [
-            'id' => 'asc',
+            ApiAlertOrder::Id->value => 'asc',
         ],
     ];
 
@@ -73,11 +75,11 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'open alerts' => [
-            'query' => ['states' => 'open,ownerConfirmed', ...self::ORDER_BY_ID],
+            'query' => ['states' => self::OPEN_STATES, ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_FIRST, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'severities' => [
-            'query' => ['severities' => 'high,low', ...self::ORDER_BY_ID],
+            'query' => ['severities' => implode(',', [ApiAlertSeverity::High->value, ApiAlertSeverity::Low->value]), ...self::ORDER_BY_ID],
             'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'rule' => [
@@ -121,23 +123,23 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'severity, high first' => [
-            'query' => ['order' => ['severity' => 'desc', 'id' => 'asc']],
+            'query' => ['order' => [ApiAlertOrder::Severity->value => 'desc', ApiAlertOrder::Id->value => 'asc']],
             'expectedAlerts' => [self::ALERT_THIRD, self::ALERT_FOURTH, self::ALERT_FIRST, self::ALERT_SECOND],
         ];
         yield 'severity only, the same severity with the newest id first' => [
-            'query' => ['order' => ['severity' => 'desc']],
+            'query' => ['order' => [ApiAlertOrder::Severity->value => 'desc']],
             'expectedAlerts' => [self::ALERT_FOURTH, self::ALERT_THIRD, self::ALERT_FIRST, self::ALERT_SECOND],
         ];
         yield 'severity, low first in upper case' => [
-            'query' => ['order' => ['severity' => 'ASC', 'id' => 'ASC']],
+            'query' => ['order' => [ApiAlertOrder::Severity->value => 'ASC', ApiAlertOrder::Id->value => 'ASC']],
             'expectedAlerts' => [self::ALERT_SECOND, self::ALERT_FIRST, self::ALERT_THIRD, self::ALERT_FOURTH],
         ];
         yield 'last seen, oldest first' => [
-            'query' => ['order' => ['lastSeenAt' => 'asc']],
+            'query' => ['order' => [ApiAlertOrder::LastSeenAt->value => 'asc']],
             'expectedAlerts' => [self::ALERT_FOURTH, self::ALERT_THIRD, self::ALERT_SECOND, self::ALERT_FIRST],
         ];
         yield 'id descending' => [
-            'query' => ['order' => ['id' => 'desc']],
+            'query' => ['order' => [ApiAlertOrder::Id->value => 'desc']],
             'expectedAlerts' => [self::ALERT_FOURTH, self::ALERT_THIRD, self::ALERT_SECOND, self::ALERT_FIRST],
         ];
     }
@@ -178,7 +180,7 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
     public static function invalidOrderDataProvider(): iterable
     {
         yield 'unknown field' => ['order' => ['note' => 'asc']];
-        yield 'unknown direction' => ['order' => ['id' => 'sideways']];
+        yield 'unknown direction' => ['order' => [ApiAlertOrder::Id->value => 'sideways']];
     }
 
     public function testFindAllVisibleToOwner(): void
@@ -255,15 +257,15 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
             ];
         }
         yield 'open and confirmed by the owner' => [
-            'query' => ['states' => 'open,ownerConfirmed', ...self::ORDER_BY_ID],
+            'query' => ['states' => self::OPEN_STATES, ...self::ORDER_BY_ID],
             'expectedStates' => [ApiAlertState::Open, ApiAlertState::OwnerConfirmed],
         ];
         yield 'disconnected by anyone' => [
-            'query' => ['states' => 'autoDisconnected,disconnected', ...self::ORDER_BY_ID],
+            'query' => ['states' => implode(',', [ApiAlertState::AutoDisconnected->value, ApiAlertState::Disconnected->value]), ...self::ORDER_BY_ID],
             'expectedStates' => [ApiAlertState::Disconnected, ApiAlertState::AutoDisconnected],
         ];
         yield 'open and resolved' => [
-            'query' => ['states' => 'ok,open', ...self::ORDER_BY_ID],
+            'query' => ['states' => implode(',', [ApiAlertState::Ok->value, ApiAlertState::Open->value]), ...self::ORDER_BY_ID],
             'expectedStates' => [ApiAlertState::Open, ApiAlertState::Ok],
         ];
     }

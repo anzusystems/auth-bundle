@@ -12,6 +12,9 @@ use PHPUnit\Framework\TestCase;
 
 final class ApiAlertComparisonTest extends TestCase
 {
+    private const string COUNTRY = 'SK';
+    private const string OTHER_COUNTRY = 'DE';
+
     /**
      * @param array{metric: string, observed: mixed, baseline: mixed, threshold: int|float|null} $expected
      */
@@ -26,6 +29,8 @@ final class ApiAlertComparisonTest extends TestCase
      */
     public static function namedConstructorDataProvider(): iterable
     {
+        $keptValues = array_map(strval(...), range(1, ApiAlertEvidence::COMPARISON_VALUES_LIMIT));
+
         yield 'threshold without a baseline' => [
             'comparison' => ApiAlertComparison::createThreshold(metric: TestApiAlertMetric::CallsPerHour, observed: 12, threshold: 10),
             'expected' => [
@@ -45,8 +50,8 @@ final class ApiAlertComparisonTest extends TestCase
             ],
         ];
         yield 'threshold of a list' => [
-            'comparison' => ApiAlertComparison::createThreshold(metric: TestApiAlertMetric::NewCountries, observed: ['SK', null], threshold: 2),
-            'expected' => ['metric' => TestApiAlertMetric::NewCountries->value, 'observed' => ['SK', null], 'baseline' => null, 'threshold' => 2],
+            'comparison' => ApiAlertComparison::createThreshold(metric: TestApiAlertMetric::NewCountries, observed: [self::COUNTRY, null], threshold: 2),
+            'expected' => ['metric' => TestApiAlertMetric::NewCountries->value, 'observed' => [self::COUNTRY, null], 'baseline' => null, 'threshold' => 2],
         ];
         yield 'threshold of a list over the limit' => [
             'comparison' => ApiAlertComparison::createThreshold(
@@ -56,14 +61,14 @@ final class ApiAlertComparisonTest extends TestCase
             ),
             'expected' => [
                 'metric' => TestApiAlertMetric::NewCountries->value,
-                'observed' => ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+                'observed' => $keptValues,
                 'baseline' => null,
                 'threshold' => 2,
             ],
         ];
         yield 'new texts' => [
-            'comparison' => ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: ['SK', null], known: ['CZ']),
-            'expected' => ['metric' => TestApiAlertMetric::NewCountries->value, 'observed' => ['SK', null], 'baseline' => ['CZ'], 'threshold' => null],
+            'comparison' => ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: [self::COUNTRY, null], known: [self::OTHER_COUNTRY]),
+            'expected' => ['metric' => TestApiAlertMetric::NewCountries->value, 'observed' => [self::COUNTRY, null], 'baseline' => [self::OTHER_COUNTRY], 'threshold' => null],
         ];
         yield 'new numbers become texts' => [
             'comparison' => ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: [13_335, null], known: [15_169]),
@@ -77,8 +82,8 @@ final class ApiAlertComparisonTest extends TestCase
             ),
             'expected' => [
                 'metric' => TestApiAlertMetric::NewCountries->value,
-                'observed' => ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
-                'baseline' => ['101', '102', '103', '104', '105', '106', '107', '108', '109', '110'],
+                'observed' => $keptValues,
+                'baseline' => array_map(strval(...), range(101, 100 + ApiAlertEvidence::COMPARISON_VALUES_LIMIT)),
                 'threshold' => null,
             ],
         ];
@@ -97,7 +102,7 @@ final class ApiAlertComparisonTest extends TestCase
             ),
             'expected' => [
                 'metric' => TestApiAlertMetric::InvalidSecretIps->value,
-                'observed' => ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+                'observed' => $keptValues,
                 'baseline' => null,
                 'threshold' => null,
             ],

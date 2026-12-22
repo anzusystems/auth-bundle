@@ -60,7 +60,7 @@ final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
     {
         $filter = $this->deserialize(
             query: [
-                'states' => 'open,ownerConfirmed',
+                'states' => implode(',', [ApiAlertState::Open->value, ApiAlertState::OwnerConfirmed->value]),
                 'severities' => ApiAlertSeverity::High->value,
                 'rule' => TestCallVolumeRule::CODE,
                 'credentialName' => 'Client A',
@@ -96,7 +96,10 @@ final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
 
     public function testFilterOfTheOwnerReadsTheStates(): void
     {
-        $filter = $this->deserialize(query: ['states' => 'ok,autoDisconnected'], filterClass: ApiAlertMyFilterDto::class);
+        $filter = $this->deserialize(
+            query: ['states' => implode(',', [ApiAlertState::Ok->value, ApiAlertState::AutoDisconnected->value])],
+            filterClass: ApiAlertMyFilterDto::class,
+        );
 
         self::assertSame([ApiAlertState::Ok, ApiAlertState::AutoDisconnected], $filter->states);
     }
@@ -203,11 +206,11 @@ final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
         yield 'offset 0' => ['query' => ['offset' => '0'], 'expectedViolations' => []];
         yield 'negative offset' => ['query' => ['offset' => '-1'], 'expectedViolations' => ['offset' => ValidationException::ERROR_FIELD_RANGE_MIN]];
         yield 'every order field' => [
-            'query' => ['order' => ['lastSeenAt' => 'asc', 'severity' => 'desc', 'id' => 'asc']],
+            'query' => ['order' => array_fill_keys(ApiAlertOrder::values(), 'asc')],
             'expectedViolations' => [],
         ];
         yield 'order direction in another case' => [
-            'query' => ['order' => ['severity' => 'DESC', 'id' => 'Asc']],
+            'query' => ['order' => [ApiAlertOrder::Severity->value => 'DESC', ApiAlertOrder::Id->value => 'Asc']],
             'expectedViolations' => [],
         ];
         yield 'unknown order field' => [
@@ -219,11 +222,11 @@ final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
             'expectedViolations' => ['order' => ValidationException::ERROR_FIELD_INVALID],
         ];
         yield 'unknown order direction' => [
-            'query' => ['order' => ['severity' => 'sideways']],
+            'query' => ['order' => [ApiAlertOrder::Severity->value => 'sideways']],
             'expectedViolations' => ['order' => ValidationException::ERROR_FIELD_INVALID],
         ];
         yield 'unknown field next to a known one' => [
-            'query' => ['order' => ['id' => 'asc', 'note' => 'asc']],
+            'query' => ['order' => [ApiAlertOrder::Id->value => 'asc', 'note' => 'asc']],
             'expectedViolations' => ['order' => ValidationException::ERROR_FIELD_INVALID],
         ];
         yield 'order without a field' => [
@@ -231,7 +234,7 @@ final class ApiAlertFilterDtoTest extends AbstractKernelTestCase
             'expectedViolations' => ['order' => ValidationException::ERROR_FIELD_INVALID],
         ];
         yield 'order direction that is a list' => [
-            'query' => ['order' => ['id' => ['asc']]],
+            'query' => ['order' => [ApiAlertOrder::Id->value => ['asc']]],
             'expectedViolations' => ['order' => ValidationException::ERROR_FIELD_INVALID],
         ];
     }

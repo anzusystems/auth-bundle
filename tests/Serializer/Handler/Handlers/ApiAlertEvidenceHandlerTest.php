@@ -32,6 +32,25 @@ final class ApiAlertEvidenceHandlerTest extends AbstractKernelTestCase
         self::assertStringContainsString(sprintf('"params":%s,', $expectedParams), $content);
     }
 
+    public function testListsMissingInAnOldAlertAreEmpty(): void
+    {
+        $serializer = self::getContainer()->get(Serializer::class);
+        $connection = $this->createPersonalAccessTokenConnection();
+        $alert = $this->createAlert($connection);
+        $alert->setEvidence(array_diff_key(
+            $alert->getEvidence(),
+            [self::EVIDENCE_PENDING_VALUES => true, self::EVIDENCE_CONFIRMED_VALUES => true],
+        ));
+        $this->getEntityManager()->flush();
+
+        $content = $serializer->serialize($this->findAlert($connection));
+
+        self::assertStringContainsString(
+            sprintf('"%s":[],"%s":[]', self::EVIDENCE_PENDING_VALUES, self::EVIDENCE_CONFIRMED_VALUES),
+            $content,
+        );
+    }
+
     /**
      * @return iterable<string, array{params: array<string, int>, expectedParams: string}>
      */

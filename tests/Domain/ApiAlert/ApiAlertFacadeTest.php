@@ -45,8 +45,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
 
     private const string NOTE = 'Checked with the owner';
     private const string METRIC = TestApiAlertMetric::NewCountries->value;
-    private const string EVIDENCE_PENDING_VALUES = 'pendingValues';
-    private const string EVIDENCE_CONFIRMED_VALUES = 'confirmedValues';
     private const string CONNECTION_PERSONAL_ACCESS_TOKEN = 'personalAccessToken';
     private const string CONNECTION_GRANT = 'grant';
     private const string CONNECTION_REVOKED = 'revoked';
@@ -159,7 +157,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
     public static function failedDisconnectDataProvider(): iterable
     {
         yield 'write of the alert, which closes the entity manager' => ['isRevocationFailed' => false];
-        yield 'revocation after the write of the alert' => ['isRevocationFailed' => true];
+        yield 'revocation before the write of the alert' => ['isRevocationFailed' => true];
     }
 
     /**
@@ -253,8 +251,8 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
             status: self::REFUSAL_RESOLVED === $refusal ? ApiAlertStatus::Resolved : ApiAlertStatus::Open,
             resolution: self::REFUSAL_RESOLVED === $refusal ? ApiAlertResolution::Ok : null,
             ownerNotifiedAt: $isOwnerNotified ? AnzuApp::date() : null,
-            pendingValues: [new ApiAlertListedValues(metric: self::METRIC, values: ['HU', null])],
-            confirmedValues: [new ApiAlertListedValues(metric: self::METRIC, values: ['SK'])],
+            pendingValues: [new ApiAlertListedValues(metric: self::METRIC, values: [self::OTHER_COUNTRY, null])],
+            confirmedValues: [new ApiAlertListedValues(metric: self::METRIC, values: [self::COUNTRY])],
         );
         $storedEvidence = $alert->getEvidence();
         $dto = new ApiAlertOwnerConfirmDto();
@@ -279,7 +277,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         self::assertNotNull($confirmed->getOwnerConfirmedAt());
         self::assertSame(ApiAlertStatus::Open, $confirmed->getStatus());
         self::assertSame([], $confirmed->getEvidence()[self::EVIDENCE_PENDING_VALUES]);
-        self::assertSame([['metric' => self::METRIC, 'values' => ['HU', null, 'SK']]], $confirmed->getEvidence()[self::EVIDENCE_CONFIRMED_VALUES]);
+        self::assertSame([['metric' => self::METRIC, 'values' => [self::OTHER_COUNTRY, null, self::COUNTRY]]], $confirmed->getEvidence()[self::EVIDENCE_CONFIRMED_VALUES]);
     }
 
     public function testEvidenceStoredWithoutTheOwnerValuesIsConfirmed(): void
@@ -340,21 +338,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
             'expectedException' => ValidationException::class,
             'expectedErrors' => [ApiAlertFacade::FIELD_LOCKING_VERSION => [ApiAlertFacade::ERROR_ENTITY_CHANGED]],
         ];
-    }
-
-    /**
-     * Another process changes only the stored row, the loaded alert keeps its version.
-     */
-    private function changeStoredAlert(AbstractApiAlert $alert): void
-    {
-        $this->getEntityManager()->createQueryBuilder()
-            ->update($alert::class, 'apiAlert')
-            ->set('apiAlert.lockingVersion', 'apiAlert.lockingVersion + 1')
-            ->where('apiAlert.id = :id')
-            ->setParameter('id', $alert->getId())
-            ->getQuery()
-            ->execute()
-        ;
     }
 
     private function assertNotResolvedInMemory(AbstractApiAlert $alert): void

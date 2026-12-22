@@ -135,15 +135,15 @@ final readonly class ApiAlertEvidence
     }
 
     /**
-     * The values of the last finding go before the older confirmed ones, so the limit does not cut a value that is still used.
+     * The values of the last finding go first, so the limit does not cut a value that is still used.
      */
     public function withPendingValuesConfirmed(): self
     {
         return clone ($this, [
             'pendingValues' => [],
             'confirmedValues' => ApiAlertListedValues::merge([
-                ...$this->pendingValues,
                 ...self::collectListedValues($this->comparisons),
+                ...$this->pendingValues,
                 ...$this->confirmedValues,
             ]),
         ]);

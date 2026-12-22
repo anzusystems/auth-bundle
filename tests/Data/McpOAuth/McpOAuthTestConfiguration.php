@@ -58,7 +58,7 @@ final class McpOAuthTestConfiguration
     public const string UNKNOWN_SECRET = '0000000000000000000000000000000000000000000000000000000000000000';
     public const string UNKNOWN_SELECTOR = '0000000000000000';
     public const string ONE_HOUR_AGO = '-1 hour';
-    public const string REVOKED_MEANWHILE_AT = '2026-06-15 12:00:00';
+    public const string CHANGED_MEANWHILE_AT = '2026-06-15 12:00:00';
     public const int ALERT_ID = 7;
     public const string GRANT_TABLE = 'mcp_oauth_grant';
     public const string PERSONAL_ACCESS_TOKEN_TABLE = 'personal_access_token';
@@ -78,6 +78,7 @@ final class McpOAuthTestConfiguration
     public const string GRANT_COLUMN_SELECTOR = 'selector';
     public const string GRANT_COLUMN_USER_ID = 'user_id';
     public const string ALERT_TABLE = 'api_alert';
+    public const string ALERT_COLUMN_EVIDENCE = 'evidence';
     public const string ALERT_COLUMN_LOCKING_VERSION = 'locking_version';
     public const string ALERT_COLUMN_OWNER_CONFIRMED_AT = 'owner_confirmed_at';
     public const string ALERT_COLUMN_RESOLUTION = 'resolution';

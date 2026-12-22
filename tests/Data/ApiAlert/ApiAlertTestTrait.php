@@ -46,10 +46,16 @@ trait ApiAlertTestTrait
     protected const string ALERT_OPERATION = TestCallVolumeRule::HISTORY_OPERATION;
     protected const string OTHER_OPERATION = 'example_write';
     protected const string BATCH_ASN = '13335';
+    protected const string COUNTRY = 'SK';
+    protected const string OTHER_COUNTRY = 'DE';
     protected const int FINDING_CALLS = 12;
     protected const int HISTORY_DAYS = 30;
     protected const string DATETIME_FORMAT = 'Y-m-d H:i:s';
     protected const string SERIALIZER_DATE_FORMAT = 'Y-m-d\TH:i:s.u\Z';
+    protected const string EVIDENCE_COMPARISONS = 'comparisons';
+    protected const string EVIDENCE_OBSERVED = 'observed';
+    protected const string EVIDENCE_PENDING_VALUES = 'pendingValues';
+    protected const string EVIDENCE_CONFIRMED_VALUES = 'confirmedValues';
 
     /**
      * @param list<ApiLogValueCount> $countries
@@ -186,6 +192,20 @@ trait ApiAlertTestTrait
         ;
 
         return self::getContainer()->get(ApiAlertManager::class)->create($alert);
+    }
+
+    /**
+     * Another process changes only the stored row, the loaded alert keeps its version.
+     *
+     * @param array<string, string> $columns
+     */
+    protected function changeStoredAlert(AbstractApiAlert $alert, array $columns = []): void
+    {
+        $this->getDbalConnection()->update(
+            table: McpOAuthTestConfiguration::ALERT_TABLE,
+            data: [...$columns, McpOAuthTestConfiguration::ALERT_COLUMN_LOCKING_VERSION => $alert->getLockingVersion() + 1],
+            criteria: ['id' => $alert->getId()],
+        );
     }
 
     /**

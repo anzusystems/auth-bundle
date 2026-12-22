@@ -122,7 +122,8 @@ final readonly class ApiAlertFacade
     }
 
     /**
-     * The alert goes first, so a change of it meanwhile is found before the connection is revoked.
+     * The connection goes before the alert, as in the automatic disconnect: with the opposite order the two transactions
+     * could wait for each other. A change of the alert meanwhile rolls the revocation back.
      *
      * @return AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null the credential revoked by this call
      *
@@ -136,8 +137,8 @@ final readonly class ApiAlertFacade
     ): AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null {
         $this->alertManager->beginTransaction();
         try {
-            $this->alertManager->resolve(alert: $alert, resolution: ApiAlertResolution::Disconnected, by: $by, note: $note);
             $revokedCredential = $this->connectionFacade->storeRevocation($connection);
+            $this->alertManager->resolve(alert: $alert, resolution: ApiAlertResolution::Disconnected, by: $by, note: $note);
             $this->alertManager->resolveAllOpenByConnection(connection: $connection, resolution: ApiAlertResolution::Disconnected, by: $by);
         } catch (Throwable $exception) {
             $this->alertManager->rollback();

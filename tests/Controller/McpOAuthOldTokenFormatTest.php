@@ -19,6 +19,7 @@ use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Kernel\AnzuKernel;
 use AnzuSystems\Contracts\AnzuApp;
 use Monolog\Level;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
@@ -153,15 +154,27 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
     }
 
-    public function testFailedReportOfALeakedTokenKeepsTheTokenOutOfTheLog(): void
+    #[DataProvider('leakedTokenReportDataProvider')]
+    public function testFailedReportOfALeakedTokenKeepsTheTokenOutOfTheLog(bool $isGithubReport): void
     {
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
         $this->connectRedisToAClosedPort();
 
-        $response = $this->reportLeakedToken($tokens->accessToken);
+        $response = $isGithubReport
+            ? $this->sendGithubReport(json_encode([['token' => $tokens->accessToken]], JSON_THROW_ON_ERROR))
+            : $this->reportLeakedToken($tokens->accessToken);
 
         self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $response->getStatusCode());
         $this->assertNotLogged(secret: $tokens->accessToken, expectedLevel: Level::Critical);
+    }
+
+    /**
+     * @return iterable<string, array{isGithubReport: bool}>
+     */
+    public static function leakedTokenReportDataProvider(): iterable
+    {
+        yield 'public report' => ['isGithubReport' => false];
+        yield 'GitHub report' => ['isGithubReport' => true];
     }
 
     public function testRegisteredClientGetsTheNewFormat(): void

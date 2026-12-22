@@ -106,7 +106,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame(self::HISTORY_DAYS, $evidence['historyDays']);
         self::assertSame(ApiAlertConnectionType::Local->value, $evidence['connectionType']);
         self::assertEquals(
-            [['metric' => TestApiAlertMetric::CallsPerHour->value, self::EVIDENCE_OBSERVED => self::FINDING_CALLS, 'baseline' => null, 'threshold' => TestCallVolumeParam::MIN_CALLS, self::EVIDENCE_OBSERVED_CUT => false]],
+            [[self::EVIDENCE_METRIC => TestApiAlertMetric::CallsPerHour->value, self::EVIDENCE_OBSERVED => self::FINDING_CALLS, 'baseline' => null, 'threshold' => TestCallVolumeParam::MIN_CALLS, self::EVIDENCE_OBSERVED_CUT => false]],
             $evidence[self::EVIDENCE_COMPARISONS],
         );
         self::assertSame(
@@ -389,7 +389,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $connection = $this->createConnection();
         $nextConnection = $this->createConnection();
         $this->createAlert(connection: $connection, lastSeenAt: $this->createWindowHour());
-        $this->createRuleSetting(autoDisconnect: true);
+        $this->createRuleSetting(ownerNotify: true, autoDisconnect: true);
         self::getContainer()->get(FailingFlushListener::class)->arm();
 
         $this->detectBothConnections($connection, $nextConnection);
@@ -547,6 +547,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         yield 'new country in the same hour' => [...$row, 'hourOffset' => '+0 hours'];
         yield 'cut list that may have lost a new country' => [...$row, 'confirmedCountries' => $cutList, 'countries' => $cutList];
         yield 'confirmed country in a newer hour' => [...$confirmedRow, 'countries' => [self::NEW_COUNTRY]];
+        yield 'confirmed full list in a newer hour' => [...$confirmedRow, 'confirmedCountries' => $fullList, 'countries' => $fullList];
         yield 'rule of numbers' => [...$confirmedRow, 'areCountriesObserved' => false];
     }
 
@@ -767,7 +768,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
      */
     private function createListedValuesData(TestApiAlertMetric $metric, array $values): array
     {
-        return empty($values) ? [] : [['metric' => $metric->value, 'values' => $values]];
+        return empty($values) ? [] : [[self::EVIDENCE_METRIC => $metric->value, 'values' => $values]];
     }
 
     private function assertConnectionRevokedByConsole(McpConnection $connection): void

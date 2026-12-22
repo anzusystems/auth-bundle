@@ -245,7 +245,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         self::assertNotNull($confirmed->getOwnerConfirmedAt());
         self::assertSame(ApiAlertStatus::Open, $confirmed->getStatus());
         self::assertSame([], $confirmed->getEvidence()[self::EVIDENCE_PENDING_VALUES]);
-        self::assertSame([['metric' => self::METRIC, 'values' => [self::OTHER_COUNTRY, null, self::COUNTRY]]], $confirmed->getEvidence()[self::EVIDENCE_CONFIRMED_VALUES]);
+        self::assertSame([[self::EVIDENCE_METRIC => self::METRIC, 'values' => [self::OTHER_COUNTRY, null, self::COUNTRY]]], $confirmed->getEvidence()[self::EVIDENCE_CONFIRMED_VALUES]);
     }
 
     /**

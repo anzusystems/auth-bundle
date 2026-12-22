@@ -421,11 +421,11 @@ answer is the same, so a report tells nothing about a token. A revoked connectio
 {"token": "anzu_pat_<selector>_<secret>", "source": "example-paste", "url": "https://paste.example.com/1"}
 ```
 
-`token` is a non-empty string of at most 512 characters. `source` (cut to 64 characters) and `url` (cut to 2 048
-characters, kept only with the `http` or `https` scheme) are optional, and one that contains a token of this bundle
-(`anzu_pat_`, `anzu_mat_` or `anzu_mrt_`), not only the reported one, is dropped. The answer is 202 `{}` for every
-well-formed body, 400 `{"error":"invalid_request"}` for another body, and 429 with `Retry-After` over the limit of
-`mcp_oauth.rate_limiter`.
+`token` is a string of at most 512 characters; white space around it is ignored, and a token of white space only is
+refused. `source` (cut to 64 characters) and `url` (cut to 2 048 characters, kept only with the `http` or `https`
+scheme) are optional, and one that contains a token of this bundle (`anzu_pat_`, `anzu_mat_` or `anzu_mrt_`), not only
+the reported one, is dropped. The answer is 202 `{}` for every well-formed body, 400 `{"error":"invalid_request"}` for
+another body, and 429 with `Retry-After` over the limit of `mcp_oauth.rate_limiter`.
 
 `POST /api/mcp/leaked-tokens/github` takes the reports of the GitHub Secret Scanning Partner Program: a JSON list of
 `{"token", "type", "url", "source"}` items of at most `McpLeakedTokenReport::GITHUB_CONTENT_MAX_BYTES` (1 MiB),

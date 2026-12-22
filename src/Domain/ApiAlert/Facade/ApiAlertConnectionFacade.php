@@ -34,12 +34,10 @@ final readonly class ApiAlertConnectionFacade
     }
 
     /**
-     * Revokes the connection and resolves its alerts in one transaction, so a change of an alert meanwhile rolls the
-     * revocation back. The connection always goes first: with different orders two transactions could wait for each other.
-     * The caller passes the returned credential to recordRevocation(), because a sent record or notification cannot be
-     * taken back.
+     * The connection goes first, so two transactions cannot wait for each other. The caller calls recordRevocation()
+     * after the commit, because a sent record or notification cannot be taken back.
      *
-     * @param Closure(bool $connection): void $resolveAlerts
+     * @param Closure(bool): void $resolveAlerts
      *
      * @return AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null null when the connection was deleted or revoked meanwhile
      *

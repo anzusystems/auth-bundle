@@ -53,6 +53,7 @@ trait ApiAlertTestTrait
     protected const int HISTORY_DAYS = 30;
     protected const string SERIALIZER_DATE_FORMAT = 'Y-m-d\TH:i:s.u\Z';
     protected const string EVIDENCE_COMPARISONS = 'comparisons';
+    protected const string EVIDENCE_METRIC = 'metric';
     protected const string EVIDENCE_OBSERVED = 'observed';
     protected const string EVIDENCE_OBSERVED_CUT = 'observedCut';
     protected const string EVIDENCE_LEAK = 'leak';

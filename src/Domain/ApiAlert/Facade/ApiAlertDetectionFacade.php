@@ -298,10 +298,14 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         }
         $isEscalated = false === $wasHigh && $alert->getSeverity()->is(ApiAlertSeverity::High);
         if ($this->isAutoDisconnectDue(alert: $alert, detected: $detected)) {
-            if ($this->disconnect(alert: $alert, detected: $detected, batch: $batch)) {
+            if ($this->disconnect(alert: $alert, detected: $detected, batch: $batch)
+                || false === $this->alertManager->getEntityManager()->isOpen()
+            ) {
                 return;
             }
-        } elseif ($isEscalated) {
+            $isEscalated = false;
+        }
+        if ($isEscalated) {
             $this->notificationFacade->notifyEscalated($alert);
         }
         if ($detected->config->ownerNotify) {

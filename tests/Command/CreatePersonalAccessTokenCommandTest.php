@@ -55,9 +55,9 @@ final class CreatePersonalAccessTokenCommandTest extends AbstractKernelTestCase
         self::assertSame($expectedExplicitReadTools, $personalAccessToken->getExplicitReadTools());
         if (isset($options[self::OPTION_EXPIRES_AT])) {
             self::assertEqualsWithDelta(
-                expected: new DateTimeImmutable($options[self::OPTION_EXPIRES_AT])->getTimestamp(),
-                actual: $personalAccessToken->getExpiresAt()?->getTimestamp(),
-                delta: 60,
+                new DateTimeImmutable($options[self::OPTION_EXPIRES_AT])->getTimestamp(),
+                $personalAccessToken->getExpiresAt()?->getTimestamp(),
+                60,
             );
         }
         self::assertMatchesRegularExpression(self::PRINTED_TOKEN_PATTERN, $commandTester->getDisplay());

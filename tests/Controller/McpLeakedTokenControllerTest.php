@@ -62,7 +62,7 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         [$token, $connection] = $this->createLeakedToken($tokenSetup);
 
         $response = $this->report([
-            'token' => $token . "\n",
+            'token' => "\u{00A0}" . $token . "\n",
             'source' => self::SOURCE,
             'url' => self::URL,
         ]);

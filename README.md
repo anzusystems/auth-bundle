@@ -432,10 +432,8 @@ another body, and 429 with `Retry-After` over the limit of `mcp_oauth.rate_limit
 signed in the `Github-Public-Key-Identifier` and `Github-Public-Key-Signature` headers. The bundle verifies the ECDSA
 signature with the public keys of GitHub and answers 200 `[]`, 401 `{}` for a missing or wrong signature, 400
 `{"error":"invalid_request"}` for a body that is over the size limit or not a list, and 503 `{}` when the keys cannot
-be downloaded. When the alert of a token cannot be stored, the batch stops with 500 before the next token, and a
-repeated report does the rest. The keys are cached for 24 hours. A key identifier that is not in the cache downloads
-them again at most once in 5 minutes, and the attempt is stored before the download, so concurrent requests do not
-download them as well.
+be downloaded. The keys are cached for 24 hours. A key identifier that is not in the cache downloads them again at most
+once in 5 minutes, and the attempt is stored before the download, so concurrent requests do not download them as well.
 
 ```yaml
 anzu_systems_auth:

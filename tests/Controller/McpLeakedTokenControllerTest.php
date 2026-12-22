@@ -16,7 +16,6 @@ use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
-use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\GithubSecretScanningMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
@@ -29,7 +28,6 @@ use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
-use Doctrine\Persistence\ManagerRegistry;
 use LogicException;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -227,32 +225,6 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
             ],
             array_map(static fn (array $record): mixed => $record[ApiLog::FIELD_PARAMS], $this->getConnectionRecordsByOperation(ApiLogConnectionOperation::LeakRevoked)),
         );
-    }
-
-    public function testGithubBatchStopsWhenTheAlertOfATokenFails(): void
-    {
-        $failing = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
-        $next = $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
-        $this->createAlert(connection: $failing->personalAccessToken->getMcpConnection());
-        $content = json_encode([
-            [McpLeakedTokenReport::FIELD_TOKEN => $failing->token],
-            [McpLeakedTokenReport::FIELD_TOKEN => $next->token],
-        ], JSON_THROW_ON_ERROR);
-        $nextConnection = $next->personalAccessToken->getMcpConnection();
-        $this->resetServicesBeforeArming();
-        self::getContainer()->get(FailingFlushListener::class)->arm();
-
-        $response = $this->sendGithubReport($content);
-
-        self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $response->getStatusCode());
-        self::getContainer()->get(ManagerRegistry::class)->resetManager();
-        self::assertNotNull($this->findRevokedAt($failing->personalAccessToken->getMcpConnection()));
-        self::assertNull($this->findRevokedAt($nextConnection));
-
-        $response = $this->sendGithubReport($content);
-
-        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
-        self::assertSame(ApiAlertResolution::AutoDisconnected, $this->findRevocationAlert($nextConnection)->getResolution());
     }
 
     /**

@@ -62,8 +62,6 @@ final readonly class ApiAlertFacade
         try {
             return $this->alertManager->resolve(alert: $alert, resolution: $resolution, by: $by, note: $dto->note);
         } catch (OptimisticLockException) {
-            $this->alertManager->revertResolution($alert);
-
             throw $this->createEntityChangedException();
         }
     }
@@ -80,7 +78,6 @@ final readonly class ApiAlertFacade
         }
         $this->assertOpen($alert);
         $this->lock(alert: $alert, lockingVersion: $dto->lockingVersion);
-        $storedEvidence = $alert->getEvidence();
         $confirmedEvidence = $this->alertFactory->createEvidenceFromAlert($alert)->withPendingValuesConfirmed();
         try {
             return $this->alertManager->confirmByOwner(
@@ -88,8 +85,6 @@ final readonly class ApiAlertFacade
                 evidence: $this->alertFactory->createEvidenceData($confirmedEvidence),
             );
         } catch (OptimisticLockException) {
-            $this->alertManager->revertOwnerConfirmation(alert: $alert, evidence: $storedEvidence);
-
             throw $this->createEntityChangedException();
         }
     }
@@ -106,7 +101,6 @@ final readonly class ApiAlertFacade
                 },
             );
         } catch (Throwable $exception) {
-            $this->alertManager->revertResolution($alert);
             if ($exception instanceof OptimisticLockException) {
                 throw $this->createEntityChangedException();
             }

@@ -298,9 +298,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         }
         $isEscalated = false === $wasHigh && $alert->getSeverity()->is(ApiAlertSeverity::High);
         if ($this->isAutoDisconnectDue(alert: $alert, detected: $detected)) {
-            if ($this->disconnect(alert: $alert, detected: $detected, batch: $batch)
-                || false === $this->alertManager->getEntityManager()->contains($alert)
-            ) {
+            if ($this->disconnect(alert: $alert, detected: $detected, batch: $batch)) {
                 return;
             }
             $isEscalated = false;
@@ -384,7 +382,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
     private function disconnect(AbstractApiAlert $alert, ApiAlertDetectedFinding $detected, ApiAlertDetectionBatch $batch): bool
     {
         $connection = $detected->connection->connection;
-        $ownerNotifiedAt = $alert->getOwnerNotifiedAt();
         try {
             $revokedCredential = $this->connectionFacade->storeDisconnect(
                 connection: $connection,
@@ -396,14 +393,8 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
                 },
             );
         } catch (OptimisticLockException $exception) {
-            $this->alertManager->revertResolution($alert);
-
             throw $exception;
         } catch (Throwable $exception) {
-            if (false === $alert->isOpen()) {
-                $this->alertManager->revertResolution($alert);
-                $alert->setOwnerNotifiedAt($ownerNotifiedAt);
-            }
             $this->notificationFacade->notifyAutoDisconnectFailed(alert: $alert, exception: $exception);
 
             return false;

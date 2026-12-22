@@ -114,7 +114,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         } catch (ServiceUnavailableHttpException) {
         }
 
-        $this->assertNotResolvedInMemory($alert);
         self::getContainer()->get(ManagerRegistry::class)->resetManager();
         self::assertSame(ApiAlertStatus::Open, $this->findStoredAlert($alert)->getStatus());
         $this->assertNotRevoked($connection);
@@ -162,7 +161,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         if (self::REFUSAL_RESOLVED === $refusal) {
             return;
         }
-        $this->assertNotResolvedInMemory($alert);
         self::assertSame(ApiAlertStatus::Open, $this->findStoredAlert($alert)->getStatus());
     }
 
@@ -266,15 +264,6 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
             'expectedException' => ValidationException::class,
             'expectedErrors' => [ApiAlertFacade::FIELD_LOCKING_VERSION => [ApiAlertFacade::ERROR_ENTITY_CHANGED]],
         ];
-    }
-
-    private function assertNotResolvedInMemory(AbstractApiAlert $alert): void
-    {
-        self::assertTrue($alert->isOpen());
-        self::assertNull($alert->getResolution());
-        self::assertNull($alert->getResolvedAt());
-        self::assertNull($alert->getResolvedBy());
-        self::assertNull($alert->getNote());
     }
 
     private function assertNotRevoked(McpConnection $connection): void

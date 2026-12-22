@@ -269,7 +269,7 @@ final class McpOAuthAuthorizationRequestControllerTest extends AbstractControlle
         $requestId = $this->startAuthorizationRequest();
         $this->sendBearerToken($token);
 
-        $this->requestJson(Request::METHOD_POST, self::TOKEN_API_PREFIX . sprintf(self::APPROVE_URI_FORMAT, $requestId), []);
+        $this->requestJson(method: Request::METHOD_POST, uri: self::TOKEN_API_PREFIX . sprintf(self::APPROVE_URI_FORMAT, $requestId), payload: []);
 
         self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
         self::assertTrue($this->findRequest($requestId)->decision->is(McpOAuthDecision::Pending));

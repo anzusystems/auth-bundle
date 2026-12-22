@@ -393,7 +393,7 @@ trait McpOAuthTestTrait
 
     protected static function createServerKey(string $header): string
     {
-        return 'HTTP_' . strtoupper(str_replace(search: '-', replace: '_', subject: $header));
+        return 'HTTP_' . (str_replace(search: '-', replace: '_', subject: $header) |> strtoupper(...));
     }
 
     protected function getClientMetadataCallback(): McpOAuthClientMetadataMockClientCallback

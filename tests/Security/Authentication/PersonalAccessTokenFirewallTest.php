@@ -152,7 +152,7 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
 
     public function testLegacyTokenWorks(): void
     {
-        $this->createLegacyToken(self::SEEDED_LEGACY_TOKEN);
+        $this->createLegacyToken();
         $this->getEntityManager()->flush();
 
         $response = $this->requestMcpEndpoint(self::SEEDED_LEGACY_TOKEN);
@@ -160,15 +160,16 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         self::assertSame(Response::HTTP_OK, $response->getStatusCode());
     }
 
-    private function createLegacyToken(string $legacyToken): AbstractPersonalAccessToken
+    private function createLegacyToken(): void
     {
         $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;
-        $plainToken = $this->getTokenUtil()->createPlainTokenFromValue(McpTokenKind::PersonalAccessToken, $legacyToken)
+        $plainToken = $this->getTokenUtil()->createPlainTokenFromValue(McpTokenKind::PersonalAccessToken, self::SEEDED_LEGACY_TOKEN)
             ?? throw new LogicException('The personal access token has no known format.');
         self::assertTrue($plainToken->isLegacy());
 
-        return $personalAccessToken
+        $personalAccessToken
             ->setSelector(null)
-            ->setTokenHash($this->getTokenUtil()->createLegacyTokenHash($plainToken));
+            ->setTokenHash($this->getTokenUtil()->createLegacyTokenHash($plainToken))
+        ;
     }
 }

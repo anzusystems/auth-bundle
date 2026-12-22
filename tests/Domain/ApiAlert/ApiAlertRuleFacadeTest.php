@@ -51,7 +51,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
 
     public function testListRules(): void
     {
-        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $connection = $this->createPersonalAccessTokenConnection();
         $now = AnzuApp::date();
         $this->createAlert(connection: $connection, ownerConfirmedAt: $now);
         foreach ([ApiAlertResolution::Ok, ApiAlertResolution::Disconnected, ApiAlertResolution::AutoDisconnected] as $resolution) {
@@ -216,9 +216,9 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
      * @param array<string, list<string>> $expectedErrors
      */
     #[DataProvider('refusedUpdateDataProvider')]
-    public function testUpdateIsRefused(string $code, array $params, bool $ownerNotify, array $expectedErrors): void
+    public function testUpdateIsRefused(string $code, array $params, bool $ownerNotify, bool $autoDisconnect, array $expectedErrors): void
     {
-        $dto = $this->createUpdateDto(params: $params, ownerNotify: $ownerNotify);
+        $dto = $this->createUpdateDto(params: $params, ownerNotify: $ownerNotify, autoDisconnect: $autoDisconnect);
 
         try {
             $this->getFacade()->update(channel: ApiLogChannel::Mcp, code: $code, dto: $dto, by: $this->getUser(UserFixtures::SUPER_ADMIN_ID));
@@ -232,11 +232,11 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
     }
 
     /**
-     * @return iterable<string, array{code: string, params: array<array-key, mixed>, ownerNotify: bool, expectedErrors: array<string, list<string>>}>
+     * @return iterable<string, array{code: string, params: array<array-key, mixed>, ownerNotify: bool, autoDisconnect: bool, expectedErrors: array<string, list<string>>}>
      */
     public static function refusedUpdateDataProvider(): iterable
     {
-        $row = ['code' => TestCallVolumeRule::CODE, 'params' => [], 'ownerNotify' => false];
+        $row = ['code' => TestCallVolumeRule::CODE, 'params' => [], 'ownerNotify' => false, 'autoDisconnect' => false];
         $minCallsPath = sprintf(ApiAlertRuleUpdateValidValidator::PATH_PARAMS, TestCallVolumeParam::MinCalls->value);
         $highFromCallsPath = sprintf(ApiAlertRuleUpdateValidValidator::PATH_PARAMS, TestCallVolumeParam::HighFromCalls->value);
 
@@ -251,6 +251,12 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             'code' => TestNewCountryRule::CODE,
             'ownerNotify' => true,
             'expectedErrors' => [ApiAlertRuleConfig::CHANGE_OWNER_NOTIFY => [ValidationException::ERROR_FIELD_INVALID]],
+        ];
+        yield 'automatic disconnect that is not editable' => [
+            ...$row,
+            'code' => TestNewCountryRule::CODE,
+            'autoDisconnect' => true,
+            'expectedErrors' => [ApiAlertRuleConfig::CHANGE_AUTO_DISCONNECT => [ValidationException::ERROR_FIELD_INVALID]],
         ];
         yield 'unknown parameter' => [
             ...$row,

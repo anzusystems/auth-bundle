@@ -183,8 +183,8 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
 
     public function testFindAllVisibleToOwner(): void
     {
-        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
-        $otherConnection = $this->createToken(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $connection = $this->createPersonalAccessTokenConnection();
+        $otherConnection = $this->createPersonalAccessTokenConnection(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
         $visibleIds = [];
         for ($hours = 1; $hours <= AbstractApiAlert::OWNER_LIST_LIMIT + 1; ++$hours) {
             $visibleIds[] = (int) $this->createNotifiedAlert($connection, sprintf('-%d hours', $hours))->getId();
@@ -270,7 +270,7 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
 
     public function testCountOpenBySeverity(): void
     {
-        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $connection = $this->createPersonalAccessTokenConnection();
         $this->createAlert(connection: $connection, severity: ApiAlertSeverity::High);
         $this->createAlert(connection: $connection, rule: TestNewCountryRule::CODE, severity: ApiAlertSeverity::High);
         $this->createAlert(connection: $connection, rule: TestRevocationRule::CODE, severity: ApiAlertSeverity::Medium);
@@ -293,9 +293,9 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
      */
     private function createListedAlerts(): array
     {
-        $first = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $first = $this->createPersonalAccessTokenConnection();
         $third = $this->createGrant(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID)->getMcpConnection();
-        $fourth = $this->createToken(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $fourth = $this->createPersonalAccessTokenConnection(UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID);
         $now = AnzuApp::date();
 
         return [
@@ -335,7 +335,7 @@ final class ApiAlertRepositoryTest extends AbstractKernelTestCase
 
     private function createAlertOfEveryState(): void
     {
-        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $connection = $this->createPersonalAccessTokenConnection();
         $now = AnzuApp::date();
         foreach (ApiAlertState::cases() as $index => $state) {
             $lastSeenAt = $now->modify(sprintf('-%d hours', $index + 1));

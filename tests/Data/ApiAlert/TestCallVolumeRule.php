@@ -17,10 +17,8 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertRuleDefinition;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
-use AnzuSystems\Contracts\AnzuApp;
 use Closure;
 use Doctrine\DBAL\Connection;
-use Doctrine\DBAL\Types\Types;
 use Symfony\Contracts\Service\ResetInterface;
 
 #[AsApiAlertRule(channel: ApiLogChannel::Mcp)]
@@ -34,7 +32,7 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
     private ?Closure $evaluateAction = null;
     private bool $hourlessFindingAdded = false;
     private bool $countriesObserved = false;
-    private bool $failureIpsObserved = false;
+    private bool $invalidSecretIpsObserved = false;
 
     public function __construct(
         private readonly Connection $connection,
@@ -67,12 +65,7 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
             $this->removedConnection = null;
         }
         if ($this->revokedConnection instanceof McpConnection) {
-            $this->connection->update(
-                table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
-                data: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => AnzuApp::date()],
-                criteria: ['id' => $this->revokedConnection->id],
-                types: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => Types::DATETIME_IMMUTABLE],
-            );
+            McpOAuthTestConfiguration::revokePersonalAccessToken($this->connection, $this->revokedConnection->id);
             $this->revokedConnection = null;
         }
         if ($this->evaluateAction instanceof Closure) {
@@ -97,8 +90,8 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
                     ...($this->countriesObserved
                         ? [ApiAlertComparison::createNewValues(metric: TestApiAlertMetric::NewCountries, new: $hour->countries, known: [])]
                         : []),
-                    ...($this->failureIpsObserved
-                        ? [ApiAlertComparison::createObserved(metric: TestApiAlertMetric::FailureIps, observed: $hour->failureIps)]
+                    ...($this->invalidSecretIpsObserved
+                        ? [ApiAlertComparison::createObserved(metric: TestApiAlertMetric::InvalidSecretIps, observed: $hour->invalidSecretIps)]
                         : []),
                 ],
                 raisedSeverity: $hour->calls >= $highFromCalls ? ApiAlertSeverity::High : null,
@@ -134,9 +127,9 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         $this->countriesObserved = true;
     }
 
-    public function observeFailureIps(): void
+    public function observeInvalidSecretIps(): void
     {
-        $this->failureIpsObserved = true;
+        $this->invalidSecretIpsObserved = true;
     }
 
     public function reset(): void
@@ -146,6 +139,6 @@ final class TestCallVolumeRule implements ApiAlertWindowRuleInterface, ResetInte
         $this->evaluateAction = null;
         $this->hourlessFindingAdded = false;
         $this->countriesObserved = false;
-        $this->failureIpsObserved = false;
+        $this->invalidSecretIpsObserved = false;
     }
 }

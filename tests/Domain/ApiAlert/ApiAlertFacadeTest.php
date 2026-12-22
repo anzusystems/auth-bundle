@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertListedValues;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOwnerConfirmDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
@@ -15,6 +16,7 @@ use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessToken
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestApiAlertMetric;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestNewCountryRule;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\User;
 use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
@@ -42,6 +44,9 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
     use LogAssertionsTrait;
 
     private const string NOTE = 'Checked with the owner';
+    private const string METRIC = TestApiAlertMetric::NewCountries->value;
+    private const string EVIDENCE_PENDING_VALUES = 'pendingValues';
+    private const string EVIDENCE_CONFIRMED_VALUES = 'confirmedValues';
     private const string CONNECTION_PERSONAL_ACCESS_TOKEN = 'personalAccessToken';
     private const string CONNECTION_GRANT = 'grant';
     private const string CONNECTION_REVOKED = 'revoked';
@@ -53,7 +58,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
 
     public function testResolveOk(): void
     {
-        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $connection = $this->createPersonalAccessTokenConnection();
         $alert = $this->createAlert(connection: $connection);
         $otherAlert = $this->createAlert(connection: $connection, rule: TestNewCountryRule::CODE);
 
@@ -124,7 +129,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
     #[DataProvider('failedDisconnectDataProvider')]
     public function testResolveDisconnectedFails(bool $isRevocationFailed): void
     {
-        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $connection = $this->createPersonalAccessTokenConnection();
         $alert = $this->createAlert(connection: $connection);
         $dto = $this->createResolveDto(alert: $alert, resolution: ApiAlertResolution::Disconnected, note: self::NOTE);
         $admin = $this->getAdmin();
@@ -163,7 +168,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
     #[DataProvider('refusedResolveDataProvider')]
     public function testResolveIsRefused(?ApiAlertResolution $resolution, string $note, ?string $refusal, array $expectedErrors): void
     {
-        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $connection = $this->createPersonalAccessTokenConnection();
         $alert = $this->createAlert(
             connection: $connection,
             status: self::REFUSAL_RESOLVED === $refusal ? ApiAlertStatus::Resolved : ApiAlertStatus::Open,
@@ -242,13 +247,16 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         ?string $expectedException,
         array $expectedErrors,
     ): void {
-        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $connection = $this->createPersonalAccessTokenConnection();
         $alert = $this->createAlert(
             connection: $connection,
             status: self::REFUSAL_RESOLVED === $refusal ? ApiAlertStatus::Resolved : ApiAlertStatus::Open,
             resolution: self::REFUSAL_RESOLVED === $refusal ? ApiAlertResolution::Ok : null,
             ownerNotifiedAt: $isOwnerNotified ? AnzuApp::date() : null,
+            pendingValues: [new ApiAlertListedValues(metric: self::METRIC, values: ['HU', null])],
+            confirmedValues: [new ApiAlertListedValues(metric: self::METRIC, values: ['SK'])],
         );
+        $storedEvidence = $alert->getEvidence();
         $dto = new ApiAlertOwnerConfirmDto();
         $dto->lockingVersion = $alert->getLockingVersion() - (self::REFUSAL_OLD_VERSION === $refusal ? 1 : 0);
         if (self::REFUSAL_CHANGED_MEANWHILE === $refusal) {
@@ -261,6 +269,7 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
             self::assertSame($expectedException, $exception::class);
             self::assertSame($expectedErrors, $exception instanceof ValidationException ? $exception->getFormattedErrors() : []);
             self::assertNull($alert->getOwnerConfirmedAt());
+            self::assertSame($storedEvidence, $alert->getEvidence());
 
             return;
         }
@@ -269,6 +278,26 @@ final class ApiAlertFacadeTest extends AbstractKernelTestCase
         $confirmed = $this->findStoredAlert($alert);
         self::assertNotNull($confirmed->getOwnerConfirmedAt());
         self::assertSame(ApiAlertStatus::Open, $confirmed->getStatus());
+        self::assertSame([], $confirmed->getEvidence()[self::EVIDENCE_PENDING_VALUES]);
+        self::assertSame([['metric' => self::METRIC, 'values' => ['HU', null, 'SK']]], $confirmed->getEvidence()[self::EVIDENCE_CONFIRMED_VALUES]);
+    }
+
+    public function testEvidenceStoredWithoutTheOwnerValuesIsConfirmed(): void
+    {
+        $alert = $this->createAlert(connection: $this->createPersonalAccessTokenConnection(), ownerNotifiedAt: AnzuApp::date());
+        $oldEvidence = array_diff_key($alert->getEvidence(), [self::EVIDENCE_PENDING_VALUES => true, self::EVIDENCE_CONFIRMED_VALUES => true]);
+        $alert->setEvidence($oldEvidence);
+        $this->getEntityManager()->flush();
+        $stored = $this->findStoredAlert($alert);
+        self::assertArrayNotHasKey(self::EVIDENCE_PENDING_VALUES, $stored->getEvidence());
+        $dto = new ApiAlertOwnerConfirmDto();
+        $dto->lockingVersion = $stored->getLockingVersion();
+
+        $this->getFacade()->confirmByOwner(alert: $stored, dto: $dto, user: $this->getUser(UserFixtures::TOKEN_MANAGER_ID));
+
+        $confirmed = $this->findStoredAlert($stored);
+        self::assertNotNull($confirmed->getOwnerConfirmedAt());
+        self::assertSame([], $confirmed->getEvidence()[self::EVIDENCE_CONFIRMED_VALUES]);
     }
 
     /**

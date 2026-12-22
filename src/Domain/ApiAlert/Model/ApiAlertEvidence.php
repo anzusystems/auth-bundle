@@ -8,7 +8,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertComparison;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertWindowHour;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
-use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\SerializerBundle\Attributes\Serialize;
 use DateTimeImmutable;
 
@@ -20,6 +19,7 @@ final readonly class ApiAlertEvidence
     public const int USER_AGENT_FAMILIES_LIMIT = 5;
     public const int CONTEXT_IDS_LIMIT = 5;
     public const int COMPARISON_VALUES_LIMIT = 10;
+    public const int LISTED_VALUES_LIMIT = 50;
 
     /**
      * @param list<ApiAlertComparison> $comparisons
@@ -30,6 +30,8 @@ final readonly class ApiAlertEvidence
      * @param list<string> $userAgentFamilies
      * @param list<string> $contextIds
      * @param list<string> $relatedRules
+     * @param list<ApiAlertListedValues> $pendingValues listed values of the findings the owner has not confirmed yet
+     * @param list<ApiAlertListedValues> $confirmedValues
      */
     public function __construct(
         #[Serialize]
@@ -56,6 +58,10 @@ final readonly class ApiAlertEvidence
         public array $relatedRules = [],
         #[Serialize]
         public ?McpTokenLeak $leak = null,
+        #[Serialize(type: ApiAlertListedValues::class)]
+        public array $pendingValues = [],
+        #[Serialize(type: ApiAlertListedValues::class)]
+        public array $confirmedValues = [],
     ) {
     }
 
@@ -84,20 +90,21 @@ final readonly class ApiAlertEvidence
             userAgentFamilies: array_slice(array: $hour->userAgentFamilies, offset: 0, length: self::USER_AGENT_FAMILIES_LIMIT),
             contextIds: array_slice(array: $hour->contextIds, offset: 0, length: self::CONTEXT_IDS_LIMIT),
             relatedRules: $relatedRules,
+            pendingValues: ApiAlertListedValues::merge(self::collectListedValues($comparisons)),
         );
     }
 
     public function hasNewListedValue(self $stored): bool
     {
-        $storedValues = $stored->collectListedValues();
+        return false === empty(ApiAlertListedValues::merge(
+            lists: self::collectListedValues($this->comparisons),
+            excluded: self::collectListedValues($stored->comparisons),
+        ));
+    }
 
-        return array_any(
-            $this->collectListedValues(),
-            static fn (array $values, string $metric): bool => array_any(
-                $values,
-                static fn (?string $value): bool => false === in_array(needle: $value, haystack: $storedValues[$metric] ?? [], strict: true),
-            ),
-        );
+    public function hasPendingValue(): bool
+    {
+        return false === empty($this->pendingValues);
     }
 
     /**
@@ -106,52 +113,56 @@ final readonly class ApiAlertEvidence
     public function hasFullList(): bool
     {
         return array_any(
-            $this->collectListedValues(),
-            static fn (array $values): bool => count($values) >= self::COMPARISON_VALUES_LIMIT,
+            $this->comparisons,
+            static fn (ApiAlertComparison $comparison): bool => is_array($comparison->observed)
+                && count($comparison->observed) >= self::COMPARISON_VALUES_LIMIT,
         );
     }
 
     /**
-     * Keeps the values the owner confirmed in the lists, so that one that comes back does not count as new. The numbers
-     * come from this evidence.
+     * Takes over the lists of the stored evidence, so a value the owner has not confirmed yet waits for them also when
+     * the later findings do not have it.
      */
-    public function mergeConfirmedLists(self $confirmed): self
+    public function withStoredValues(self $stored): self
     {
-        $confirmedLists = array_filter($confirmed->comparisons, static fn (ApiAlertComparison $comparison): bool => is_array($comparison->observed));
-        $confirmedMetrics = array_map(static fn (ApiAlertComparison $comparison): string => $comparison->metric, $confirmedLists);
-        $otherComparisons = array_filter(
-            $this->comparisons,
-            static fn (ApiAlertComparison $comparison): bool => false === is_array($comparison->observed)
-                || false === in_array(needle: $comparison->metric, haystack: $confirmedMetrics, strict: true),
-        );
-        $mergedLists = array_map(
-            fn (ApiAlertComparison $confirmedList): ApiAlertComparison => $this->findList($confirmedList->metric)?->mergeConfirmed($confirmedList) ?? $confirmedList,
-            $confirmedLists,
-        );
-
-        return clone ($this, ['comparisons' => [...array_values($otherComparisons), ...array_values($mergedLists)]]);
-    }
-
-    private function findList(string $metric): ?ApiAlertComparison
-    {
-        return array_find(
-            $this->comparisons,
-            static fn (ApiAlertComparison $comparison): bool => is_array($comparison->observed) && StringHelper::isSame($comparison->metric, $metric),
-        );
+        return clone ($this, [
+            'pendingValues' => ApiAlertListedValues::merge(
+                lists: [...$this->pendingValues, ...$stored->pendingValues],
+                excluded: $stored->confirmedValues,
+            ),
+            'confirmedValues' => $stored->confirmedValues,
+        ]);
     }
 
     /**
-     * @return array<string, list<string|null>> by metric, without the comparisons of numbers
+     * The values of the last finding go before the older confirmed ones, so the limit does not cut a value that is still used.
      */
-    private function collectListedValues(): array
+    public function withPendingValuesConfirmed(): self
     {
-        $values = [];
-        foreach ($this->comparisons as $comparison) {
+        return clone ($this, [
+            'pendingValues' => [],
+            'confirmedValues' => ApiAlertListedValues::merge([
+                ...$this->pendingValues,
+                ...self::collectListedValues($this->comparisons),
+                ...$this->confirmedValues,
+            ]),
+        ]);
+    }
+
+    /**
+     * @param list<ApiAlertComparison> $comparisons
+     *
+     * @return list<ApiAlertListedValues> without the comparisons of numbers
+     */
+    private static function collectListedValues(array $comparisons): array
+    {
+        $lists = [];
+        foreach ($comparisons as $comparison) {
             if (is_array($comparison->observed)) {
-                $values[$comparison->metric] = [...$values[$comparison->metric] ?? [], ...$comparison->observed];
+                $lists[] = new ApiAlertListedValues(metric: $comparison->metric, values: $comparison->observed);
             }
         }
 
-        return $values;
+        return $lists;
     }
 }

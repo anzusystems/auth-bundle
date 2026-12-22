@@ -92,7 +92,8 @@ final readonly class McpTokenFailure
      */
     public function isLimitedByConnection(): bool
     {
-        // The engine skips revoked and expired connections, so a limit per IP is enough for their refusals.
+        // The engine skips revoked and expired connections, so a limit per IP is enough for their refusals. An expired
+        // access token of an active connection has the reason Expired too and shares that limit.
         return $this->connection instanceof McpConnection
             && false === $this->reason->in([McpTokenFailureReason::Revoked, McpTokenFailureReason::Expired]);
     }

@@ -13,7 +13,6 @@ use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use DateTimeImmutable;
-use Doctrine\Common\Collections\Collection;
 
 final class ApiAlertManager extends AbstractManager
 {
@@ -104,18 +103,12 @@ final class ApiAlertManager extends AbstractManager
         $this->entityManager->detach($alert);
     }
 
-    /**
-     * @return Collection<int, AbstractApiAlert>
-     */
-    public function resolveAllOpenByConnection(McpConnection $connection, ApiAlertResolution $resolution, ?AnzuUser $by): Collection
+    public function resolveAllOpenByConnection(McpConnection $connection, ApiAlertResolution $resolution, ?AnzuUser $by): void
     {
-        $alerts = $this->alertRepository->findAllOpenByConnections([$connection]);
-        foreach ($alerts as $alert) {
+        foreach ($this->alertRepository->findAllOpenByConnections([$connection]) as $alert) {
             $this->resolve(alert: $alert, resolution: $resolution, by: $by, flush: false);
         }
         $this->flush();
-
-        return $alerts;
     }
 
     public function markOwnerNotified(AbstractApiAlert $alert, bool $flush = true): AbstractApiAlert
@@ -130,13 +123,19 @@ final class ApiAlertManager extends AbstractManager
         return $alert;
     }
 
-    public function confirmByOwner(AbstractApiAlert $alert, bool $flush = true): AbstractApiAlert
+    /**
+     * @param array<string, mixed> $evidence
+     */
+    public function confirmByOwner(AbstractApiAlert $alert, array $evidence, bool $flush = true): AbstractApiAlert
     {
         if ($alert->getOwnerConfirmedAt() instanceof DateTimeImmutable) {
             return $alert;
         }
         $this->trackModification($alert);
-        $alert->setOwnerConfirmedAt(AnzuApp::date());
+        $alert
+            ->setOwnerConfirmedAt(AnzuApp::date())
+            ->setEvidence($evidence)
+        ;
         $this->flush($flush);
 
         return $alert;
@@ -144,10 +143,15 @@ final class ApiAlertManager extends AbstractManager
 
     /**
      * Puts the alert back after its confirmByOwner() was rolled back, see revertResolution().
+     *
+     * @param array<string, mixed> $evidence
      */
-    public function revertOwnerConfirmation(AbstractApiAlert $alert): void
+    public function revertOwnerConfirmation(AbstractApiAlert $alert, array $evidence): void
     {
-        $alert->setOwnerConfirmedAt(null);
+        $alert
+            ->setOwnerConfirmedAt(null)
+            ->setEvidence($evidence)
+        ;
         $this->entityManager->detach($alert);
     }
 }

@@ -58,16 +58,19 @@ final class PersonalAccessTokenRevocationTest extends AbstractKernelTestCase
             'expectedParams' => [McpConnectionRevocationCause::PARAM_BY_USER_ID => null],
         ];
         yield 'by a rule' => [
-            'cause' => McpConnectionRevocationCause::createAuto(rule: TestCallVolumeRule::CODE, alertId: self::ALERT_ID),
+            'cause' => McpConnectionRevocationCause::createAuto(rule: TestCallVolumeRule::CODE, alertId: McpOAuthTestConfiguration::ALERT_ID),
             'expectedOperation' => ApiLogConnectionOperation::AutoRevoked,
-            'expectedParams' => [McpConnectionRevocationCause::PARAM_RULE => TestCallVolumeRule::CODE, McpConnectionRevocationCause::PARAM_ALERT_ID => self::ALERT_ID],
+            'expectedParams' => [
+                McpConnectionRevocationCause::PARAM_RULE => TestCallVolumeRule::CODE,
+                McpConnectionRevocationCause::PARAM_ALERT_ID => McpOAuthTestConfiguration::ALERT_ID,
+            ],
         ];
     }
 
     public function testTokenRevokedMeanwhileIsNotRecordedAgain(): void
     {
         $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;
-        $revokedMeanwhileAt = new DateTimeImmutable(self::REVOKED_MEANWHILE_AT);
+        $revokedMeanwhileAt = new DateTimeImmutable(McpOAuthTestConfiguration::REVOKED_MEANWHILE_AT);
         $this->getEntityManager()->getConnection()->update(
             table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
             data: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => $revokedMeanwhileAt],
@@ -77,7 +80,7 @@ final class PersonalAccessTokenRevocationTest extends AbstractKernelTestCase
 
         $this->getFacade()->revoke(personalAccessToken: $personalAccessToken, cause: McpConnectionRevocationCause::createByUser());
 
-        self::assertSame(self::REVOKED_MEANWHILE_AT, $personalAccessToken->getRevokedAt()?->format('Y-m-d H:i:s'));
+        self::assertEquals($revokedMeanwhileAt, $personalAccessToken->getRevokedAt());
         self::assertSame([], $this->getRevocationRecords());
     }
 

@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Tests\Data\ApiAlert;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertListedValues;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
@@ -27,7 +28,6 @@ use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageAnomalyDetectorInterface;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Factory\ApiUsageHourlyFactory;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageProcessedHours;
-use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
@@ -55,7 +55,7 @@ trait ApiAlertTestTrait
      * @param list<ApiLogValueCount> $countries
      * @param list<ApiLogValueCount> $asns
      * @param list<ApiLogValueCount> $ips
-     * @param list<ApiLogValueCount> $failureIps
+     * @param list<ApiLogValueCount> $invalidSecretIps
      * @param list<ApiLogValueCount> $userAgents
      * @param list<ApiLogValueCount> $failureReasons
      * @param list<string> $contextIds
@@ -70,7 +70,7 @@ trait ApiAlertTestTrait
         array $countries = [],
         array $asns = [],
         array $ips = [],
-        array $failureIps = [],
+        array $invalidSecretIps = [],
         array $userAgents = [],
         array $failureReasons = [],
         array $contextIds = [],
@@ -106,7 +106,7 @@ trait ApiAlertTestTrait
             contextIds: $contextIds,
             distinctIps: count($ips),
             ips: $ips,
-            failureIps: $failureIps,
+            invalidSecretIps: $invalidSecretIps,
             countries: $countries,
             asns: $asns,
             userAgents: $userAgents,
@@ -136,6 +136,10 @@ trait ApiAlertTestTrait
         $this->detectProcessedHours($hour, $hour->modify('+1 hour'), ...$groups);
     }
 
+    /**
+     * @param list<ApiAlertListedValues> $pendingValues
+     * @param list<ApiAlertListedValues> $confirmedValues
+     */
     protected function createAlert(
         McpConnection $connection,
         int $userId = UserFixtures::TOKEN_MANAGER_ID,
@@ -149,6 +153,8 @@ trait ApiAlertTestTrait
         ?DateTimeImmutable $ownerConfirmedAt = null,
         ApiLogChannel $channel = ApiLogChannel::Mcp,
         ?string $credentialName = null,
+        array $pendingValues = [],
+        array $confirmedValues = [],
     ): AbstractApiAlert {
         $seenAt = $lastSeenAt ?? AnzuApp::date();
         $evidence = new ApiAlertEvidence(
@@ -157,6 +163,8 @@ trait ApiAlertTestTrait
             comparisons: [],
             params: [],
             historyDays: self::HISTORY_DAYS,
+            pendingValues: $pendingValues,
+            confirmedValues: $confirmedValues,
         );
         $alert = new ApiAlert()
             ->setRule($rule)
@@ -206,13 +214,18 @@ trait ApiAlertTestTrait
         $groups = [];
         for ($index = 0; $index < $count; ++$index) {
             $groups[] = $this->createGroup(
-                connection: $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection(),
+                connection: $this->createPersonalAccessTokenConnection(),
                 hour: $hour,
                 asns: [new ApiLogValueCount(value: self::BATCH_ASN, count: self::FINDING_CALLS)],
             );
         }
 
         return $groups;
+    }
+
+    protected function createPersonalAccessTokenConnection(int $userId = UserFixtures::TOKEN_MANAGER_ID): McpConnection
+    {
+        return $this->createToken($userId)->personalAccessToken->getMcpConnection();
     }
 
     protected function createGrant(
@@ -283,11 +296,6 @@ trait ApiAlertTestTrait
     protected function getAlertNotifier(): RecordingApiAlertNotifier
     {
         return self::getContainer()->get(RecordingApiAlertNotifier::class);
-    }
-
-    protected function setConsoleCurrentUser(): void
-    {
-        self::getContainer()->get(CurrentAnzuUserProvider::class)->setConsoleCurrentUser();
     }
 
     /**

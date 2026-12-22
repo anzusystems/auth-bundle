@@ -28,6 +28,9 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRuleFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleConfigFactory;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleDtoFactory;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertWindowHourFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
@@ -37,6 +40,7 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints\ApiAlertRuleUpdateValidValidator;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
@@ -75,6 +79,9 @@ use AnzuSystems\AuthBundle\Security\AuthenticationFailureHandler;
 use AnzuSystems\AuthBundle\Security\AuthenticationSuccessHandler;
 use AnzuSystems\AuthBundle\Security\PersonalAccessTokenToolScopeProvider;
 use AnzuSystems\AuthBundle\Security\Voter\McpVoter;
+use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertComparisonThresholdHandler;
+use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertComparisonValueHandler;
+use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertEvidenceHandler;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlert;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlertRuleSetting;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\McpOAuthGrant;
@@ -153,6 +160,13 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
         ApiAlertFacade::class,
         ApiAlertRuleFacade::class,
         ApiAlertNotificationFacade::class,
+        ApiAlertRuleConfigFactory::class,
+        ApiAlertRuleDtoFactory::class,
+        ApiAlertWindowHourFactory::class,
+        ApiAlertRuleUpdateValidValidator::class,
+        ApiAlertComparisonValueHandler::class,
+        ApiAlertComparisonThresholdHandler::class,
+        ApiAlertEvidenceHandler::class,
         NoopApiAlertNotifier::class,
         ApiAlertNotifierInterface::class,
         ApiUsageAnomalyDetectorInterface::class,
@@ -465,18 +479,23 @@ final class AnzuSystemsAuthExtensionTest extends TestCase
      */
     public static function invalidApiAlertDataProvider(): iterable
     {
-        yield 'without entity_class' => [
-            ['enabled' => true, 'rule_setting_entity_class' => ApiAlertRuleSetting::class],
-            self::PERSONAL_ACCESS_TOKEN_CONFIG,
-            InvalidArgumentException::class,
-            '"anzu_systems_auth.api_alert.entity_class"',
-        ];
-        yield 'entity class of another kind' => [
-            ['entity_class' => PersonalAccessToken::class] + self::API_ALERT_CONFIG,
-            self::PERSONAL_ACCESS_TOKEN_CONFIG,
-            InvalidConfigurationException::class,
-            'Invalid api_alert entity_class',
-        ];
+        foreach (['entity_class', 'rule_setting_entity_class'] as $option) {
+            $config = self::API_ALERT_CONFIG;
+            unset($config[$option]);
+
+            yield 'without ' . $option => [
+                $config,
+                self::PERSONAL_ACCESS_TOKEN_CONFIG,
+                InvalidArgumentException::class,
+                sprintf('"anzu_systems_auth.api_alert.%s"', $option),
+            ];
+            yield $option . ' of another kind' => [
+                [$option => PersonalAccessToken::class] + self::API_ALERT_CONFIG,
+                self::PERSONAL_ACCESS_TOKEN_CONFIG,
+                InvalidConfigurationException::class,
+                sprintf('Invalid api_alert %s', $option),
+            ];
+        }
         yield 'history shorter than a week' => [
             ['history_days' => 6, 'learning_days' => 3] + self::API_ALERT_CONFIG,
             self::PERSONAL_ACCESS_TOKEN_CONFIG,

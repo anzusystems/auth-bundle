@@ -39,7 +39,7 @@ final readonly class ApiAlertWindowHourFactory
             asns: $this->collectAsns($groups),
             userAgentFamilies: $this->collectUserAgentFamilies($groups),
             ips: $this->collectIps($groups, static fn (ApiLogHourlyGroup $group): array => $group->ips),
-            failureIps: $this->collectIps($groups, static fn (ApiLogHourlyGroup $group): array => $group->failureIps),
+            invalidSecretIps: $this->collectIps($groups, static fn (ApiLogHourlyGroup $group): array => $group->invalidSecretIps),
             contextIds: $this->collectContextIds($groups),
             credentialName: $credential->name,
             credentialClientId: $credential->clientId,

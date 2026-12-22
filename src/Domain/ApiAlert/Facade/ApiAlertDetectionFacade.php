@@ -12,7 +12,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertConnection;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertDetectedFinding;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertDetectionBatch;
-use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Rule\ApiAlertDetectionContext;
@@ -25,6 +24,8 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingReposit
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
+use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageAnomalyDetectorInterface;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageProcessLock;
 use AnzuSystems\CommonBundle\Domain\ApiUsage\Model\ApiUsageProcessedHours;
@@ -35,11 +36,10 @@ use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\Contracts\AnzuApp;
-use AnzuSystems\SerializerBundle\Exception\SerializerException;
-use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
+use Doctrine\ORM\OptimisticLockException;
 use Generator;
 use LogicException;
 use Psr\Log\LoggerInterface;
@@ -66,7 +66,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         private ApiAlertNotificationFacade $notificationFacade,
         private ApiUsageProcessLock $processLock,
         private CurrentAnzuUserProvider $currentUserProvider,
-        private Serializer $serializer,
         private LoggerInterface $logger,
     ) {
     }
@@ -338,7 +337,7 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
 
     /**
      * Null for a finding of an hour older than the alert. The same hour writes only a higher severity or a listed value
-     * the stored evidence does not have. The confirmation of the owner holds only for the listed values they saw.
+     * the last stored finding does not have. The confirmation of the owner holds only for the listed values they confirmed.
      */
     private function updateAlert(AbstractApiAlert $alert, AbstractApiAlert $found): ?AbstractApiAlert
     {
@@ -348,55 +347,55 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
             return null;
         }
         $isNewerHour = $foundHour > $alertHour;
-        $storedEvidence = $this->deserializeEvidence($alert);
-        $foundEvidence = $this->deserializeEvidence($found);
-        $hasNewListedValue = $foundEvidence->hasNewListedValue($storedEvidence);
-        if (false === $isNewerHour && false === $hasNewListedValue && false === $found->getSeverity()->isHigherThan($alert->getSeverity())) {
+        $storedEvidence = $this->alertFactory->createEvidenceFromAlert($alert);
+        $foundEvidence = $this->alertFactory->createEvidenceFromAlert($found);
+        if (false === $isNewerHour
+            && false === $foundEvidence->hasNewListedValue($storedEvidence)
+            && false === $found->getSeverity()->isHigherThan($alert->getSeverity())
+        ) {
             return $alert;
         }
-        $isConfirmed = $alert->getOwnerConfirmedAt() instanceof DateTimeImmutable;
-        /** @var array<string, mixed> $evidence */
-        $evidence = $this->serializer->toArray($isConfirmed ? $foundEvidence->mergeConfirmedLists($storedEvidence) : $foundEvidence);
+        $evidence = $foundEvidence->withStoredValues($storedEvidence);
 
         return $this->alertManager->updateFromFinding(
             alert: $alert,
             found: $found,
-            evidence: $evidence,
+            evidence: $this->alertFactory->createEvidenceData($evidence),
             isNewerHour: $isNewerHour,
-            isConfirmationLost: $isConfirmed && ($hasNewListedValue || $foundEvidence->hasFullList()),
+            isConfirmationLost: $alert->getOwnerConfirmedAt() instanceof DateTimeImmutable
+                && ($evidence->hasPendingValue() || $evidence->hasFullList()),
         );
-    }
-
-    /**
-     * @throws SerializerException
-     */
-    private function deserializeEvidence(AbstractApiAlert $alert): ApiAlertEvidence
-    {
-        /** @var ApiAlertEvidence $evidence */
-        $evidence = $this->serializer->fromArray($alert->getEvidence(), ApiAlertEvidence::class);
-
-        return $evidence;
     }
 
     /**
      * False when the revocation failed; the alert then stays open. The alerts of a connection someone else revoked
      * meanwhile are closed by that revocation, which knows its reason and user.
+     *
+     * @throws OptimisticLockException when the alert changed meanwhile; the connection stays and the next run decides again
      */
     private function disconnect(AbstractApiAlert $alert, ApiAlertDetectedFinding $detected, ApiAlertDetectionBatch $batch): bool
     {
         $connection = $detected->connection->connection;
         try {
-            $isRevoked = $this->connectionFacade->revoke(
-                connection: $connection,
-                cause: McpConnectionRevocationCause::createAuto(rule: $alert->getRule(), alertId: (int) $alert->getId()),
-            );
+            $revokedCredential = $this->storeDisconnect(alert: $alert, connection: $connection);
+        } catch (OptimisticLockException $exception) {
+            $this->alertManager->revertResolution($alert);
+
+            throw $exception;
         } catch (Throwable $exception) {
+            if (false === $alert->isOpen()) {
+                $this->alertManager->revertResolution($alert);
+            }
             $this->logAutoDisconnectFailed(alert: $alert, exception: $exception);
 
             return false;
         }
-        if ($isRevoked) {
+        if (null !== $revokedCredential) {
             $batch->markDisconnected($connection);
+            $this->connectionFacade->recordRevocation(
+                credential: $revokedCredential,
+                cause: McpConnectionRevocationCause::createAuto(rule: $alert->getRule(), alertId: (int) $alert->getId()),
+            );
             $this->notificationFacade->notifyAutoDisconnected($alert);
 
             return true;
@@ -409,6 +408,33 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
         $this->logAutoDisconnectFailed(alert: $alert, exception: null);
 
         return false;
+    }
+
+    /**
+     * The version of the alert is checked when it is resolved, so a change of it meanwhile rolls the revocation back.
+     *
+     * @return AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null the credential revoked by this call
+     *
+     * @throws Throwable
+     */
+    private function storeDisconnect(
+        AbstractApiAlert $alert,
+        McpConnection $connection,
+    ): AbstractPersonalAccessToken|AbstractMcpOAuthGrant|null {
+        $this->alertManager->beginTransaction();
+        try {
+            $revokedCredential = $this->connectionFacade->storeRevocation($connection);
+            if (null !== $revokedCredential) {
+                $this->alertManager->resolve(alert: $alert, resolution: ApiAlertResolution::AutoDisconnected, by: null);
+            }
+        } catch (Throwable $exception) {
+            $this->alertManager->rollback();
+
+            throw $exception;
+        }
+        $this->alertManager->commit();
+
+        return $revokedCredential;
     }
 
     /**
@@ -440,10 +466,6 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
      */
     private function createLogContext(string $code, McpConnection $connection): array
     {
-        return [
-            'rule' => $code,
-            'credentialType' => $connection->authMethod->value,
-            'credentialId' => $connection->id,
-        ];
+        return ['rule' => $code, ...$connection->toLogContext()];
     }
 }

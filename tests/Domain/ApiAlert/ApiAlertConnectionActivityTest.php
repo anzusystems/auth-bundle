@@ -152,7 +152,7 @@ final class ApiAlertConnectionActivityTest extends TestCase
             asns: $asns,
             userAgentFamilies: $userAgentFamilies,
             ips: [],
-            failureIps: [],
+            invalidSecretIps: [],
             contextIds: [],
             credentialName: 'Example client',
             credentialClientId: null,

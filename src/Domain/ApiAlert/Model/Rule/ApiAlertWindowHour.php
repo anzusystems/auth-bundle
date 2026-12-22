@@ -15,7 +15,7 @@ final readonly class ApiAlertWindowHour
      * @param list<int|null> $asns
      * @param list<string> $userAgentFamilies
      * @param list<string> $ips
-     * @param list<string> $failureIps the IPs of the rejected authentications
+     * @param list<string> $invalidSecretIps the IPs of the authentications refused for a wrong secret
      * @param list<string> $contextIds
      */
     public function __construct(
@@ -30,7 +30,7 @@ final readonly class ApiAlertWindowHour
         public array $asns,
         public array $userAgentFamilies,
         public array $ips,
-        public array $failureIps,
+        public array $invalidSecretIps,
         public array $contextIds,
         public string $credentialName,
         public ?string $credentialClientId,

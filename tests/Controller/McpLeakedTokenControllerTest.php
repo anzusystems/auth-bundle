@@ -205,8 +205,8 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
             $records[0][ApiLog::FIELD_PARAMS][McpTokenLeak::PARAM_URL],
         );
         $leak = $this->findRevocationAlert($result->personalAccessToken->getMcpConnection())->getEvidence()['leak'];
-        self::assertSame($expectedSource, $leak['source']);
-        self::assertSame($expectedUrl, $leak['url']);
+        self::assertSame($expectedSource, $leak[McpTokenLeak::PARAM_SOURCE]);
+        self::assertSame($expectedUrl, $leak[McpTokenLeak::PARAM_URL]);
     }
 
     /**
@@ -244,8 +244,8 @@ final class McpLeakedTokenControllerTest extends AbstractControllerTestCase
         self::assertNull($records[0][ApiLog::FIELD_PARAMS][McpTokenLeak::PARAM_SOURCE]);
         self::assertNull($records[0][ApiLog::FIELD_PARAMS][McpTokenLeak::PARAM_URL]);
         $leak = $this->findRevocationAlert($result->personalAccessToken->getMcpConnection())->getEvidence()['leak'];
-        self::assertNull($leak['source']);
-        self::assertNull($leak['url']);
+        self::assertNull($leak[McpTokenLeak::PARAM_SOURCE]);
+        self::assertNull($leak[McpTokenLeak::PARAM_URL]);
     }
 
     /**

@@ -97,16 +97,17 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
     public function testGrantRevokedMeanwhileIsNotRecordedAgain(): void
     {
         $grant = $this->createGrant(UserFixtures::TOKEN_MANAGER_ID);
+        $revokedMeanwhileAt = new DateTimeImmutable(McpOAuthTestConfiguration::REVOKED_MEANWHILE_AT);
         $this->getDbalConnection()->update(
             table: McpOAuthTestConfiguration::GRANT_TABLE,
-            data: [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => new DateTimeImmutable(self::REVOKED_MEANWHILE_AT)],
+            data: [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => $revokedMeanwhileAt],
             criteria: ['id' => $grant->getId()],
             types: [McpOAuthTestConfiguration::GRANT_COLUMN_REVOKED_AT => Types::DATETIME_IMMUTABLE],
         );
 
         $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createByUser());
 
-        self::assertSame(self::REVOKED_MEANWHILE_AT, $grant->getRevokedAt()?->format('Y-m-d H:i:s'));
+        self::assertEquals($revokedMeanwhileAt, $grant->getRevokedAt());
         self::assertSame([], $this->getRevocationRecords());
     }
 
@@ -140,11 +141,11 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
     public static function causeDataProvider(): iterable
     {
         yield 'by a rule' => [
-            'cause' => McpConnectionRevocationCause::createAuto(rule: TestCallVolumeRule::CODE, alertId: self::ALERT_ID),
+            'cause' => McpConnectionRevocationCause::createAuto(rule: TestCallVolumeRule::CODE, alertId: McpOAuthTestConfiguration::ALERT_ID),
             'expectedOperation' => ApiLogConnectionOperation::AutoRevoked,
             'expectedParams' => [
                 McpConnectionRevocationCause::PARAM_RULE => TestCallVolumeRule::CODE,
-                McpConnectionRevocationCause::PARAM_ALERT_ID => self::ALERT_ID,
+                McpConnectionRevocationCause::PARAM_ALERT_ID => McpOAuthTestConfiguration::ALERT_ID,
             ],
         ];
         yield 'after a leak' => [

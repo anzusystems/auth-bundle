@@ -75,7 +75,7 @@ final readonly class PersonalAccessTokenFacade
         $personalAccessToken = new $this->entityClass();
         $personalAccessToken
             ->setUser($user)
-            ->setName($name)
+            ->setName(trim($name))
             ->setSelector($selector)
             ->setTokenHash($this->tokenUtil->createTokenHash($plainToken, (int) $user->getId()))
             ->setWriteTools($writeTools)

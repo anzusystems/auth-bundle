@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Domain\ApiAlert;
 
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertDetectionFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\ApiAlertEvidence;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOwnerConfirmDto;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertConnectionType;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertResolution;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertSeverity;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertState;
@@ -36,14 +39,17 @@ use AnzuSystems\CommonBundle\Log\Model\ApiLogCredential;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogHourlyGroup;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogValueCount;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\CommonBundle\Util\ResourceLocker;
 use AnzuSystems\Contracts\AnzuApp;
+use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Event\PostPersistEventArgs;
 use Doctrine\ORM\Event\PrePersistEventArgs;
 use Doctrine\ORM\Events;
@@ -110,7 +116,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $evidence = $alert->getEvidence();
         self::assertSame($hour->format(self::SERIALIZER_DATE_FORMAT), $evidence['hour']);
         self::assertSame(self::HISTORY_DAYS, $evidence['historyDays']);
-        self::assertSame('local', $evidence['connectionType']);
+        self::assertSame(ApiAlertConnectionType::Local->value, $evidence['connectionType']);
         self::assertEquals(
             [['metric' => TestApiAlertMetric::CallsPerHour->value, 'observed' => self::FINDING_CALLS, 'baseline' => null, 'threshold' => TestCallVolumeParam::MIN_CALLS]],
             $evidence['comparisons'],
@@ -604,6 +610,53 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $this->assertNoAutoDisconnect();
     }
 
+    /**
+     * @param array<string, string> $columns
+     */
+    #[DataProvider('changedBeforeDisconnectDataProvider')]
+    public function testAlertChangedJustBeforeTheAutoDisconnectKeepsTheConnection(
+        array $columns,
+        ApiAlertState $expectedState,
+    ): void {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $alert = $this->createAlert(connection: $connection, lastSeenAt: $hour);
+        $this->createRuleSetting(autoDisconnect: true);
+        self::getContainer()->get(TestCallVolumeRule::class)->runOnEvaluate(fn () => $this->changeAlertAfterItsNextLoad($alert, $columns));
+
+        $this->detect($this->createGroup(connection: $connection, hour: $hour));
+
+        self::getContainer()->get(ManagerRegistry::class)->resetManager();
+        self::assertSame($expectedState, $this->findAlert($connection)->getState());
+        self::assertNull($this->getStoredToken($connection->id)->getRevokedAt());
+        $this->assertLoggedMessageCount(
+            expectedCount: 1,
+            level: Level::Error,
+            message: ApiAlertDetectionFacade::LOG_MESSAGE_FINDING_FAILED,
+        );
+        self::assertSame([], $this->getAlertNotifier()->escalatedAlertIds);
+        self::assertSame([], $this->getAlertNotifier()->autoDisconnectedAlertIds);
+        self::assertSame([], $this->getConnectionRecords(ApiLogConnectionOperation::AutoRevoked));
+    }
+
+    /**
+     * @return iterable<string, array{columns: array<string, string>, expectedState: ApiAlertState}>
+     */
+    public static function changedBeforeDisconnectDataProvider(): iterable
+    {
+        yield 'resolved as ok' => [
+            'columns' => [
+                McpOAuthTestConfiguration::ALERT_COLUMN_STATUS => ApiAlertStatus::Resolved->value,
+                McpOAuthTestConfiguration::ALERT_COLUMN_RESOLUTION => ApiAlertResolution::Ok->value,
+            ],
+            'expectedState' => ApiAlertState::Ok,
+        ];
+        yield 'confirmed by the owner' => [
+            'columns' => [McpOAuthTestConfiguration::ALERT_COLUMN_OWNER_CONFIRMED_AT => McpOAuthTestConfiguration::REVOKED_MEANWHILE_AT],
+            'expectedState' => ApiAlertState::OwnerConfirmed,
+        ];
+    }
+
     public function testAlertConfirmedDuringTheRunIsClosedByTheAutoDisconnect(): void
     {
         $connection = $this->createConnection();
@@ -727,6 +780,19 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             'hourOffset' => '+0 hours',
             'countries' => $fullList,
         ];
+        yield 'confirmed full list in the same hour with a higher severity' => [
+            ...$row,
+            'confirmedCountries' => $fullList,
+            'hourOffset' => '+0 hours',
+            'calls' => self::HIGH_CALLS,
+            'countries' => $fullList,
+        ];
+        yield 'confirmed country in the same hour with a higher severity' => [
+            ...$confirmedRow,
+            'hourOffset' => '+0 hours',
+            'calls' => self::HIGH_CALLS,
+            'countries' => [self::NEW_COUNTRY],
+        ];
         yield 'one of the confirmed countries in a newer hour' => [
             ...$confirmedRow,
             'confirmedCountries' => [self::NEW_COUNTRY, self::OTHER_COUNTRY],
@@ -737,21 +803,21 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
 
     /**
      * @param list<string> $ips
-     * @param list<string> $failureIps
+     * @param list<string> $invalidSecretIps
      */
-    #[DataProvider('ownerConfirmationOfFailureIpsDataProvider')]
+    #[DataProvider('ownerConfirmationOfInvalidSecretIpsDataProvider')]
     public function testOwnerConfirmationHoldsForTheIpsOfTheRejectedAttempts(
         array $ips,
-        array $failureIps,
+        array $invalidSecretIps,
         ApiAlertState $expectedState,
         int $expectedNewWarnings,
     ): void {
         $connection = $this->createConnection();
         $hour = $this->createWindowHour();
         $this->createRuleSetting(ownerNotify: true);
-        self::getContainer()->get(TestCallVolumeRule::class)->observeFailureIps();
+        self::getContainer()->get(TestCallVolumeRule::class)->observeInvalidSecretIps();
         $seenIps = $this->createValueCounts([self::SEEN_IP]);
-        $this->detect($this->createGroup(connection: $connection, hour: $hour, ips: $seenIps, failureIps: $seenIps));
+        $this->detect($this->createGroup(connection: $connection, hour: $hour, ips: $seenIps, invalidSecretIps: $seenIps));
         $this->confirmAlert($this->findAlert($connection));
         $warnings = count($this->getAlertNotifier()->ownerWarningAlertIds);
 
@@ -759,7 +825,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             connection: $connection,
             hour: $hour,
             ips: $this->createValueCounts($ips),
-            failureIps: $this->createValueCounts($failureIps),
+            invalidSecretIps: $this->createValueCounts($invalidSecretIps),
         ));
 
         $alert = $this->findAlert($connection);
@@ -771,21 +837,21 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     }
 
     /**
-     * @return iterable<string, array{ips: list<string>, failureIps: list<string>, expectedState: ApiAlertState, expectedNewWarnings: int}>
+     * @return iterable<string, array{ips: list<string>, invalidSecretIps: list<string>, expectedState: ApiAlertState, expectedNewWarnings: int}>
      */
-    public static function ownerConfirmationOfFailureIpsDataProvider(): iterable
+    public static function ownerConfirmationOfInvalidSecretIpsDataProvider(): iterable
     {
         $bothIps = [self::SEEN_IP, self::OTHER_IP];
         $confirmedRow = ['expectedState' => ApiAlertState::OwnerConfirmed, 'expectedNewWarnings' => 0];
 
         yield 'new IP of a rejected attempt' => [
             'ips' => $bothIps,
-            'failureIps' => $bothIps,
+            'invalidSecretIps' => $bothIps,
             'expectedState' => ApiAlertState::Open,
             'expectedNewWarnings' => 1,
         ];
-        yield 'seen IP of a rejected attempt' => ['ips' => [self::SEEN_IP], 'failureIps' => [self::SEEN_IP], ...$confirmedRow];
-        yield 'new IP of a call of the owner' => ['ips' => $bothIps, 'failureIps' => [self::SEEN_IP], ...$confirmedRow];
+        yield 'seen IP of a rejected attempt' => ['ips' => [self::SEEN_IP], 'invalidSecretIps' => [self::SEEN_IP], ...$confirmedRow];
+        yield 'new IP of a call of the owner' => ['ips' => $bothIps, 'invalidSecretIps' => [self::SEEN_IP], ...$confirmedRow];
     }
 
     public function testValueConfirmedInAnEarlierHourKeepsTheConfirmation(): void
@@ -814,7 +880,13 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         self::assertSame(ApiAlertState::OwnerConfirmed, $alert->getState());
         self::assertSame(3, $alert->getOccurrences());
         self::assertSame(self::FINDING_CALLS + 5, $alert->getEvidence()['comparisons'][0]['observed']);
-        self::assertSame([self::NEW_COUNTRY, self::OTHER_COUNTRY], $alert->getEvidence()['comparisons'][1]['observed']);
+        self::assertSame([self::NEW_COUNTRY], $alert->getEvidence()['comparisons'][1]['observed']);
+        $this->assertOwnerValues(
+            alert: $alert,
+            metric: TestApiAlertMetric::NewCountries,
+            expectedPending: [],
+            expectedConfirmed: [self::NEW_COUNTRY, self::OTHER_COUNTRY],
+        );
         self::assertCount($warnings, $this->getAlertNotifier()->ownerWarningAlertIds);
     }
 
@@ -823,21 +895,116 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $connection = $this->createConnection();
         $hour = $this->createWindowHour();
         $this->createRuleSetting(ownerNotify: true);
-        self::getContainer()->get(TestCallVolumeRule::class)->observeFailureIps();
-        $this->detectFailureIps($connection, $hour, [self::SEEN_IP, self::OTHER_IP]);
+        self::getContainer()->get(TestCallVolumeRule::class)->observeInvalidSecretIps();
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour, invalidSecretIps: [self::SEEN_IP, self::OTHER_IP]);
         $this->confirmAlert($this->findAlert($connection));
 
-        $this->detectFailureIps($connection, $hour->modify('+1 hour'), [self::SEEN_IP, self::THIRD_IP]);
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+1 hour'), invalidSecretIps: [self::SEEN_IP, self::THIRD_IP]);
         $alert = $this->findAlert($connection);
         self::assertSame(ApiAlertState::Open, $alert->getState());
-        self::assertSame([self::THIRD_IP, self::SEEN_IP, self::OTHER_IP], $alert->getEvidence()['comparisons'][1]['observed']);
+        self::assertSame([self::SEEN_IP, self::THIRD_IP], $alert->getEvidence()['comparisons'][1]['observed']);
+        $this->assertOwnerValues(
+            alert: $alert,
+            metric: TestApiAlertMetric::InvalidSecretIps,
+            expectedPending: [self::THIRD_IP],
+            expectedConfirmed: [self::SEEN_IP, self::OTHER_IP],
+        );
         $this->confirmAlert($alert);
         $warnings = count($this->getAlertNotifier()->ownerWarningAlertIds);
 
-        $this->detectFailureIps($connection, $hour->modify('+2 hours'), [self::OTHER_IP]);
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+2 hours'), invalidSecretIps: [self::OTHER_IP]);
 
         self::assertSame(ApiAlertState::OwnerConfirmed, $this->findAlert($connection)->getState());
         self::assertCount($warnings, $this->getAlertNotifier()->ownerWarningAlertIds);
+    }
+
+    public function testPendingValueWaitsForTheOwnerAfterAFindingWithoutIt(): void
+    {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $this->createRuleSetting(ownerNotify: true);
+        self::getContainer()->get(TestCallVolumeRule::class)->observeInvalidSecretIps();
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour, invalidSecretIps: [self::SEEN_IP]);
+        $this->confirmAlert($this->findAlert($connection));
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+1 hour'), invalidSecretIps: [self::SEEN_IP, self::OTHER_IP]);
+
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+2 hours'), invalidSecretIps: [self::SEEN_IP]);
+
+        $alert = $this->findAlert($connection);
+        self::assertSame(ApiAlertState::Open, $alert->getState());
+        self::assertSame([self::SEEN_IP], $alert->getEvidence()['comparisons'][1]['observed']);
+        $this->assertOwnerValues(
+            alert: $alert,
+            metric: TestApiAlertMetric::InvalidSecretIps,
+            expectedPending: [self::OTHER_IP],
+            expectedConfirmed: [self::SEEN_IP],
+        );
+        $this->confirmAlert($alert);
+        $warnings = count($this->getAlertNotifier()->ownerWarningAlertIds);
+
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+3 hours'), invalidSecretIps: [self::OTHER_IP]);
+
+        $alert = $this->findAlert($connection);
+        self::assertSame(ApiAlertState::OwnerConfirmed, $alert->getState());
+        $this->assertOwnerValues(
+            alert: $alert,
+            metric: TestApiAlertMetric::InvalidSecretIps,
+            expectedPending: [],
+            expectedConfirmed: [self::OTHER_IP, self::SEEN_IP],
+        );
+        self::assertCount($warnings, $this->getAlertNotifier()->ownerWarningAlertIds);
+    }
+
+    public function testRecomputedHourKeepsTheConfirmationOfMoreValuesThanAFindingLists(): void
+    {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $this->createRuleSetting(ownerNotify: true);
+        self::getContainer()->get(TestCallVolumeRule::class)->observeInvalidSecretIps();
+        $ips = array_map(static fn (int $index): string => sprintf('192.0.2.%d', $index), range(11, 11 + ApiAlertEvidence::COMPARISON_VALUES_LIMIT));
+        $lastIps = array_slice(array: $ips, offset: -2);
+        $this->detectInvalidSecretIps(
+            connection: $connection,
+            hour: $hour,
+            invalidSecretIps: array_slice(array: $ips, offset: 0, length: ApiAlertEvidence::COMPARISON_VALUES_LIMIT),
+        );
+        $this->confirmAlert($this->findAlert($connection));
+        $nextHour = $hour->modify('+1 hour');
+        $this->detectInvalidSecretIps(connection: $connection, hour: $nextHour, invalidSecretIps: $lastIps);
+        $this->confirmAlert($this->findAlert($connection));
+        $warnings = count($this->getAlertNotifier()->ownerWarningAlertIds);
+
+        $this->detectInvalidSecretIps(connection: $connection, hour: $nextHour, invalidSecretIps: $lastIps);
+        $this->detectInvalidSecretIps(connection: $connection, hour: $hour->modify('+2 hours'), invalidSecretIps: $lastIps);
+
+        self::assertSame(ApiAlertState::OwnerConfirmed, $this->findAlert($connection)->getState());
+        self::assertCount($warnings, $this->getAlertNotifier()->ownerWarningAlertIds);
+    }
+
+    public function testConfirmedCountryKnownFromTheHistoryIsNotListedAsNew(): void
+    {
+        $connection = $this->createConnection();
+        $hour = $this->createWindowHour();
+        $nextHour = $hour->modify('+1 hour');
+        $this->insertKnownCountry($connection, $hour);
+        $newCountryGroup = $this->createGroup(connection: $connection, hour: $hour, toolCalls: 1, countries: $this->createValueCounts([self::NEW_COUNTRY]));
+        $this->detect($newCountryGroup);
+        $this->confirmAlert($this->findAlert($connection));
+        $this->insertHourly($newCountryGroup);
+
+        $this->detect($this->createGroup(connection: $connection, hour: $nextHour, toolCalls: 1, countries: $this->createValueCounts([self::OTHER_COUNTRY])));
+
+        $alert = $this->findAlert($connection);
+        self::assertSame(ApiAlertState::Open, $alert->getState());
+        $comparison = $alert->getEvidence()['comparisons'][0];
+        self::assertSame([self::OTHER_COUNTRY], $comparison['observed']);
+        self::assertEqualsCanonicalizing([self::KNOWN_COUNTRY, self::NEW_COUNTRY], $comparison['baseline']);
+        $this->assertOwnerValues(
+            alert: $alert,
+            metric: TestApiAlertMetric::NewCountries,
+            expectedPending: [self::OTHER_COUNTRY],
+            expectedConfirmed: [self::NEW_COUNTRY],
+        );
     }
 
     public function testNewCountryOfTheSameHourIsWrittenBeforeTheConfirmation(): void
@@ -921,7 +1088,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         $this->detect(...$this->createBatchGroups(ApiAlertDetectionFacade::BATCH_SIZE + 1, $this->createWindowHour()));
 
         self::assertSame(ApiAlertDetectionFacade::BATCH_SIZE, $this->countAlerts());
-        $this->assertWarningLoggedOnce(ApiAlertDetectionFacade::LOG_MESSAGE_LOCK_LOST, ['channel' => 'mcp']);
+        $this->assertWarningLoggedOnce(ApiAlertDetectionFacade::LOG_MESSAGE_LOCK_LOST, ['channel' => ApiLogChannel::Mcp->value]);
     }
 
     public function testMutedPersonalAccessTokenDoesNotMuteTheGrantWithTheSameId(): void
@@ -987,13 +1154,13 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
     }
 
     /**
-     * @param list<string> $failureIps
+     * @param list<string> $invalidSecretIps
      */
-    private function detectFailureIps(McpConnection $connection, DateTimeImmutable $hour, array $failureIps): void
+    private function detectInvalidSecretIps(McpConnection $connection, DateTimeImmutable $hour, array $invalidSecretIps): void
     {
-        $ips = $this->createValueCounts($failureIps);
+        $ips = $this->createValueCounts($invalidSecretIps);
 
-        $this->detect($this->createGroup(connection: $connection, hour: $hour, ips: $ips, failureIps: $ips));
+        $this->detect($this->createGroup(connection: $connection, hour: $hour, ips: $ips, invalidSecretIps: $ips));
     }
 
     private function detectBothConnections(McpConnection $first, McpConnection $second): void
@@ -1014,7 +1181,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
             return $this->createGrant($userId)->getMcpConnection();
         }
 
-        return $this->createToken($userId)->personalAccessToken->getMcpConnection();
+        return $this->createPersonalAccessTokenConnection($userId);
     }
 
     /**
@@ -1055,9 +1222,10 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
 
     private function confirmAlert(AbstractApiAlert $alert): void
     {
-        $alertManager = self::getContainer()->get(ApiAlertManager::class);
-        $alertManager->markOwnerNotified($alert);
-        $alertManager->confirmByOwner($alert);
+        self::getContainer()->get(ApiAlertManager::class)->markOwnerNotified($alert);
+        $dto = new ApiAlertOwnerConfirmDto();
+        $dto->lockingVersion = $alert->getLockingVersion();
+        self::getContainer()->get(ApiAlertFacade::class)->confirmByOwner(alert: $alert, dto: $dto, user: $alert->getUser());
     }
 
     /**
@@ -1065,11 +1233,47 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
      */
     private function changeAlertOnEvaluate(AbstractApiAlert $alert, array $columns): void
     {
-        self::getContainer()->get(TestCallVolumeRule::class)->runOnEvaluate(fn (): int|string => $this->getDbalConnection()->update(
+        self::getContainer()->get(TestCallVolumeRule::class)->runOnEvaluate(fn () => $this->changeStoredAlert($alert, $columns));
+    }
+
+    /**
+     * @param array<string, string> $columns
+     */
+    private function changeStoredAlert(AbstractApiAlert $alert, array $columns): void
+    {
+        $this->getDbalConnection()->update(
             table: McpOAuthTestConfiguration::ALERT_TABLE,
             data: [...$columns, McpOAuthTestConfiguration::ALERT_COLUMN_LOCKING_VERSION => $alert->getLockingVersion() + 1],
             criteria: ['id' => $alert->getId()],
-        ));
+        );
+    }
+
+    /**
+     * The engine checks the state of the alert by a refresh, so the change comes right after that check.
+     *
+     * @param array<string, string> $columns
+     */
+    private function changeAlertAfterItsNextLoad(AbstractApiAlert $alert, array $columns): void
+    {
+        $this->getEntityManager()->getEventManager()->addEventListener(
+            Events::postLoad,
+            new class(fn () => $this->changeStoredAlert($alert, $columns)) {
+                public function __construct(
+                    private ?Closure $change,
+                ) {
+                }
+
+                public function postLoad(PostLoadEventArgs $args): void
+                {
+                    if (null === $this->change || false === $args->getObject() instanceof AbstractApiAlert) {
+                        return;
+                    }
+                    $change = $this->change;
+                    $this->change = null;
+                    $change();
+                }
+            },
+        );
     }
 
     private function revokeOnAlertPersist(): void
@@ -1088,12 +1292,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
                     if (false === $alert instanceof AbstractApiAlert) {
                         return;
                     }
-                    $this->connection->update(
-                        table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
-                        data: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => AnzuApp::date()],
-                        criteria: ['id' => $alert->getCredentialId()],
-                        types: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => Types::DATETIME_IMMUTABLE],
-                    );
+                    McpOAuthTestConfiguration::revokePersonalAccessToken($this->connection, $alert->getCredentialId());
                 }
             },
         );
@@ -1115,12 +1314,7 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
                     if (false === $alert instanceof AbstractApiAlert) {
                         return;
                     }
-                    $this->connection->update(
-                        table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
-                        data: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => AnzuApp::date()],
-                        criteria: ['id' => $alert->getCredentialId()],
-                        types: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => Types::DATETIME_IMMUTABLE],
-                    );
+                    McpOAuthTestConfiguration::revokePersonalAccessToken($this->connection, $alert->getCredentialId());
                     $this->connection->update(
                         table: McpOAuthTestConfiguration::ALERT_TABLE,
                         data: [
@@ -1150,6 +1344,28 @@ final class ApiAlertDetectionTest extends AbstractKernelTestCase
         ksort($relatedRules);
 
         return $relatedRules;
+    }
+
+    /**
+     * @param list<string|null> $expectedPending
+     * @param list<string|null> $expectedConfirmed
+     */
+    private function assertOwnerValues(AbstractApiAlert $alert, TestApiAlertMetric $metric, array $expectedPending, array $expectedConfirmed): void
+    {
+        $evidence = $alert->getEvidence();
+
+        self::assertSame($this->createListedValuesData($metric, $expectedPending), $evidence['pendingValues']);
+        self::assertSame($this->createListedValuesData($metric, $expectedConfirmed), $evidence['confirmedValues']);
+    }
+
+    /**
+     * @param list<string|null> $values
+     *
+     * @return list<array{metric: string, values: list<string|null>}>
+     */
+    private function createListedValuesData(TestApiAlertMetric $metric, array $values): array
+    {
+        return empty($values) ? [] : [['metric' => $metric->value, 'values' => $values]];
     }
 
     private function assertConnectionRevokedByConsole(McpConnection $connection): void

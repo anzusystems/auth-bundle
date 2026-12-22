@@ -13,15 +13,23 @@ use AnzuSystems\SerializerBundle\OpenApi\SerializerModelDescriber;
 
 /**
  * The column holds the serializer output of ApiAlertEvidence, so it goes out as stored and is described as that class.
+ * Only the empty object of a rule without parameters is an empty array after the read from the database.
  */
 final class ApiAlertEvidenceHandler extends AbstractHandler
 {
+    private const string FIELD_PARAMS = 'params';
+
     /**
      * @return array<array-key, mixed>
      */
     public function serialize(mixed $value, Metadata $metadata, SerializationContext $context): array
     {
-        return $this->assertValue($value);
+        $evidence = $this->assertValue($value);
+        if (is_array($evidence[self::FIELD_PARAMS] ?? null) && empty($evidence[self::FIELD_PARAMS])) {
+            $evidence[self::FIELD_PARAMS] = (object) [];
+        }
+
+        return $evidence;
     }
 
     /**

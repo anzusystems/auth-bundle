@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\ApiAlert\Facade;
 
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertOwnerConfirmDto;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\DataObject\ApiAlertResolveDto;
@@ -16,6 +17,7 @@ use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Validator\Validator;
 use AnzuSystems\Contracts\Entity\AnzuUser;
+use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use DateTimeImmutable;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\OptimisticLockException;
@@ -39,6 +41,7 @@ final readonly class ApiAlertFacade
     public function __construct(
         private Validator $validator,
         private ApiAlertManager $alertManager,
+        private ApiAlertFactory $alertFactory,
         private ApiAlertConnectionFacade $connectionFacade,
         private LoggerInterface $logger,
     ) {
@@ -71,6 +74,7 @@ final readonly class ApiAlertFacade
     /**
      * @throws NotFoundHttpException when the alert is not visible to the user
      * @throws ValidationException
+     * @throws SerializerException
      */
     public function confirmByOwner(AbstractApiAlert $alert, ApiAlertOwnerConfirmDto $dto, AnzuUser $user): AbstractApiAlert
     {
@@ -79,10 +83,15 @@ final readonly class ApiAlertFacade
         }
         $this->assertOpen($alert);
         $this->lock(alert: $alert, lockingVersion: $dto->lockingVersion);
+        $storedEvidence = $alert->getEvidence();
+        $confirmedEvidence = $this->alertFactory->createEvidenceFromAlert($alert)->withPendingValuesConfirmed();
         try {
-            return $this->alertManager->confirmByOwner($alert);
+            return $this->alertManager->confirmByOwner(
+                alert: $alert,
+                evidence: $this->alertFactory->createEvidenceData($confirmedEvidence),
+            );
         } catch (OptimisticLockException) {
-            $this->alertManager->revertOwnerConfirmation($alert);
+            $this->alertManager->revertOwnerConfirmation(alert: $alert, evidence: $storedEvidence);
 
             throw $this->createEntityChangedException();
         }
@@ -100,8 +109,7 @@ final readonly class ApiAlertFacade
             }
             $this->logger->error(self::LOG_MESSAGE_DISCONNECT_FAILED, [
                 'alertId' => $alert->getId(),
-                'credentialType' => $connection->authMethod->value,
-                'credentialId' => $connection->id,
+                ...$connection->toLogContext(),
                 'exception' => $exception,
             ]);
 

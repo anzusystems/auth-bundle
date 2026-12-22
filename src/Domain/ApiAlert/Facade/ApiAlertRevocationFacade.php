@@ -118,10 +118,6 @@ final readonly class ApiAlertRevocationFacade
      */
     private function createLogContext(McpConnectionRevocation $revocation): array
     {
-        return [
-            'credentialType' => $revocation->connection->authMethod->value,
-            'credentialId' => $revocation->connection->id,
-            'operation' => $revocation->cause->operation->value,
-        ];
+        return [...$revocation->connection->toLogContext(), 'operation' => $revocation->cause->operation->value];
     }
 }

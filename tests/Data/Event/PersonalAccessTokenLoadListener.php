@@ -6,9 +6,7 @@ namespace AnzuSystems\AuthBundle\Tests\Data\Event;
 
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
-use AnzuSystems\Contracts\AnzuApp;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
-use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Events;
 use RuntimeException;
@@ -34,12 +32,7 @@ final class PersonalAccessTokenLoadListener implements ResetInterface
         }
         if ($this->revoking) {
             $this->revoking = false;
-            $args->getObjectManager()->getConnection()->update(
-                table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
-                data: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => AnzuApp::date()],
-                criteria: ['id' => $personalAccessToken->getId()],
-                types: [McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => Types::DATETIME_IMMUTABLE],
-            );
+            McpOAuthTestConfiguration::revokePersonalAccessToken($args->getObjectManager()->getConnection(), (int) $personalAccessToken->getId());
         }
         if ($this->failing) {
             $this->failing = false;

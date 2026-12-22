@@ -115,6 +115,18 @@ final class ApiAlertOpenApiDescriptionTest extends AbstractKernelTestCase
             'expectedType' => TypeIdentifier::OBJECT->value,
             'expectedNullable' => true,
         ];
+        yield 'pending values' => [
+            'className' => ApiAlert::class,
+            'path' => ['evidence', 'pendingValues'],
+            'expectedType' => TypeIdentifier::ARRAY->value,
+            'expectedNullable' => false,
+        ];
+        yield 'values of a metric in the confirmed values' => [
+            'className' => ApiAlert::class,
+            'path' => ['evidence', 'confirmedValues', 'values'],
+            'expectedType' => TypeIdentifier::ARRAY->value,
+            'expectedNullable' => false,
+        ];
         yield 'parameters of a rule update' => [
             'className' => ApiAlertRuleUpdateDto::class,
             'path' => ['params'],

@@ -81,7 +81,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
     #[DataProvider('revokedOperationDataProvider')]
     public function testRevokedOperationCreatesNoAlert(McpConnectionRevocationCause $cause): void
     {
-        $connection = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken->getMcpConnection();
+        $connection = $this->createPersonalAccessTokenConnection();
 
         self::getContainer()->get(ApiAlertRevocationFacade::class)->process(new McpConnectionRevocation(connection: $connection, cause: $cause));
 

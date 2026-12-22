@@ -431,7 +431,7 @@ well-formed body, 400 `{"error":"invalid_request"}` for another body, and 429 wi
 `{"token", "type", "url", "source"}` items of at most `McpLeakedTokenReport::GITHUB_CONTENT_MAX_BYTES` (1 MiB),
 signed in the `Github-Public-Key-Identifier` and `Github-Public-Key-Signature` headers. The bundle verifies the ECDSA
 signature with the public keys of GitHub and answers 200 `[]`, 401 `{}` for a missing or wrong signature, 400
-`{"error":"invalid_request"}` for a body that is not a list, and 503 `{}` when the keys cannot be downloaded. The keys
+`{"error":"invalid_request"}` for a body that is over the size limit or not a list, and 503 `{}` when the keys cannot be downloaded. The keys
 are cached for 24 hours. A key identifier that is not in the cache downloads them again at most once in 5 minutes, and
 the attempt is stored before the download, so concurrent requests do not download them as well.
 
@@ -526,11 +526,12 @@ anzu_systems_common:
     rejected_request_rate_limiter: limiter.api_log_rejected
 ```
 
-`McpTokenFailureLogChecker` chooses the key. A refusal of a known connection is keyed by the connection
-(`McpConnection::getKey()`), unless its reason is `revoked` or `expired`; an expired access token of an active
-connection has the reason `expired` too. The other refusals are keyed by the client
-network: an IPv4 client by its address, an IPv6 client by its /64 network, and all requests without a client IP share
-one key. Without the option every refusal is written, and so is a refusal when the lock of the limiter cannot be
+`McpTokenFailureLogChecker` chooses the key. Every key holds the client network: the address of an IPv4 client, the /64
+network of an IPv6 client, and one shared value for all requests without a client IP. A refusal of a known connection is
+keyed by the connection (`McpConnection::getKey()`) and the network, unless its reason is `revoked` or `expired`; an
+expired access token of an active connection has the reason `expired` too. A request without a token (`missingToken`) is
+keyed by the network and the reason, so it does not use up the limit of the refused tokens. The other refusals are keyed
+by the network alone. Without the option every refusal is written, and so is a refusal when the lock of the limiter cannot be
 acquired. A refused refresh token on `/oauth/token` is always logged at info level; only its record is limited.
 
 ### Proxy and firewall rules
@@ -809,8 +810,9 @@ evidence stores the value of the case:
   values the connection had not used before (`observed`) and the values it used (`baseline`), without a threshold.
   Numbers such as networks become texts, so a list in a comparison holds only texts and null.
 * `ApiAlertComparison::createObserved(BackedEnum $metric, list<int|string|null> $observed)`: values of the hour without
-  a baseline or a threshold, such as the IPs of the rejected authentications (`ApiAlertWindowHour::$failureIps`). As in
-  every list, a new value clears the confirmation of the owner (see *Lifecycle*).
+  a baseline or a threshold, such as the IPs of the authentications refused for a wrong secret
+  (`ApiAlertWindowHour::$invalidSecretIps`). As in every list, a value the owner has not confirmed clears their
+  confirmation (see *Lifecycle*).
 
 Every list of a comparison, also the one of `createThreshold()`, keeps its first
 `ApiAlertEvidence::COMPARISON_VALUES_LIMIT` (10) values.
@@ -844,28 +846,32 @@ when another process took it over.
 An alert stores the evidence of its last finding: the hour, the connection type, the comparisons, the rule parameters,
 the history length in days at the time of the finding (`historyDays`, the value of `history_days`), up to 10 IPs,
 countries and networks, 5 user agent families and 5 context ids of the hour, the codes of the other rules with a
-finding in the same hour (`relatedRules`) and, for a leak, the leak.
+finding in the same hour (`relatedRules`) and, for a leak, the leak. Two more fields keep the values of the lists in the
+comparisons across the findings, as `ApiAlertListedValues` with `metric` and `values`: `pendingValues` the owner has not
+confirmed yet, and `confirmedValues`. Both are empty lists when there is nothing to keep, and each holds at most
+`ApiAlertEvidence::LISTED_VALUES_LIMIT` (50) values per metric, the newest first.
 
 ### Lifecycle
 
 * A connection has at most one open alert per rule. A finding of a newer hour raises its occurrences; a finding of the
-  same hour rewrites it only with a higher severity or with a listed value (such as a country) the stored evidence does
-  not have. The severity never goes down.
-* The confirmation of the owner holds only for the values they saw. When a finding rewrites the evidence of a confirmed
-  alert and a list observed by its comparisons (such as countries, networks or user agent families) has a value that
-  the stored evidence does not have, the engine clears the confirmation and the notification of the owner: the alert is
-  `open` again and, when the rule has `ownerNotify`, the owner is warned again. Without `ownerNotify` the owner no longer
-  sees the alert. A comparison of numbers has no such values and keeps the confirmation. A list keeps only its first 10
-  values, so a full list of a newer hour or of a higher severity always counts as new, and so does a value that was cut
-  earlier. While the confirmation holds, the evidence keeps the confirmed lists and takes only the numbers of the
-  finding. A finding that clears the confirmation adds its new values to the front of the confirmed lists, each still of
-  at most 10 values. So a value the owner confirmed in an earlier hour does not clear a confirmation when it comes back,
-  unless the limit cut it or a finding rewrote the evidence while the alert waited for a new confirmation.
+  same hour rewrites it only with a higher severity or with a listed value (such as a country) that the comparisons of the
+  stored evidence do not have. The severity never goes down.
+* The confirmation of the owner holds only for the values they confirmed. The listed values of a new alert (such as
+  countries, networks or user agent families) are pending. A later finding replaces the comparisons, but adds its values
+  to the pending ones, without those already confirmed, so a value stays pending until the owner confirms it, also when
+  the later findings do not have it. The confirmation moves every pending value to the confirmed ones.
+* When a finding rewrites the evidence of a confirmed alert and lists a value that is not confirmed, the engine clears the
+  confirmation and the notification of the owner: the alert is `open` again and, when the rule has `ownerNotify`, the
+  owner is warned again. Without `ownerNotify` the owner no longer sees the alert. A value confirmed in an earlier hour
+  does not clear the confirmation when it comes back. A comparison of numbers has no such values and keeps the
+  confirmation. A list of a comparison keeps only its first 10 values, so a full list of a newer hour or of a higher
+  severity always clears the confirmation, because a cut value may be a new one.
 * A revoked or expired connection is skipped. A rule resolved as `ok` for a connection is muted for it for
   `AbstractApiAlert::MUTE_DAYS` (30) days.
 * With `autoDisconnect` the engine revokes the connection (`autoRevoked`) and resolves the alert as
-  `autoDisconnected`, unless the owner has one of `protected_roles`. A failed disconnect leaves the alert open,
-  escalates it and logs a warning.
+  `autoDisconnected` in one transaction, unless the owner has one of `protected_roles`. The connection stays when someone
+  changed the alert after the engine read it, for example resolved it as `ok`: the run then logs an error and stops, and
+  the next one decides again. A failed disconnect leaves the alert open, escalates it and logs a warning.
 * A revocation of a connection resolves its open alerts: as `disconnected` by the user who revoked it, as
   `autoDisconnected` after another kind of revocation. A revocation rule creates its alert once per connection,
   already resolved as `autoDisconnected`.

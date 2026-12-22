@@ -40,7 +40,9 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
     private const string ASN_B = '15169';
     private const string IP_FORMAT = '192.0.2.%d';
     private const string USER_AGENT = 'Claude-User/1.0';
+    private const string USER_AGENT_FAMILY = 'claude-user';
     private const string COUNTRY = 'SK';
+    private const string OTHER_COUNTRY = 'CZ';
 
     public function testWindowHours(): void
     {
@@ -78,7 +80,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
                 operation: self::OTHER_OPERATION,
                 lastAt: $newestLastAt,
                 credentialName: self::NEWEST_NAME,
-                countries: [new ApiLogValueCount(value: 'CZ', count: 5), new ApiLogValueCount(value: self::COUNTRY, count: 1)],
+                countries: [new ApiLogValueCount(value: self::OTHER_COUNTRY, count: 5), new ApiLogValueCount(value: self::COUNTRY, count: 1)],
                 asns: [new ApiLogValueCount(value: null, count: 1), new ApiLogValueCount(value: self::BATCH_ASN, count: 3)],
                 ips: $this->createIps([1 => 10, 2 => 9, 3 => 8, 4 => 7, 5 => 1, 6 => 1]),
                 userAgents: [new ApiLogValueCount(value: self::USER_AGENT, count: 3)],
@@ -102,9 +104,9 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         self::assertSame(1, $windowHour->denied);
         self::assertSame(2, $windowHour->limited);
         self::assertSame([McpTokenFailureReason::InvalidSecret->value => 3, McpTokenFailureReason::Revoked->value => 1], $windowHour->failureReasons);
-        self::assertSame(['CZ', 'HU', self::COUNTRY, null], $windowHour->countries);
+        self::assertSame([self::OTHER_COUNTRY, 'HU', self::COUNTRY, null], $windowHour->countries);
         self::assertSame([13_335, 15_169, null], $windowHour->asns);
-        self::assertSame(['claude-user', UserAgentFamilyResolver::FAMILY_BROWSER], $windowHour->userAgentFamilies);
+        self::assertSame([self::USER_AGENT_FAMILY, UserAgentFamilyResolver::FAMILY_BROWSER], $windowHour->userAgentFamilies);
         self::assertSame(
             array_map(static fn (int $index): string => sprintf(self::IP_FORMAT, $index), range(1, 12)),
             $windowHour->ips,
@@ -138,7 +140,7 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
                 hour: $historyHour,
                 toolCalls: 4,
                 operation: self::OTHER_OPERATION,
-                countries: [new ApiLogValueCount(value: 'CZ', count: 4)],
+                countries: [new ApiLogValueCount(value: self::OTHER_COUNTRY, count: 4)],
             ),
             $this->createGroup(connection: $connection, hour: $windowFrom, toolCalls: 7, countries: [new ApiLogValueCount(value: 'PL', count: 7)]),
         );
@@ -155,9 +157,9 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
             ],
             $activity->historyHours,
         );
-        self::assertEqualsCanonicalizing([self::COUNTRY, 'CZ'], $activity->knownCountries);
+        self::assertEqualsCanonicalizing([self::COUNTRY, self::OTHER_COUNTRY], $activity->knownCountries);
         self::assertSame([13_335], $activity->knownAsns);
-        self::assertSame(['claude-user'], $activity->knownUserAgentFamilies);
+        self::assertSame([self::USER_AGENT_FAMILY], $activity->knownUserAgentFamilies);
     }
 
     public function testHistoryIsCached(): void
@@ -430,11 +432,6 @@ final class ApiAlertDetectionContextBuilderTest extends AbstractKernelTestCase
         }
 
         return $ips;
-    }
-
-    private function createPersonalAccessTokenConnection(int $userId = UserFixtures::TOKEN_MANAGER_ID): McpConnection
-    {
-        return $this->createToken($userId)->personalAccessToken->getMcpConnection();
     }
 
     private function createConnection(McpAuthMethod $authMethod, int $userId, ?bool $redirectUriLoopback, bool $isRevoked): McpConnection

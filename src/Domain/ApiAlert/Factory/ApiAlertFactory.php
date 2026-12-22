@@ -116,6 +116,30 @@ final class ApiAlertFactory
 
     /**
      * @throws SerializerException
+     */
+    public function createEvidenceFromAlert(AbstractApiAlert $alert): ApiAlertEvidence
+    {
+        /** @var ApiAlertEvidence $evidence */
+        $evidence = $this->serializer->fromArray($alert->getEvidence(), ApiAlertEvidence::class);
+
+        return $evidence;
+    }
+
+    /**
+     * @return array<string, mixed>
+     *
+     * @throws SerializerException
+     */
+    public function createEvidenceData(ApiAlertEvidence $evidence): array
+    {
+        /** @var array<string, mixed> $evidenceData */
+        $evidenceData = $this->serializer->toArray($evidence);
+
+        return $evidenceData;
+    }
+
+    /**
+     * @throws SerializerException
      * @throws ORMException
      */
     private function createAlert(
@@ -126,9 +150,6 @@ final class ApiAlertFactory
         string $credentialName,
         ?string $credentialClientId,
     ): AbstractApiAlert {
-        /** @var array<string, mixed> $evidenceData */
-        $evidenceData = $this->serializer->toArray($evidence);
-
         return new $this->entityClass()
             ->setRule($rule::getCode())
             ->setSeverity($finding->severity ?? $rule->getDefinition()->baseSeverity)
@@ -137,7 +158,7 @@ final class ApiAlertFactory
             ->setCredentialId($connection->connection->id)
             ->setCredentialName(mb_substr(string: $credentialName, start: 0, length: AbstractApiAlert::CREDENTIAL_NAME_MAX_LENGTH))
             ->setCredentialClientId(null === $credentialClientId ? null : mb_substr(string: $credentialClientId, start: 0, length: AbstractMcpOAuthGrant::CLIENT_ID_MAX_LENGTH))
-            ->setEvidence($evidenceData)
+            ->setEvidence($this->createEvidenceData($evidence))
         ;
     }
 }

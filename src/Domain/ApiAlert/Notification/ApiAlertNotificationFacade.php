@@ -60,8 +60,7 @@ final readonly class ApiAlertNotificationFacade
             'alertId' => $alert->getId(),
             'rule' => $alert->getRule(),
             'severity' => $alert->getSeverity()->value,
-            'credentialType' => $alert->getCredentialType()->value,
-            'credentialId' => $alert->getCredentialId(),
+            ...$alert->getMcpConnection()->toLogContext(),
         ];
     }
 }

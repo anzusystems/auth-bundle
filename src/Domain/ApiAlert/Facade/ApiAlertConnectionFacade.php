@@ -30,20 +30,6 @@ final readonly class ApiAlertConnectionFacade
     }
 
     /**
-     * False when the connection was deleted or revoked meanwhile, so nothing was left to revoke.
-     */
-    public function revoke(McpConnection $connection, McpConnectionRevocationCause $cause): bool
-    {
-        $credential = $this->storeRevocation($connection);
-        if (null === $credential) {
-            return false;
-        }
-        $this->recordRevocation(credential: $credential, cause: $cause);
-
-        return true;
-    }
-
-    /**
      * Only writes the database, so a caller with its own transaction can still roll it back. The caller passes the returned
      * credential to recordRevocation() after the commit, because a sent record or notification cannot be taken back.
      *

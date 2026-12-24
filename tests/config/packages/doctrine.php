@@ -27,7 +27,7 @@ return [
                     'type' => 'attribute',
                 ],
                 'AnzuSystemsCommonBundle' => [
-                    'dir' => '%kernel.project_dir%/vendor/anzusystems/common-bundle/src/Entity',
+                    'dir' => param('kernel.project_dir') . '/vendor/anzusystems/common-bundle/src/Entity',
                     'prefix' => 'AnzuSystems\CommonBundle\Entity',
                     'type' => 'attribute',
                 ],

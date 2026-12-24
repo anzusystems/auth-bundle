@@ -5,20 +5,20 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Security\Authentication;
 
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Provider\McpOAuthServerMetadataProvider;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\AuthBundle\Exception\McpTokenAuthenticationException;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
-use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -43,15 +43,15 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         . 'or its user is disabled. Refresh the token or connect again.';
 
     public function __construct(
-        private readonly McpOAuthAccessTokenStore $accessTokenStore,
-        private readonly McpOAuthGrantRepository $grantRepository,
+        private readonly McpTokenCredentialResolver $credentialResolver,
         private readonly McpOAuthServerMetadataProvider $metadataProvider,
         private readonly McpOAuthGrantManager $grantManager,
         private readonly UserAuthorizationCheckerInterface $userAuthorizationChecker,
         private readonly McpTokenUtil $tokenUtil,
         private readonly McpTokenConfiguration $tokenConfiguration,
         private readonly LoggerInterface $logger,
-        private readonly McpOAuthRateLimiter $rateLimiter,
+        private readonly McpTokenFailureLogChecker $failureLogChecker,
+        private readonly ApiLogCollector $apiLogCollector,
     ) {
     }
 
@@ -60,9 +60,7 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         $accessToken = $this->tokenUtil->createPlainTokenFromValue(McpTokenKind::AccessToken, $this->extractPlainToken($request))
             ?? throw $this->reject(request: $request, reason: McpTokenFailureReason::MalformedToken);
         $now = AnzuApp::date();
-        $grant = $accessToken->isLegacy()
-            ? $this->findGrantByLegacyToken(request: $request, accessToken: $accessToken)
-            : $this->findGrantByToken(request: $request, accessToken: $accessToken, now: $now);
+        $grant = $this->findGrant(request: $request, accessToken: $accessToken, now: $now);
         $reason = $this->findFailureReason(grant: $grant, now: $now);
         if ($reason instanceof McpTokenFailureReason) {
             throw $this->reject(request: $request, reason: $reason, grant: $grant);
@@ -85,6 +83,8 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
+        $this->recordAuthFailure(exception: $exception, apiLogCollector: $this->apiLogCollector);
+
         return $this->createUnauthorizedResponse(
             message: self::MESSAGE_INVALID_TOKEN,
             wwwAuthenticate: $this->createWwwAuthenticate() . self::WWW_AUTHENTICATE_INVALID_TOKEN,
@@ -93,6 +93,11 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
 
     public function start(Request $request, ?AuthenticationException $authException = null): Response
     {
+        $failure = $this->createEntryPointFailure($request);
+        if ($this->failureLogChecker->isAccepted(request: $request, failure: $failure)) {
+            $this->apiLogCollector->recordAuthFailure($failure->toApiLogAuthFailure());
+        }
+
         return $this->createUnauthorizedResponse(
             message: self::MESSAGE_MISSING_TOKEN,
             wwwAuthenticate: $this->createWwwAuthenticate(),
@@ -104,30 +109,13 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         return AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX;
     }
 
-    private function findGrantByToken(Request $request, McpPlainToken $accessToken, DateTimeImmutable $now): AbstractMcpOAuthGrant
+    private function findGrant(Request $request, McpPlainToken $accessToken, DateTimeImmutable $now): AbstractMcpOAuthGrant
     {
-        $grant = $this->grantRepository->findOneBySelector((string) $accessToken->selector)
-            ?? throw $this->reject(request: $request, reason: McpTokenFailureReason::UnknownToken);
-        $accessTokenHash = $grant->getAccessTokenHash();
-        if (null === $accessTokenHash
-            || false === $this->tokenUtil->isTokenHashMatching(expectedHash: $accessTokenHash, token: $accessToken, userId: (int) $grant->getUser()->getId())
-        ) {
-            throw $this->reject(request: $request, reason: McpTokenFailureReason::InvalidSecret, grant: $grant);
-        }
-        if (false === $grant->isRevoked() && $grant->getAccessTokenExpiresAt() <= $now) {
-            throw $this->reject(request: $request, reason: McpTokenFailureReason::Expired, grant: $grant);
-        }
-
-        return $grant;
-    }
-
-    private function findGrantByLegacyToken(Request $request, McpPlainToken $accessToken): AbstractMcpOAuthGrant
-    {
-        if ($this->tokenConfiguration->tokenFormat->is(McpTokenFormat::New)) {
+        if ($this->tokenConfiguration->isRefusedLegacyAccessToken($accessToken)) {
             throw $this->reject(request: $request, reason: McpTokenFailureReason::LegacyTokenRejected);
         }
         try {
-            $grantId = $this->tokenUtil->createLegacyTokenHash($accessToken) |> $this->accessTokenStore->findGrantIdByTokenHash(...);
+            $grant = $this->credentialResolver->resolveGrant($accessToken);
         } catch (RedisException $exception) {
             // A 401 would make every client refresh and rotate its tokens at once.
             throw new ServiceUnavailableHttpException(
@@ -135,9 +123,14 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
                 previous: $exception,
             );
         }
-        $grant = is_int($grantId) ? $this->grantRepository->find($grantId) : null;
-        if (false === $grant instanceof AbstractMcpOAuthGrant) {
+        if (null === $grant) {
             throw $this->reject(request: $request, reason: McpTokenFailureReason::UnknownToken);
+        }
+        if (false === $this->credentialResolver->isSecretMatching(credential: $grant, token: $accessToken)) {
+            throw $this->reject(request: $request, reason: McpTokenFailureReason::InvalidSecret, grant: $grant);
+        }
+        if (false === $accessToken->isLegacy() && false === $grant->isRevoked() && $grant->getAccessTokenExpiresAt() <= $now) {
+            throw $this->reject(request: $request, reason: McpTokenFailureReason::Expired, grant: $grant);
         }
 
         return $grant;
@@ -172,14 +165,27 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
             || (false === AnzuApp::isReadOnlyMode() && $grant->getLastUsedAt() < $grant->getRefreshTokenRotatedAt());
     }
 
-    private function reject(Request $request, McpTokenFailureReason $reason, ?AbstractMcpOAuthGrant $grant = null): AuthenticationException
+    private function reject(Request $request, McpTokenFailureReason $reason, ?AbstractMcpOAuthGrant $grant = null): McpTokenAuthenticationException
     {
-        $failure = McpTokenFailure::createForGrant(reason: $reason, kind: McpTokenKind::AccessToken, grant: $grant);
-        if ($this->isFailureLogged(request: $request, failure: $failure, rateLimiter: $this->rateLimiter)) {
-            $this->logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());
+        return $this->rejectWith(
+            request: $request,
+            failure: McpTokenFailure::createForGrant(reason: $reason, kind: McpTokenKind::AccessToken, grant: $grant),
+            failureLogChecker: $this->failureLogChecker,
+            logger: $this->logger,
+            message: 'Invalid MCP OAuth access token!',
+        );
+    }
+
+    private function createEntryPointFailure(Request $request): McpTokenFailure
+    {
+        if (false === $this->hasBearerHeader($request)) {
+            return McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::MissingToken, kind: null);
         }
 
-        return new AuthenticationException('Invalid MCP OAuth access token!');
+        return McpTokenFailure::createWithoutConnection(
+            reason: McpTokenFailureReason::MalformedToken,
+            kind: McpTokenKind::createFromToken($this->extractPlainToken($request)),
+        );
     }
 
     private function createWwwAuthenticate(): string

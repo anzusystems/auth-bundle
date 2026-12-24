@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Factory;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthCodeDto;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\Contracts\AnzuApp;
@@ -18,6 +19,7 @@ final readonly class McpOAuthGrantFactory
      */
     public function __construct(
         private McpOAuthConfiguration $configuration,
+        private McpOAuthRedirectUriChecker $redirectUriChecker,
         private string $entityClass,
     ) {
     }
@@ -48,6 +50,7 @@ final readonly class McpOAuthGrantFactory
             ->setLastUsedAt($now)
             ->setRefreshTokenExpiresAt($this->createRefreshTokenExpiresAt(now: $now, grantExpiresAt: $expiresAt))
             ->setExpiresAt($expiresAt)
+            ->setRedirectUriLoopback($this->redirectUriChecker->isLoopback($code->redirectUri))
         ;
     }
 

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade;
 
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenCreateResult;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenToolsUpdateDto;
@@ -40,6 +42,7 @@ final readonly class PersonalAccessTokenFacade
         private PersonalAccessTokenGrantableToolsValidator $grantableToolsValidator,
         private McpTokenUtil $tokenUtil,
         private McpTokenConfiguration $tokenConfiguration,
+        private McpConnectionEventFacade $connectionEventFacade,
         private string $entityClass,
     ) {
     }
@@ -72,7 +75,7 @@ final readonly class PersonalAccessTokenFacade
         $personalAccessToken = new $this->entityClass();
         $personalAccessToken
             ->setUser($user)
-            ->setName($name)
+            ->setName(trim($name))
             ->setSelector($selector)
             ->setTokenHash($this->tokenUtil->createTokenHash($plainToken, (int) $user->getId()))
             ->setWriteTools($writeTools)
@@ -87,6 +90,7 @@ final readonly class PersonalAccessTokenFacade
         }
         $this->validator->validate($personalAccessToken);
         $this->manager->create($personalAccessToken);
+        $this->connectionEventFacade->recordCreated($personalAccessToken);
 
         return new PersonalAccessTokenCreateResult($plainToken->value, $personalAccessToken);
     }
@@ -100,13 +104,14 @@ final readonly class PersonalAccessTokenFacade
         $this->manager->flush();
     }
 
-    public function revoke(AbstractPersonalAccessToken $personalAccessToken): AbstractPersonalAccessToken
+    public function revoke(AbstractPersonalAccessToken $personalAccessToken, McpConnectionRevocationCause $cause): AbstractPersonalAccessToken
     {
-        if ($personalAccessToken->isRevoked()) {
+        if ($personalAccessToken->isRevoked() || false === $this->manager->revoke($personalAccessToken)) {
             return $personalAccessToken;
         }
+        $this->connectionEventFacade->recordRevoked($personalAccessToken, $cause);
 
-        return $this->manager->revoke($personalAccessToken);
+        return $personalAccessToken;
     }
 
     /**

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Repository;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionDetail;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\CommonBundle\Repository\AbstractAnzuRepository;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use DateTimeImmutable;
@@ -66,6 +69,52 @@ final class McpOAuthGrantRepository extends AbstractAnzuRepository
                 ->getQuery()
                 ->getResult()
         );
+    }
+
+    /**
+     * @param list<int> $ids
+     *
+     * @return Collection<int, McpConnectionDetail>
+     */
+    public function findAllConnectionDetailsByIds(array $ids, DateTimeImmutable $now): Collection
+    {
+        if (empty($ids)) {
+            return new ArrayCollection();
+        }
+
+        return new ArrayCollection(
+            $this->createQueryBuilder('mcpOAuthGrant')
+                ->select('mcpOAuthGrant.id AS id')
+                ->addSelect('mcpOAuthGrant.clientId AS clientId')
+                ->addSelect('mcpOAuthGrant.clientName AS clientName')
+                ->addSelect('mcpOAuthGrant.revokedAt AS revokedAt')
+                ->addSelect('mcpOAuthGrant.expiresAt AS expiresAt')
+                ->addSelect('mcpOAuthGrant.refreshTokenExpiresAt AS refreshTokenExpiresAt')
+                ->addSelect('mcpOAuthGrant.redirectUriLoopback AS redirectUriLoopback')
+                ->addSelect('IDENTITY(mcpOAuthGrant.user) AS userId')
+                ->addSelect('user.roles AS roles')
+                ->join('mcpOAuthGrant.user', 'user')
+                ->where('mcpOAuthGrant.id IN (:ids)')
+                ->setParameter('ids', $ids)
+                ->getQuery()
+                ->getArrayResult()
+        )->map(static fn (array $row): McpConnectionDetail => new McpConnectionDetail(
+            connection: new McpConnection(
+                authMethod: McpAuthMethod::OAuth,
+                id: (int) $row['id'],
+                clientId: (string) $row['clientId'],
+                clientName: (string) $row['clientName'],
+            ),
+            ownerId: (int) $row['userId'],
+            ownerRoles: array_values($row['roles'] ?? []),
+            revoked: $row['revokedAt'] instanceof DateTimeImmutable,
+            expired: AbstractMcpOAuthGrant::isExpiredAt(
+                expiresAt: $row['expiresAt'],
+                refreshTokenExpiresAt: $row['refreshTokenExpiresAt'],
+                now: $now,
+            ),
+            redirectUriLoopback: $row['redirectUriLoopback'],
+        ));
     }
 
     public function findOneByIdAndUser(int $id, AnzuUser $user): ?AbstractMcpOAuthGrant

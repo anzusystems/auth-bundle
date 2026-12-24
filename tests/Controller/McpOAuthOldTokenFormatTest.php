@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Tests\Controller;
 
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Model\McpLeakedTokenReport;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthResponseFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Store\McpOAuthAccessTokenStore;
@@ -18,6 +19,8 @@ use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Kernel\AnzuKernel;
 use AnzuSystems\Contracts\AnzuApp;
+use Monolog\Level;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Response;
 
 final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
@@ -120,19 +123,6 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($accessToken->value)->getStatusCode());
     }
 
-    public function testNewFormatAccessTokenWorks(): void
-    {
-        $grant = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID)->refreshToken
-            |> $this->findGrantByRefreshToken(...);
-        $accessToken = $this->getTokenUtil()->createToken(McpTokenKind::AccessToken, (string) $grant->getSelector());
-        $this->stampGrant((int) $grant->getId(), [
-            McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_HASH => $this->getTokenUtil()->createTokenHash($accessToken, UserFixtures::TOKEN_MANAGER_ID),
-            McpOAuthTestConfiguration::GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT => AnzuApp::date(self::IN_ONE_HOUR),
-        ]);
-
-        self::assertSame(Response::HTTP_OK, $this->requestMcpEndpoint($accessToken->value)->getStatusCode());
-    }
-
     public function testOldAccessTokenAsksToRetryWithoutRedis(): void
     {
         $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
@@ -152,6 +142,40 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         $personalAccessToken = $this->getStoredToken((int) $result->personalAccessToken->getId());
         self::assertNull($personalAccessToken->getSelector());
         self::assertSame(hash('sha256', $result->token), $personalAccessToken->getTokenHash());
+    }
+
+    public function testLeakedOldAccessTokenRevokesTheConnection(): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
+
+        $response = $this->reportLeakedToken($tokens->accessToken);
+
+        self::assertSame(Response::HTTP_ACCEPTED, $response->getStatusCode());
+        self::assertNotNull($this->getStoredGrant($grantId)->getRevokedAt());
+    }
+
+    #[DataProvider('leakedTokenReportDataProvider')]
+    public function testFailedReportOfALeakedTokenKeepsTheTokenOutOfTheLog(bool $isGithubReport): void
+    {
+        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
+        $this->connectRedisToAClosedPort();
+
+        $response = $isGithubReport
+            ? $this->sendGithubReport(json_encode([[McpLeakedTokenReport::FIELD_TOKEN => $tokens->accessToken]], JSON_THROW_ON_ERROR))
+            : $this->reportLeakedToken($tokens->accessToken);
+
+        self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $response->getStatusCode());
+        $this->assertNotLogged(secret: $tokens->accessToken, expectedLevel: Level::Critical);
+    }
+
+    /**
+     * @return iterable<string, array{isGithubReport: bool}>
+     */
+    public static function leakedTokenReportDataProvider(): iterable
+    {
+        yield 'public report' => ['isGithubReport' => false];
+        yield 'GitHub report' => ['isGithubReport' => true];
     }
 
     public function testRegisteredClientGetsTheNewFormat(): void
@@ -177,6 +201,11 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
     protected static function createKernel(array $options = []): AnzuKernel
     {
         return parent::createKernel(['environment' => AnzuTestKernel::ENVIRONMENT_OLD_TOKEN_FORMAT] + $options);
+    }
+
+    private function reportLeakedToken(string $token): Response
+    {
+        return $this->sendReport(uri: McpOAuthTestConfiguration::LEAKED_TOKENS_PATH, content: json_encode([McpLeakedTokenReport::FIELD_TOKEN => $token], JSON_THROW_ON_ERROR));
     }
 
     private function getAccessTokenStore(): McpOAuthAccessTokenStore

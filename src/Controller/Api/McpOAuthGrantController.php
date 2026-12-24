@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Controller\Api;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
@@ -122,6 +123,6 @@ final class McpOAuthGrantController extends AbstractAnzuApiController
         }
         AuditLogResourceHelper::setResourceByEntity(request: $request, entity: $grant);
 
-        return $this->okResponse($this->grantFacade->revoke($grant));
+        return $this->okResponse($this->grantFacade->revoke(grant: $grant, cause: McpConnectionRevocationCause::createByUser($this->getUser())));
     }
 }

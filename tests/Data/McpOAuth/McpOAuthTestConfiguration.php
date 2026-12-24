@@ -21,6 +21,8 @@ final class McpOAuthTestConfiguration
     public const string AUTHORIZE_COMPLETE_PATH = self::AUTHORIZE_PATH . '/complete';
     public const string TOKEN_PATH = '/oauth/token';
     public const string REGISTER_PATH = '/oauth/register';
+    public const string LEAKED_TOKENS_PATH = '/api/mcp/leaked-tokens';
+    public const string GITHUB_LEAKED_TOKENS_PATH = self::LEAKED_TOKENS_PATH . '/github';
     public const string AUTHORIZE_URI = self::ISSUER . self::AUTHORIZE_PATH;
     public const string TOKEN_URI = self::ISSUER . self::TOKEN_PATH;
     public const string REGISTER_URI = self::ISSUER . self::REGISTER_PATH;
@@ -44,11 +46,19 @@ final class McpOAuthTestConfiguration
     public const string CLIENT_METADATA_HTTP_CLIENT = 'test.mcp_oauth_client_metadata_client';
     public const string RATE_LIMITER_SERVICE_ID = 'test.mcp_oauth_rate_limiter';
     public const int RATE_LIMIT = 50;
+    public const string REJECTED_LOG_RATE_LIMITER_SERVICE_ID = 'test.api_log_rejected_rate_limiter';
+    public const int REJECTED_LOG_RATE_LIMIT = 10;
+    public const string GITHUB_KEYS_CACHE_POOL = 'test.mcp_leaked_token_github.cache';
+    public const string GITHUB_KEYS_HTTP_CLIENT = 'test.mcp_leaked_token_github_client';
+    public const string API_ALERT_HISTORY_CACHE_POOL = 'test.api_alert_history.cache';
     public const string CODE_VERIFIER = 'example-code-verifier-0123456789-abcdefghijklmnop';
     public const string UNKNOWN_SECRET = '0000000000000000000000000000000000000000000000000000000000000000';
     public const string UNKNOWN_SELECTOR = '0000000000000000';
     public const string ONE_HOUR_AGO = '-1 hour';
     public const string GRANT_TABLE = 'mcp_oauth_grant';
+    public const string PERSONAL_ACCESS_TOKEN_TABLE = 'personal_access_token';
+    public const string PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT = 'expires_at';
+    public const string PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT = 'revoked_at';
     public const string GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT = 'access_token_expires_at';
     public const string GRANT_COLUMN_ACCESS_TOKEN_HASH = 'access_token_hash';
     public const string GRANT_COLUMN_EXPIRES_AT = 'expires_at';
@@ -56,11 +66,16 @@ final class McpOAuthTestConfiguration
     public const string GRANT_COLUMN_LOCKING_VERSION = 'locking_version';
     public const string GRANT_COLUMN_REFRESH_TOKEN_EXPIRES_AT = 'refresh_token_expires_at';
     public const string GRANT_COLUMN_REFRESH_TOKEN_HASH = 'refresh_token_hash';
+    public const string GRANT_COLUMN_REDIRECT_URI_LOOPBACK = 'redirect_uri_loopback';
     public const string GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT = 'refresh_token_rotated_at';
     public const string GRANT_COLUMN_RESOURCE = 'resource';
     public const string GRANT_COLUMN_REVOKED_AT = 'revoked_at';
     public const string GRANT_COLUMN_SELECTOR = 'selector';
     public const string GRANT_COLUMN_USER_ID = 'user_id';
+    public const string ALERT_TABLE = 'api_alert';
+    public const string ALERT_COLUMN_LOCKING_VERSION = 'locking_version';
+    public const string ALERT_COLUMN_RESOLUTION = 'resolution';
+    public const string ALERT_COLUMN_STATUS = 'status';
 
     public static function createCodeChallenge(string $codeVerifier): string
     {

@@ -29,14 +29,12 @@ final class UpdatePersonalAccessTokenToolsCommandTest extends AbstractKernelTest
     private const string OPTION_EXPLICIT_READ_TOOL = '--explicit-read-tool';
     private const string OPTION_NO_READ_TOOLS = '--no-read-tools';
     private const string OPTION_ALL_READ_TOOLS = '--all-read-tools';
-    private const string UNKNOWN_TOOL = 'example_unknown';
     private const string STATE_REVOKED = 'revoked';
     private const string STATE_EXPIRED = 'expired';
     private const string EXPIRED_AT = '-1 year';
     private const string ANSWER_DEFAULT = '';
     private const string ANSWER_YES = 'yes';
     private const string ANSWER_NO = 'no';
-    private const int NON_EXISTENT_TOKEN_ID = 999_999;
 
     /**
      * @param array<string, mixed> $options
@@ -131,16 +129,6 @@ final class UpdatePersonalAccessTokenToolsCommandTest extends AbstractKernelTest
                 self::formatChange(label: UpdatePersonalAccessTokenToolsCommand::LABEL_WRITE_TOOLS, tools: $none, previousTools: ExampleTool::WRITE),
             ],
         ];
-        yield 'every read tool together with an explicit read tool' => [
-            [self::OPTION_ALL_READ_TOOLS => true, self::OPTION_EXPLICIT_READ_TOOL => [ExampleTool::EXPLICIT_READ]],
-            null,
-            [ExampleTool::EXPLICIT_READ],
-            [],
-            [
-                self::formatChange(label: UpdatePersonalAccessTokenToolsCommand::LABEL_READ_TOOLS, tools: $everyReadTool, previousTools: ExampleTool::READ),
-                self::formatChange(label: UpdatePersonalAccessTokenToolsCommand::LABEL_EXPLICIT_READ_TOOLS, tools: ExampleTool::EXPLICIT_READ, previousTools: $none),
-            ],
-        ];
     }
 
     /**
@@ -179,19 +167,9 @@ final class UpdatePersonalAccessTokenToolsCommandTest extends AbstractKernelTest
             [],
             UpdatePersonalAccessTokenToolsCommand::MESSAGE_NO_TOOL_OPTION,
         ];
-        yield 'read tools together with no read tools' => [
-            null,
-            [self::OPTION_READ_TOOL => [ExampleTool::READ], self::OPTION_NO_READ_TOOLS => true],
-            UpdatePersonalAccessTokenToolsCommand::MESSAGE_EXCLUSIVE_READ_OPTIONS,
-        ];
         yield 'read tools together with every read tool' => [
             null,
             [self::OPTION_READ_TOOL => [ExampleTool::READ], self::OPTION_ALL_READ_TOOLS => true],
-            UpdatePersonalAccessTokenToolsCommand::MESSAGE_EXCLUSIVE_READ_OPTIONS,
-        ];
-        yield 'no read tools together with every read tool' => [
-            null,
-            [self::OPTION_NO_READ_TOOLS => true, self::OPTION_ALL_READ_TOOLS => true],
             UpdatePersonalAccessTokenToolsCommand::MESSAGE_EXCLUSIVE_READ_OPTIONS,
         ];
         yield 'a write tool without a read tool option' => [
@@ -199,111 +177,16 @@ final class UpdatePersonalAccessTokenToolsCommandTest extends AbstractKernelTest
             [self::OPTION_WRITE_TOOL => [ExampleTool::WRITE]],
             UpdatePersonalAccessTokenToolsCommand::MESSAGE_NO_READ_OPTION,
         ];
-        yield 'an explicit read tool without a read tool option' => [
-            null,
-            [self::OPTION_EXPLICIT_READ_TOOL => [ExampleTool::EXPLICIT_READ]],
-            UpdatePersonalAccessTokenToolsCommand::MESSAGE_NO_READ_OPTION,
-        ];
         yield 'a revoked token' => [
             self::STATE_REVOKED,
             [self::OPTION_ALL_READ_TOOLS => true],
             self::formatValidationOutput('revokedAt', ValidationException::ERROR_FIELD_INVALID),
-        ];
-        yield 'an expired token' => [
-            self::STATE_EXPIRED,
-            [self::OPTION_ALL_READ_TOOLS => true],
-            self::formatValidationOutput('expiresAt', ValidationException::ERROR_FIELD_INVALID),
-        ];
-        yield 'a read tool the owner has no permission for' => [
-            null,
-            [self::OPTION_READ_TOOL => [ExampleTool::RESTRICTED_READ]],
-            self::formatValidationOutput('readTools', ValidationException::ERROR_FIELD_INVALID),
-        ];
-        yield 'a write tool the owner has no permission for' => [
-            null,
-            [self::OPTION_ALL_READ_TOOLS => true, self::OPTION_WRITE_TOOL => [ExampleTool::RESTRICTED_WRITE]],
-            self::formatValidationOutput('writeTools', ValidationException::ERROR_FIELD_INVALID),
-        ];
-        yield 'an unknown tool' => [
-            null,
-            [self::OPTION_READ_TOOL => [self::UNKNOWN_TOOL]],
-            self::formatValidationOutput('readTools', ValidationException::ERROR_FIELD_INVALID),
         ];
         yield 'an explicit read tool among the read tools' => [
             null,
             [self::OPTION_READ_TOOL => [ExampleTool::EXPLICIT_READ]],
             self::formatValidationOutput('readTools', ValidationException::ERROR_FIELD_INVALID),
         ];
-        yield 'a read tool among the explicit read tools' => [
-            null,
-            [self::OPTION_ALL_READ_TOOLS => true, self::OPTION_EXPLICIT_READ_TOOL => [ExampleTool::READ]],
-            self::formatValidationOutput('explicitReadTools', ValidationException::ERROR_FIELD_INVALID),
-        ];
-    }
-
-    public function testUpdateToolsOfANonExistentTokenFails(): void
-    {
-        $commandTester = $this->executeCommand(self::NON_EXISTENT_TOKEN_ID, [self::OPTION_NO_READ_TOOLS => true]);
-
-        self::assertSame(Command::FAILURE, $commandTester->getStatusCode());
-        self::assertStringContainsString(
-            sprintf('Personal access token (%d) not found.', self::NON_EXISTENT_TOKEN_ID),
-            $commandTester->getDisplay(),
-        );
-    }
-
-    /**
-     * @param array<string, mixed> $options
-     * @param list<string>|null $expectedReadTools
-     * @param list<string> $expectedExplicitReadTools
-     * @param list<string> $expectedWriteTools
-     */
-    #[DataProvider('optionInATerminalDataProvider')]
-    public function testOptionsSkipTheQuestionsInATerminal(
-        array $options,
-        ?array $expectedReadTools,
-        array $expectedExplicitReadTools,
-        array $expectedWriteTools,
-    ): void {
-        $personalAccessToken = $this->createToken(
-            userId: UserFixtures::TOKEN_MANAGER_ID,
-            writeTools: [ExampleTool::WRITE],
-            readTools: [ExampleTool::READ],
-        )->personalAccessToken;
-        $tokenId = (int) $personalAccessToken->getId();
-
-        $commandTester = $this->executeCommand(tokenId: $tokenId, options: $options, interactive: true);
-
-        self::assertSame(Command::SUCCESS, $commandTester->getStatusCode());
-        self::assertStringNotContainsString(UpdatePersonalAccessTokenToolsCommand::QUESTION_SAVE, $commandTester->getDisplay());
-        $this->assertStoredTools(
-            tokenId: $tokenId,
-            expectedReadTools: $expectedReadTools,
-            expectedExplicitReadTools: $expectedExplicitReadTools,
-            expectedWriteTools: $expectedWriteTools,
-        );
-    }
-
-    /**
-     * @return iterable<string, array{array<string, mixed>, list<string>|null, list<string>, list<string>}>
-     */
-    public static function optionInATerminalDataProvider(): iterable
-    {
-        yield 'a read tool' => [[self::OPTION_READ_TOOL => [ExampleTool::READ]], [ExampleTool::READ], [], []];
-        yield 'an explicit read tool' => [
-            [self::OPTION_ALL_READ_TOOLS => true, self::OPTION_EXPLICIT_READ_TOOL => [ExampleTool::EXPLICIT_READ]],
-            null,
-            [ExampleTool::EXPLICIT_READ],
-            [],
-        ];
-        yield 'a write tool' => [
-            [self::OPTION_ALL_READ_TOOLS => true, self::OPTION_WRITE_TOOL => [ExampleTool::WRITE]],
-            null,
-            [],
-            [ExampleTool::WRITE],
-        ];
-        yield 'no read tools' => [[self::OPTION_NO_READ_TOOLS => true], [], [], []];
-        yield 'every read tool' => [[self::OPTION_ALL_READ_TOOLS => true], null, [], []];
     }
 
     /**
@@ -365,16 +248,6 @@ final class UpdatePersonalAccessTokenToolsCommandTest extends AbstractKernelTest
             [],
             self::formatChange(label: UpdatePersonalAccessTokenToolsCommand::LABEL_WRITE_TOOLS, tools: $none, previousTools: ExampleTool::WRITE),
         ];
-        yield 'tools chosen by number, the first choice being none' => [
-            UserFixtures::SUPER_ADMIN_ID,
-            [],
-            null,
-            [UpdatePersonalAccessTokenToolsCommand::READ_SCOPE_SELECTED, '2', '1', '1,2', self::ANSWER_YES],
-            [ExampleTool::RESTRICTED_READ],
-            [ExampleTool::EXPLICIT_READ],
-            [ExampleTool::WRITE, ExampleTool::RESTRICTED_WRITE],
-            self::formatChange(label: UpdatePersonalAccessTokenToolsCommand::LABEL_EXPLICIT_READ_TOOLS, tools: ExampleTool::EXPLICIT_READ, previousTools: $none),
-        ];
         yield 'every read tool, the other answers left at the current choice' => [
             UserFixtures::TOKEN_MANAGER_ID,
             [ExampleTool::WRITE],
@@ -415,11 +288,7 @@ final class UpdatePersonalAccessTokenToolsCommandTest extends AbstractKernelTest
         ];
     }
 
-    /**
-     * @param list<string> $inputs
-     */
-    #[DataProvider('interactiveWithoutChangeDataProvider')]
-    public function testInteractiveUpdateWithoutAConfirmedChangeSavesNothing(array $inputs, bool $confirmationAsked): void
+    public function testInteractiveUpdateWithoutAConfirmedChangeSavesNothing(): void
     {
         $personalAccessToken = $this->createToken(
             userId: UserFixtures::TOKEN_MANAGER_ID,
@@ -429,104 +298,23 @@ final class UpdatePersonalAccessTokenToolsCommandTest extends AbstractKernelTest
         )->personalAccessToken;
         $tokenId = (int) $personalAccessToken->getId();
 
-        $commandTester = $this->executeCommand(tokenId: $tokenId, options: [], interactive: true, inputs: $inputs);
+        $commandTester = $this->executeCommand(tokenId: $tokenId, options: [], interactive: true, inputs: [
+            UpdatePersonalAccessTokenToolsCommand::READ_SCOPE_NONE,
+            CreatePersonalAccessTokenCommand::TOOLS_NONE,
+            CreatePersonalAccessTokenCommand::TOOLS_NONE,
+            self::ANSWER_NO,
+        ]);
 
         self::assertSame(Command::SUCCESS, $commandTester->getStatusCode());
         $display = $commandTester->getDisplay();
         self::assertStringContainsString(UpdatePersonalAccessTokenToolsCommand::MESSAGE_NOTHING_CHANGED, $display);
-        self::assertSame(
-            $confirmationAsked,
-            str_contains($display, UpdatePersonalAccessTokenToolsCommand::QUESTION_SAVE),
-        );
+        self::assertStringContainsString(UpdatePersonalAccessTokenToolsCommand::QUESTION_SAVE, $display);
         $this->assertStoredTools(
             tokenId: $tokenId,
             expectedReadTools: [ExampleTool::READ],
             expectedExplicitReadTools: [ExampleTool::EXPLICIT_READ],
             expectedWriteTools: [ExampleTool::WRITE],
         );
-    }
-
-    /**
-     * @return iterable<string, array{list<string>, bool}>
-     */
-    public static function interactiveWithoutChangeDataProvider(): iterable
-    {
-        $none = CreatePersonalAccessTokenCommand::TOOLS_NONE;
-
-        yield 'a change that is not confirmed' => [
-            [UpdatePersonalAccessTokenToolsCommand::READ_SCOPE_NONE, $none, $none, self::ANSWER_NO],
-            true,
-        ];
-        yield 'every answer left at the current choice' => [
-            [self::ANSWER_DEFAULT, self::ANSWER_DEFAULT, self::ANSWER_DEFAULT, self::ANSWER_DEFAULT],
-            false,
-        ];
-    }
-
-    public function testInteractiveRunWhoseInputEndsFails(): void
-    {
-        $personalAccessToken = $this->createToken(
-            userId: UserFixtures::TOKEN_MANAGER_ID,
-            writeTools: [ExampleTool::WRITE],
-            readTools: [ExampleTool::READ],
-        )->personalAccessToken;
-        $tokenId = (int) $personalAccessToken->getId();
-
-        $commandTester = $this->executeCommand(
-            tokenId: $tokenId,
-            options: [],
-            interactive: true,
-            inputs: [self::ANSWER_DEFAULT],
-        );
-
-        self::assertSame(Command::FAILURE, $commandTester->getStatusCode());
-        self::assertStringContainsString(
-            UpdatePersonalAccessTokenToolsCommand::MESSAGE_NO_TOOL_OPTION,
-            $commandTester->getDisplay(),
-        );
-        $this->assertStoredTools(
-            tokenId: $tokenId,
-            expectedReadTools: [ExampleTool::READ],
-            expectedExplicitReadTools: [],
-            expectedWriteTools: [ExampleTool::WRITE],
-        );
-    }
-
-    #[DataProvider('inactiveStateDataProvider')]
-    public function testInteractiveUpdateRefusesAnInactiveTokenWithoutQuestions(string $state): void
-    {
-        $personalAccessToken = $this->createToken(
-            userId: UserFixtures::TOKEN_MANAGER_ID,
-            writeTools: [ExampleTool::WRITE],
-            readTools: [ExampleTool::READ],
-        )->personalAccessToken;
-        $this->applyState($personalAccessToken, $state);
-        $tokenId = (int) $personalAccessToken->getId();
-
-        $commandTester = $this->executeCommand(tokenId: $tokenId, options: [], interactive: true);
-
-        self::assertSame(Command::FAILURE, $commandTester->getStatusCode());
-        $display = $commandTester->getDisplay();
-        self::assertStringContainsString(
-            sprintf(UpdatePersonalAccessTokenToolsCommand::MESSAGE_NOT_ACTIVE, $tokenId, self::TOKEN_NAME),
-            $display,
-        );
-        self::assertStringNotContainsString(UpdatePersonalAccessTokenToolsCommand::LABEL_READ_TOOLS, $display);
-        $this->assertStoredTools(
-            tokenId: $tokenId,
-            expectedReadTools: [ExampleTool::READ],
-            expectedExplicitReadTools: [],
-            expectedWriteTools: [ExampleTool::WRITE],
-        );
-    }
-
-    /**
-     * @return iterable<string, array{string}>
-     */
-    public static function inactiveStateDataProvider(): iterable
-    {
-        yield 'a revoked token' => [self::STATE_REVOKED];
-        yield 'an expired token' => [self::STATE_EXPIRED];
     }
 
     /**

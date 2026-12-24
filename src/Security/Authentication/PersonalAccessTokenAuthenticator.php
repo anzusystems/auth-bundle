@@ -4,18 +4,19 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Security\Authentication;
 
-use AnzuSystems\AuthBundle\Domain\McpOAuth\RateLimiter\McpOAuthRateLimiter;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager\PersonalAccessTokenManager;
-use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\AuthBundle\Exception\McpTokenAuthenticationException;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
+use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScope;
 use AnzuSystems\Contracts\AnzuApp;
-use AnzuSystems\Contracts\Entity\AnzuUser;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -33,11 +34,12 @@ final class PersonalAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         . 'user is disabled. The header reached this application and was rejected.';
 
     public function __construct(
-        private readonly PersonalAccessTokenRepository $personalAccessTokenRepo,
+        private readonly McpTokenCredentialResolver $credentialResolver,
         private readonly PersonalAccessTokenManager $personalAccessTokenManager,
         private readonly McpTokenUtil $tokenUtil,
+        private readonly McpTokenFailureLogChecker $failureLogChecker,
         private readonly LoggerInterface $logger,
-        private readonly ?McpOAuthRateLimiter $rateLimiter = null,
+        private readonly ApiLogCollector $apiLogCollector,
     ) {
     }
 
@@ -45,14 +47,12 @@ final class PersonalAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
     {
         $plainToken = $this->tokenUtil->createPlainTokenFromValue(McpTokenKind::PersonalAccessToken, $this->extractPlainToken($request))
             ?? throw $this->reject($request, McpTokenFailure::createForPersonalAccessToken(McpTokenFailureReason::MalformedToken));
-        $personalAccessToken = $plainToken->isLegacy()
-            ? ($this->tokenUtil->createLegacyTokenHash($plainToken) |> $this->personalAccessTokenRepo->findOneByTokenHash(...))
-            : $this->personalAccessTokenRepo->findOneBySelector((string) $plainToken->selector);
+        $personalAccessToken = $this->credentialResolver->resolvePersonalAccessToken($plainToken);
         if (null === $personalAccessToken) {
             throw $this->reject($request, McpTokenFailure::createForPersonalAccessToken(McpTokenFailureReason::UnknownToken));
         }
         $user = $personalAccessToken->getUser();
-        $reason = $this->findFailureReason(personalAccessToken: $personalAccessToken, plainToken: $plainToken, user: $user);
+        $reason = $this->findFailureReason(personalAccessToken: $personalAccessToken, plainToken: $plainToken);
         if ($reason instanceof McpTokenFailureReason) {
             throw $this->reject($request, McpTokenFailure::createForPersonalAccessToken($reason, $personalAccessToken));
         }
@@ -73,6 +73,8 @@ final class PersonalAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
+        $this->recordAuthFailure(exception: $exception, apiLogCollector: $this->apiLogCollector);
+
         return $this->createUnauthorizedResponse(self::MESSAGE_INVALID_TOKEN);
     }
 
@@ -86,14 +88,9 @@ final class PersonalAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         return AbstractPersonalAccessToken::TOKEN_PREFIX;
     }
 
-    private function findFailureReason(
-        AbstractPersonalAccessToken $personalAccessToken,
-        McpPlainToken $plainToken,
-        AnzuUser $user,
-    ): ?McpTokenFailureReason {
-        if (false === $plainToken->isLegacy()
-            && false === $this->tokenUtil->isTokenHashMatching(expectedHash: $personalAccessToken->getTokenHash(), token: $plainToken, userId: (int) $user->getId())
-        ) {
+    private function findFailureReason(AbstractPersonalAccessToken $personalAccessToken, McpPlainToken $plainToken): ?McpTokenFailureReason
+    {
+        if (false === $this->credentialResolver->isSecretMatching(credential: $personalAccessToken, token: $plainToken)) {
             return McpTokenFailureReason::InvalidSecret;
         }
         if ($personalAccessToken->isRevoked()) {
@@ -102,20 +99,22 @@ final class PersonalAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         if ($personalAccessToken->isExpired()) {
             return McpTokenFailureReason::Expired;
         }
-        if (false === $user->isEnabled()) {
+        if (false === $personalAccessToken->getUser()->isEnabled()) {
             return McpTokenFailureReason::UserDisabled;
         }
 
         return null;
     }
 
-    private function reject(Request $request, McpTokenFailure $failure): AuthenticationException
+    private function reject(Request $request, McpTokenFailure $failure): McpTokenAuthenticationException
     {
-        if ($this->isFailureLogged(request: $request, failure: $failure, rateLimiter: $this->rateLimiter)) {
-            $this->logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());
-        }
-
-        return new AuthenticationException('Invalid personal access token!');
+        return $this->rejectWith(
+            request: $request,
+            failure: $failure,
+            failureLogChecker: $this->failureLogChecker,
+            logger: $this->logger,
+            message: 'Invalid personal access token!',
+        );
     }
 
     private function createUnauthorizedResponse(string $message): JsonResponse

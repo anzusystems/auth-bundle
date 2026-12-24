@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Command;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
@@ -49,7 +50,7 @@ final class RevokePersonalAccessTokenCommand extends Command
             return self::SUCCESS;
         }
 
-        $this->personalAccessTokenFacade->revoke($token);
+        $this->personalAccessTokenFacade->revoke(personalAccessToken: $token, cause: McpConnectionRevocationCause::createByUser());
         $io->writeln(sprintf(
             'Revoked token %d "%s" of user %d.',
             $id,

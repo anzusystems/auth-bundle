@@ -17,6 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     container: ${{ matrix.docker-image }}
     services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: admin
+          MYSQL_DATABASE: authbundle
       redis:
         image: redis:7.2
     steps:
@@ -47,4 +52,6 @@ jobs:
         run: vendor/bin/phpstan analyse --memory-limit=1G
 
       - name: Run PHPUnit tests
+        env:
+          DB_AUTHBUNDLE_URL: 'mysql://root:admin@mysql:3306/authbundle?serverVersion=8.0'
         run: vendor/bin/phpunit

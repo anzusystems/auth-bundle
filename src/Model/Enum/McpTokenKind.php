@@ -19,6 +19,11 @@ enum McpTokenKind: string implements EnumInterface
 
     public const Default = self::PersonalAccessToken;
 
+    public static function createFromToken(string $token): ?self
+    {
+        return array_find(self::cases(), static fn (self $kind): bool => str_starts_with($token, $kind->getPrefix()));
+    }
+
     public function getPrefix(): string
     {
         return match ($this) {

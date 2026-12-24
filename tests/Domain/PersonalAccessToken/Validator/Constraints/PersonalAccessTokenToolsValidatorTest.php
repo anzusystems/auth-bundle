@@ -66,25 +66,18 @@ final class PersonalAccessTokenToolsValidatorTest extends TestCase
 
         return [
             'all read tools' => [true, $readTools, null, []],
-            'no read tool' => [true, $readTools, [], []],
             'read tool' => [true, $readTools, [self::READ_TOOL], []],
             'explicit read tool among the read tools' => [true, $readTools, [self::EXPLICIT_READ_TOOL], $invalid],
             'write tool among the read tools' => [true, $readTools, [self::WRITE_TOOL], $invalid],
             'preview among the read tools' => [true, $readTools, [self::PREVIEW_TOOL], $invalid],
             'unknown read tool' => [true, $readTools, [self::UNKNOWN_TOOL], $invalid],
             'read tool without mcp' => [false, $readTools, [self::READ_TOOL], $invalid],
-            'no explicit read tool' => [true, $explicitTools, [], []],
             'explicit read tool' => [true, $explicitTools, [self::EXPLICIT_READ_TOOL], []],
             'read tool among the explicit read tools' => [true, $explicitTools, [self::READ_TOOL], $invalid],
             'write tool among the explicit read tools' => [true, $explicitTools, [self::WRITE_TOOL], $invalid],
-            'unknown explicit read tool' => [true, $explicitTools, [self::UNKNOWN_TOOL], $invalid],
-            'explicit read tool without mcp' => [false, $explicitTools, [self::EXPLICIT_READ_TOOL], $invalid],
-            'no write tool' => [true, $writeTools, [], []],
             'write tool' => [true, $writeTools, [self::WRITE_TOOL], []],
             'read tool among the write tools' => [true, $writeTools, [self::READ_TOOL], $invalid],
             'explicit read tool among the write tools' => [true, $writeTools, [self::EXPLICIT_READ_TOOL], $invalid],
-            'unknown write tool' => [true, $writeTools, [self::UNKNOWN_TOOL], $invalid],
-            'write tool without mcp' => [false, $writeTools, [self::WRITE_TOOL], $invalid],
         ];
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\McpOAuth\Facade;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
@@ -15,6 +16,7 @@ use AnzuSystems\AuthBundle\Tests\AbstractKernelTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClientCallback;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
+use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Helper\CollectionHelper;
@@ -23,6 +25,8 @@ use Doctrine\DBAL\Connection;
 
 final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
 {
+    use LogAssertionsTrait;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -54,7 +58,7 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
         $revokedAt = new DateTimeImmutable('-1 year');
         $grant->setRevokedAt($revokedAt);
 
-        $revokedGrant = $this->getFacade()->revoke($grant);
+        $revokedGrant = $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createByUser());
 
         self::assertSame($revokedAt, $revokedGrant->getRevokedAt());
     }
@@ -70,7 +74,7 @@ final class McpOAuthGrantFacadeTest extends AbstractKernelTestCase
             criteria: ['id' => $grantId],
         );
 
-        $this->getFacade()->revoke($grant);
+        $this->getFacade()->revoke(grant: $grant, cause: McpConnectionRevocationCause::createByUser());
 
         $this->getEntityManager()->clear();
         $storedGrant = $this->getRepository()->find($grantId);

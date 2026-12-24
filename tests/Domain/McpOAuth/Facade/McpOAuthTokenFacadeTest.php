@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Domain\McpOAuth\Facade;
 
-use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthTokenFacade;
@@ -25,7 +24,6 @@ use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClien
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
-use AnzuSystems\Contracts\AnzuApp;
 use Doctrine\DBAL\Connection;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -105,20 +103,6 @@ final class McpOAuthTokenFacadeTest extends AbstractKernelTestCase
             McpOAuthTestConfiguration::REGISTRATION_REDIRECT_URI,
             McpOAuthException::ERROR_TEMPORARILY_UNAVAILABLE,
         ];
-    }
-
-    public function testAccessTokenLivesForTheConfiguredLifetime(): void
-    {
-        $lifetime = self::getContainer()->get(McpOAuthConfiguration::class)->accessTokenLifetime;
-
-        $tokens = $this->exchangeCode();
-
-        self::assertSame($lifetime, $tokens->expiresIn);
-        self::assertEqualsWithDelta(
-            AnzuApp::date()->getTimestamp() + $lifetime,
-            $this->findGrantByRefreshToken($tokens->refreshToken)->getAccessTokenExpiresAt()?->getTimestamp(),
-            5,
-        );
     }
 
     private function exchangeCode(

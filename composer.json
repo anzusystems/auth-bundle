@@ -17,8 +17,9 @@
     "require": {
         "php": ">=8.5",
         "ext-json": "*",
+        "ext-openssl": "*",
         "ext-redis": "*",
-        "anzusystems/common-bundle": "^12.3",
+        "anzusystems/common-bundle": "dev-88105_mcp_usage_stats_anomaly_detection as 13.0.0",
         "lcobucci/clock": "^3.0",
         "lcobucci/jwt": "^5.5",
         "symfony/console": "^7.3|^8.0"

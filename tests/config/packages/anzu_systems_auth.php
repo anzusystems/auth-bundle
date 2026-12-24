@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
+use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlert;
+use AnzuSystems\AuthBundle\Tests\Data\Entity\ApiAlertRuleSetting;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\McpOAuthGrant;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\PersonalAccessToken;
+use AnzuSystems\AuthBundle\Tests\Data\Entity\User;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 
 return [
@@ -38,6 +41,12 @@ return [
                 'cache_pool' => McpOAuthTestConfiguration::CLIENT_METADATA_CACHE_POOL,
                 'http_client' => McpOAuthTestConfiguration::CLIENT_METADATA_HTTP_CLIENT,
             ],
+            'leaked_token' => [
+                'github' => [
+                    'http_client' => McpOAuthTestConfiguration::GITHUB_KEYS_HTTP_CLIENT,
+                    'cache_pool' => McpOAuthTestConfiguration::GITHUB_KEYS_CACHE_POOL,
+                ],
+            ],
             'registration' => [
                 'enabled' => true,
                 'clients' => [
@@ -54,6 +63,13 @@ return [
                     ],
                 ],
             ],
+        ],
+        'api_alert' => [
+            'enabled' => true,
+            'entity_class' => ApiAlert::class,
+            'rule_setting_entity_class' => ApiAlertRuleSetting::class,
+            'protected_roles' => [User::ROLE_SUPER_ADMIN],
+            'history_cache_pool' => McpOAuthTestConfiguration::API_ALERT_HISTORY_CACHE_POOL,
         ],
     ],
 ];

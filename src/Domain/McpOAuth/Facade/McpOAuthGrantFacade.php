@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Facade;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Manager\McpOAuthGrantManager;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Repository\McpOAuthGrantRepository;
@@ -26,6 +28,7 @@ final readonly class McpOAuthGrantFacade
         private PersonalAccessTokenGrantableToolsValidator $grantableToolsValidator,
         private Validator $validator,
         private LoggerInterface $logger,
+        private McpConnectionEventFacade $connectionEventFacade,
     ) {
     }
 
@@ -64,13 +67,14 @@ final readonly class McpOAuthGrantFacade
         return $grant;
     }
 
-    public function revoke(AbstractMcpOAuthGrant $grant): AbstractMcpOAuthGrant
+    public function revoke(AbstractMcpOAuthGrant $grant, McpConnectionRevocationCause $cause): AbstractMcpOAuthGrant
     {
-        if ($grant->isRevoked()) {
+        if ($grant->isRevoked() || false === $this->manager->revoke($grant)) {
             return $grant;
         }
+        $this->connectionEventFacade->recordRevoked($grant, $cause);
 
-        return $this->manager->revoke($grant);
+        return $grant;
     }
 
     /**

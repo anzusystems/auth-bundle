@@ -127,17 +127,20 @@ final class McpOAuthGrantManager extends AbstractManager
     /**
      * An update query, so a refresh committed meanwhile cannot fail the revoke. It raises the locking version, so a refresh
      * still running fails its own flush and answers invalid_grant instead.
+     *
+     * @return bool false when the grant was already revoked, so only one of two concurrent revocations is recorded
      */
-    public function revoke(AbstractMcpOAuthGrant $grant): AbstractMcpOAuthGrant
+    public function revoke(AbstractMcpOAuthGrant $grant): bool
     {
         $this->trackModification($grant);
-        $this->entityManager->createQueryBuilder()
+        $revokedCount = (int) $this->entityManager->createQueryBuilder()
             ->update($grant::class, 'mcpOAuthGrant')
             ->set('mcpOAuthGrant.revokedAt', ':revokedAt')
             ->set('mcpOAuthGrant.modifiedAt', ':modifiedAt')
             ->set('mcpOAuthGrant.modifiedBy', ':modifiedBy')
             ->set('mcpOAuthGrant.lockingVersion', 'mcpOAuthGrant.lockingVersion + 1')
             ->where('mcpOAuthGrant.id = :id')
+            ->andWhere('mcpOAuthGrant.revokedAt IS NULL')
             ->setParameter('revokedAt', AnzuApp::date())
             ->setParameter('modifiedAt', $grant->getModifiedAt())
             ->setParameter('modifiedBy', $grant->getModifiedBy())
@@ -147,7 +150,7 @@ final class McpOAuthGrantManager extends AbstractManager
         ;
         $this->entityManager->refresh($grant);
 
-        return $grant;
+        return $revokedCount > 0;
     }
 
     public function delete(AbstractMcpOAuthGrant $grant, bool $flush = true): void

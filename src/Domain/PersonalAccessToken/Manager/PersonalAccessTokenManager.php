@@ -19,13 +19,29 @@ final class PersonalAccessTokenManager extends AbstractManager
         return $personalAccessToken;
     }
 
-    public function revoke(AbstractPersonalAccessToken $personalAccessToken, bool $flush = true): AbstractPersonalAccessToken
+    /**
+     * @return bool false when the token was already revoked, so only one of two concurrent revocations is recorded
+     */
+    public function revoke(AbstractPersonalAccessToken $personalAccessToken): bool
     {
         $this->trackModification($personalAccessToken);
-        $personalAccessToken->setRevokedAt(AnzuApp::date());
-        $this->flush($flush);
+        $revokedCount = (int) $this->entityManager->createQueryBuilder()
+            ->update($personalAccessToken::class, 'personalAccessToken')
+            ->set('personalAccessToken.revokedAt', ':revokedAt')
+            ->set('personalAccessToken.modifiedAt', ':modifiedAt')
+            ->set('personalAccessToken.modifiedBy', ':modifiedBy')
+            ->where('personalAccessToken.id = :id')
+            ->andWhere('personalAccessToken.revokedAt IS NULL')
+            ->setParameter('revokedAt', AnzuApp::date())
+            ->setParameter('modifiedAt', $personalAccessToken->getModifiedAt())
+            ->setParameter('modifiedBy', $personalAccessToken->getModifiedBy())
+            ->setParameter('id', $personalAccessToken->getId())
+            ->getQuery()
+            ->execute()
+        ;
+        $this->entityManager->refresh($personalAccessToken);
 
-        return $personalAccessToken;
+        return $revokedCount > 0;
     }
 
     public function updateTools(

@@ -20,6 +20,7 @@ enum McpTokenFailureReason: string implements EnumInterface
     case UserDisabled = 'userDisabled';
     case ClientMismatch = 'clientMismatch';
     case ResourceMismatch = 'resourceMismatch';
+    case MissingToken = 'missingToken';
 
     public const Default = self::UnknownToken;
 }

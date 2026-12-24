@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository;
 
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionDetail;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
+use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\CommonBundle\Repository\AbstractAnzuRepository;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\Common\Collections\Order;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
@@ -26,6 +30,72 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
         private readonly string $entityClass,
     ) {
         parent::__construct($registry);
+    }
+
+    /**
+     * @return Collection<int, AbstractPersonalAccessToken>
+     */
+    public function findAllActiveByUserId(int $userId, DateTimeImmutable $now): Collection
+    {
+        return new ArrayCollection(
+            $this->createQueryBuilder('personalAccessToken')
+                ->where('IDENTITY(personalAccessToken.user) = :userId')
+                ->andWhere('personalAccessToken.revokedAt IS NULL')
+                ->andWhere('personalAccessToken.expiresAt IS NULL OR personalAccessToken.expiresAt > :now')
+                ->setParameter('userId', $userId)
+                ->setParameter('now', $now)
+                ->orderBy('personalAccessToken.lastUsedAt', Order::Descending->value)
+                ->addOrderBy('personalAccessToken.id', Order::Descending->value)
+                ->getQuery()
+                ->setHint(Query::HINT_READ_ONLY, true)
+                ->getResult()
+        );
+    }
+
+    public function findOneByIdAndUser(int $id, AnzuUser $user): ?AbstractPersonalAccessToken
+    {
+        return $this->findOneBy([
+            'id' => $id,
+            'user' => $user,
+        ]);
+    }
+
+    /**
+     * @param list<int> $ids
+     *
+     * @return Collection<int, McpConnectionDetail>
+     */
+    public function findAllConnectionDetailsByIds(array $ids, DateTimeImmutable $now): Collection
+    {
+        if (empty($ids)) {
+            return new ArrayCollection();
+        }
+
+        return new ArrayCollection(
+            $this->createQueryBuilder('personalAccessToken')
+                ->select('personalAccessToken.id AS id')
+                ->addSelect('personalAccessToken.name AS name')
+                ->addSelect('personalAccessToken.revokedAt AS revokedAt')
+                ->addSelect('personalAccessToken.expiresAt AS expiresAt')
+                ->addSelect('IDENTITY(personalAccessToken.user) AS userId')
+                ->addSelect('user.roles AS roles')
+                ->join('personalAccessToken.user', 'user')
+                ->where('personalAccessToken.id IN (:ids)')
+                ->setParameter('ids', $ids)
+                ->getQuery()
+                ->getArrayResult()
+        )->map(static fn (array $row): McpConnectionDetail => new McpConnectionDetail(
+            connection: new McpConnection(
+                authMethod: McpAuthMethod::PersonalAccessToken,
+                id: (int) $row['id'],
+                clientId: null,
+                clientName: (string) $row['name'],
+            ),
+            ownerId: (int) $row['userId'],
+            ownerRoles: array_values($row['roles'] ?? []),
+            revoked: $row['revokedAt'] instanceof DateTimeImmutable,
+            expired: AbstractPersonalAccessToken::isExpiredAt(expiresAt: $row['expiresAt'], now: $now),
+        ));
     }
 
     public function findOneBySelector(string $selector): ?AbstractPersonalAccessToken

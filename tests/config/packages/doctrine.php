@@ -26,6 +26,11 @@ return [
                     'prefix' => 'AnzuSystems\AuthBundle\Entity',
                     'type' => 'attribute',
                 ],
+                'AnzuSystemsCommonBundle' => [
+                    'dir' => param('kernel.project_dir') . '/vendor/anzusystems/common-bundle/src/Entity',
+                    'prefix' => 'AnzuSystems\CommonBundle\Entity',
+                    'type' => 'attribute',
+                ],
                 'AnzuSystemsContractsEmbeds' => [
                     'dir' => '%kernel.project_dir%/vendor/anzusystems/contracts/src/Entity/Embeds',
                     'prefix' => 'AnzuSystems\Contracts\Entity\Embeds',

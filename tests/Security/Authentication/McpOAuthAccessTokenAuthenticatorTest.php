@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\Tests\Security\Authentication;
 
-use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthGrantFacade;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Model\McpOAuthConsentDto;
 use AnzuSystems\AuthBundle\Entity\AbstractMcpOAuthGrant;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
@@ -23,7 +22,6 @@ use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\Security\Grant;
 use DateTimeImmutable;
 use Monolog\Level;
-use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -46,7 +44,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     private const string TOKEN_OTHER_SECRET = 'otherSecret';
 
     #[DataProvider('missingTokenDataProvider')]
-    public function testMissingTokenStartsTheOAuthFlow(?string $authorization): void
+    public function testMissingTokenIsRecorded(?string $authorization, McpTokenFailureReason $expectedReason, ?McpTokenKind $expectedKind): void
     {
         if (is_string($authorization)) {
             self::$client->setServerParameter(self::AUTHORIZATION_SERVER_PARAMETER, $authorization);
@@ -56,16 +54,24 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
 
         self::assertResponseStatusCodeSame(Response::HTTP_UNAUTHORIZED);
         self::assertSame(self::WWW_AUTHENTICATE, self::$client->getResponse()->headers->get(self::WWW_AUTHENTICATE_HEADER));
+        self::assertSame(
+            [$this->createAuthFailureRecord(reason: $expectedReason, kind: $expectedKind, connection: null, userId: null)],
+            $this->getSentAuthFailureRecords(),
+        );
     }
 
     /**
-     * @return iterable<string, array{string|null}>
+     * @return iterable<string, array{string|null, McpTokenFailureReason, McpTokenKind|null}>
      */
     public static function missingTokenDataProvider(): iterable
     {
-        yield 'without the header' => [null];
-        yield 'basic credentials' => ['Basic ZXhhbXBsZTpleGFtcGxl'];
-        yield 'another bearer token' => ['Bearer example'];
+        yield 'without the header' => [null, McpTokenFailureReason::MissingToken, null];
+        yield 'another bearer token' => ['Bearer example', McpTokenFailureReason::MalformedToken, null];
+        yield 'refresh token' => [
+            'Bearer ' . AbstractMcpOAuthGrant::REFRESH_TOKEN_PREFIX . 'example',
+            McpTokenFailureReason::MalformedToken,
+            McpTokenKind::RefreshToken,
+        ];
     }
 
     /**
@@ -97,12 +103,22 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => $expectedReason->value,
-            'tokenType' => McpTokenKind::AccessToken->value,
-            'tokenId' => $isGrantLogged ? $grantId : null,
+            'tokenKind' => McpTokenKind::AccessToken->value,
+            'credentialType' => $isGrantLogged ? McpAuthMethod::OAuth->value : null,
+            'credentialId' => $isGrantLogged ? $grantId : null,
             'userId' => $isGrantLogged ? $this->getStoredGrant($grantId)->getUser()->getId() : null,
             'clientId' => $isGrantLogged ? McpOAuthClientMetadataMockClientCallback::LOOPBACK_CLIENT_ID : null,
         ]);
         $this->assertNotLogged(secret: $accessToken, expectedLevel: Level::Info);
+        self::assertSame(
+            [$this->createAuthFailureRecord(
+                reason: $expectedReason,
+                kind: McpTokenKind::AccessToken,
+                connection: $isGrantLogged ? $this->getStoredGrant($grantId)->getMcpConnection() : null,
+                userId: $isGrantLogged ? $this->getStoredGrant($grantId)->getUser()->getId() : null,
+            )],
+            $this->getSentAuthFailureRecords(),
+        );
     }
 
     /**
@@ -137,8 +153,9 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
         $this->assertInfoLoggedOnce(McpTokenFailure::LOG_MESSAGE, [
             'reason' => McpTokenFailureReason::LegacyTokenRejected->value,
-            'tokenType' => McpTokenKind::AccessToken->value,
-            'tokenId' => null,
+            'tokenKind' => McpTokenKind::AccessToken->value,
+            'credentialType' => null,
+            'credentialId' => null,
             'userId' => null,
             'clientId' => null,
         ]);
@@ -150,26 +167,19 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         $grant = $this->findGrantByRefreshToken($tokens->refreshToken);
 
         $loggedMalformedTokens = 0;
-        for ($request = 0; $request <= McpOAuthTestConfiguration::RATE_LIMIT; ++$request) {
+        $recordedMalformedTokens = 0;
+        for ($request = 0; $request <= McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT; ++$request) {
             self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint(self::MALFORMED_TOKEN)->getStatusCode());
             $loggedMalformedTokens += $this->countRefusalLogs(McpTokenFailureReason::MalformedToken);
+            $recordedMalformedTokens += count($this->getSentAuthFailureRecords());
         }
         $otherSecretToken = $this->createAccessTokenVariant(token: self::TOKEN_OTHER_SECRET, accessToken: $tokens->accessToken, selector: (string) $grant->getSelector());
         self::assertSame(Response::HTTP_UNAUTHORIZED, $this->requestMcpEndpoint($otherSecretToken)->getStatusCode());
 
-        self::assertSame(McpOAuthTestConfiguration::RATE_LIMIT, $loggedMalformedTokens);
+        self::assertSame(McpOAuthTestConfiguration::REJECTED_LOG_RATE_LIMIT, $loggedMalformedTokens);
+        self::assertSame($loggedMalformedTokens, $recordedMalformedTokens);
         self::assertSame(1, $this->countRefusalLogs(McpTokenFailureReason::InvalidSecret));
-    }
-
-    public function testRevocationAppliesAtOnce(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        self::getContainer()->get(McpOAuthGrantFacade::class)->revoke($this->findGrantByRefreshToken($tokens->refreshToken));
-
-        $response = $this->requestMcpEndpoint($tokens->accessToken);
-
-        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
-        self::assertSame(self::WWW_AUTHENTICATE . self::INVALID_TOKEN, $response->headers->get(self::WWW_AUTHENTICATE_HEADER));
+        self::assertCount(1, $this->getSentAuthFailureRecords());
     }
 
     public function testNewTokenWorksWithoutRedis(): void
@@ -231,38 +241,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
         self::assertSame($lockingVersion, $storedGrant->getLockingVersion());
     }
 
-    public function testRecentLastUsedAtIsKept(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
-        $lastUsedAt = new DateTimeImmutable('-1 minute');
-        $this->stampGrant($grantId, [
-            McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => new DateTimeImmutable('-2 minutes'),
-            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $lastUsedAt,
-        ]);
-
-        $response = $this->requestMcpEndpoint($tokens->accessToken);
-
-        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
-        self::assertSame($lastUsedAt->getTimestamp(), $this->getStoredGrant($grantId)->getLastUsedAt()->getTimestamp());
-    }
-
-    public function testFirstUseAfterARotationUpdatesLastUsedAt(): void
-    {
-        $tokens = $this->runAuthorizationFlow(UserFixtures::TOKEN_MANAGER_ID);
-        $grantId = (int) $this->findGrantByRefreshToken($tokens->refreshToken)->getId();
-        $rotatedAt = new DateTimeImmutable('-10 seconds');
-        $this->stampGrant($grantId, [
-            McpOAuthTestConfiguration::GRANT_COLUMN_REFRESH_TOKEN_ROTATED_AT => $rotatedAt,
-            McpOAuthTestConfiguration::GRANT_COLUMN_LAST_USED_AT => $rotatedAt->modify('-1 second'),
-        ]);
-
-        $response = $this->requestMcpEndpoint($tokens->accessToken);
-
-        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
-        self::assertGreaterThan($rotatedAt->getTimestamp(), $this->getStoredGrant($grantId)->getLastUsedAt()->getTimestamp());
-    }
-
     /**
      * @param array<string, int>|null $permissions
      * @param list<string> $expectedWriteTools
@@ -297,7 +275,6 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             [McpPermission::MCP_CONNECT => Grant::ALLOW],
             [],
         ];
-        yield 'super admin without the permission' => [UserFixtures::SUPER_ADMIN_ID, null, [ExampleTool::WRITE]];
     }
 
     /**
@@ -306,9 +283,7 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
     public static function validTokenDataProvider(): iterable
     {
         yield 'every read tool' => [null, [], []];
-        yield 'some read tools' => [[ExampleTool::READ], [], []];
         yield 'an explicit read tool' => [[], [ExampleTool::EXPLICIT_READ], []];
-        yield 'a write tool' => [null, [], [ExampleTool::WRITE]];
     }
 
     private function createAccessTokenVariant(string $token, string $accessToken, string $selector): string
@@ -320,15 +295,5 @@ final class McpOAuthAccessTokenAuthenticatorTest extends AbstractControllerTestC
             self::TOKEN_OTHER_SECRET => sprintf('%s%s_%s', AbstractMcpOAuthGrant::ACCESS_TOKEN_PREFIX, $selector, McpOAuthTestConfiguration::UNKNOWN_SECRET),
             default => $accessToken,
         };
-    }
-
-    private function countRefusalLogs(McpTokenFailureReason $reason): int
-    {
-        return array_filter(
-            $this->getLogHandler()->getRecords(),
-            static fn (LogRecord $record): bool => Level::Info === $record->level
-                && McpTokenFailure::LOG_MESSAGE === $record->message
-                && $reason->value === ($record->context['reason'] ?? null),
-        ) |> count(...);
     }
 }

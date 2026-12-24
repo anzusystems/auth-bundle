@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\Configuration;
 
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenFormat;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
+use AnzuSystems\AuthBundle\Model\McpPlainToken;
 use InvalidArgumentException;
 
 /**
@@ -31,5 +33,12 @@ final class McpTokenConfiguration
         private readonly string $configuredTokenHashKey,
         private readonly string $configuredTokenFormat,
     ) {
+    }
+
+    public function isRefusedLegacyAccessToken(McpPlainToken $token): bool
+    {
+        return $token->isLegacy()
+            && $token->kind->is(McpTokenKind::AccessToken)
+            && $this->tokenFormat->is(McpTokenFormat::New);
     }
 }

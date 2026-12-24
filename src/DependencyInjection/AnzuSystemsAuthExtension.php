@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AnzuSystems\AuthBundle\DependencyInjection;
 
+use AnzuSystems\AuthBundle\Attributes\AsApiAlertRule;
 use AnzuSystems\AuthBundle\Command\ChangeApiTokenCommand;
 use AnzuSystems\AuthBundle\Command\CreatePersonalAccessTokenCommand;
 use AnzuSystems\AuthBundle\Command\ListPersonalAccessTokensCommand;
@@ -15,15 +16,49 @@ use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthRegisteredClient;
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
+use AnzuSystems\AuthBundle\Contracts\ApiAlertNotifierInterface;
+use AnzuSystems\AuthBundle\Contracts\ApiAlertRuleInterface;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\OAuth2AuthUserRepositoryInterface;
 use AnzuSystems\AuthBundle\Contracts\PersonalAccessTokenExpiryNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\RefreshTokenStorageInterface;
 use AnzuSystems\AuthBundle\Controller\Api\JsonCredentialsAuthController;
+use AnzuSystems\AuthBundle\Controller\Api\McpLeakedTokenController;
 use AnzuSystems\AuthBundle\Controller\Api\McpOAuthAuthorizationRequestController;
 use AnzuSystems\AuthBundle\Controller\Api\McpOAuthGrantController;
 use AnzuSystems\AuthBundle\Controller\Api\McpOAuthServerController;
 use AnzuSystems\AuthBundle\Controller\Api\OAuth2AuthController;
+use AnzuSystems\AuthBundle\Controller\Api\PersonalAccessTokenController;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Builder\ApiAlertDetectionContextBuilder;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertConnectionFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertDetectionFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRevocationFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Facade\ApiAlertRuleFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertFactory;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleConfigFactory;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertRuleDtoFactory;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Factory\ApiAlertWindowHourFactory;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertManager;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Manager\ApiAlertRuleSettingManager;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\ApiAlertNotificationFacade;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Notification\NoopApiAlertNotifier;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Provider\ApiAlertRuleProvider;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertHistoryResolver;
+use AnzuSystems\AuthBundle\Domain\ApiAlert\Validator\Constraints\ApiAlertRuleUpdateValidValidator;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Checker\GithubSecretScanningSignatureChecker;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Facade\McpLeakedTokenFacade;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Factory\McpLeakedTokenReportFactory;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Factory\McpLeakedTokenResponseFactory;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\HttpClient\GithubSecretScanningClient;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Resolver\GithubSecretScanningKeyResolver;
+use AnzuSystems\AuthBundle\Domain\McpLeakedToken\Resolver\McpLeakedTokenCredentialResolver;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Checker\McpOAuthRedirectUriChecker;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\Handler\McpOAuthRequestDecidedExceptionHandler;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Facade\McpOAuthAuthorizationFacade;
@@ -64,11 +99,15 @@ use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthentica
 use AnzuSystems\AuthBundle\Security\McpConnectionProvider;
 use AnzuSystems\AuthBundle\Security\PersonalAccessTokenToolScopeProvider;
 use AnzuSystems\AuthBundle\Security\Voter\McpVoter;
+use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertComparisonThresholdHandler;
+use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertComparisonValueHandler;
+use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\ApiAlertEvidenceHandler;
 use AnzuSystems\AuthBundle\Serializer\Handler\Handlers\JwtHandler;
 use AnzuSystems\AuthBundle\Util\HttpUtil;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\AuthBundle\Util\StatelessTokenUtil;
 use AnzuSystems\CommonBundle\DependencyInjection\AnzuSystemsCommonExtension;
+use AnzuSystems\CommonBundle\Domain\ApiUsage\ApiUsageAnomalyDetectorInterface;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnectionProviderInterface;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolScopeProviderInterface;
@@ -77,6 +116,7 @@ use Exception;
 use InvalidArgumentException;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Config\FileLocator;
+use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Extension\Extension;
@@ -231,15 +271,25 @@ final class AnzuSystemsAuthExtension extends Extension
             ;
         }
 
-        $this->loadPersonalAccessToken($container, $processedConfig['personal_access_token']);
+        $this->loadPersonalAccessToken(
+            container: $container,
+            config: $processedConfig['personal_access_token'],
+            apiAlertEnabled: $processedConfig['api_alert']['enabled'],
+        );
         $this->loadMcpOAuth(
             container: $container,
             config: $processedConfig['mcp_oauth'],
             personalAccessTokenConfig: $processedConfig['personal_access_token'],
         );
+        $this->loadApiAlert(
+            container: $container,
+            config: $processedConfig['api_alert'],
+            personalAccessTokenConfig: $processedConfig['personal_access_token'],
+            mcpOAuthEnabled: $processedConfig['mcp_oauth']['enabled'],
+        );
     }
 
-    private function loadPersonalAccessToken(ContainerBuilder $container, array $config): void
+    private function loadPersonalAccessToken(ContainerBuilder $container, array $config, bool $apiAlertEnabled): void
     {
         if (false === $config['enabled']) {
             return;
@@ -274,6 +324,24 @@ final class AnzuSystemsAuthExtension extends Extension
             ->register(PersonalAccessTokenManager::class)
             ->setAutowired(true)
             ->setAutoconfigured(true)
+        ;
+
+        $container
+            ->register(McpConnectionEventFacade::class)
+            ->setAutowired(true)
+            ->setArgument('$alertRevocationFacade', $apiAlertEnabled ? new Reference(ApiAlertRevocationFacade::class) : null)
+        ;
+
+        $container
+            ->register(McpTokenFailureLogChecker::class)
+            ->setAutowired(true)
+        ;
+
+        $container
+            ->register(McpTokenCredentialResolver::class)
+            ->setAutowired(true)
+            ->setArgument('$grantRepository', null)
+            ->setArgument('$accessTokenStore', null)
         ;
 
         $container
@@ -438,6 +506,11 @@ final class AnzuSystemsAuthExtension extends Extension
             McpOAuthGrantFacade::class,
             McpOAuthClientRegistrationFacade::class,
             McpOAuthAccessTokenAuthenticator::class,
+            McpLeakedTokenFacade::class,
+            McpLeakedTokenReportFactory::class,
+            McpLeakedTokenResponseFactory::class,
+            McpLeakedTokenCredentialResolver::class,
+            GithubSecretScanningSignatureChecker::class,
         ] as $serviceClass) {
             $container
                 ->register($serviceClass)
@@ -453,9 +526,29 @@ final class AnzuSystemsAuthExtension extends Extension
         ;
 
         $container
+            ->getDefinition(McpTokenCredentialResolver::class)
+            ->setArgument('$grantRepository', new Reference(McpOAuthGrantRepository::class))
+            ->setArgument('$accessTokenStore', new Reference(McpOAuthAccessTokenStore::class))
+        ;
+
+        $container
             ->register(McpOAuthRateLimiter::class)
             ->setAutowired(true)
             ->setArgument('$rateLimiterFactory', new Reference($config['rate_limiter']))
+        ;
+
+        $container
+            ->register(GithubSecretScanningClient::class)
+            ->setAutowired(true)
+            ->setAutoconfigured(true)
+            ->setArgument('$httpClient', new Reference($config['leaked_token']['github']['http_client']))
+        ;
+
+        $container
+            ->register(GithubSecretScanningKeyResolver::class)
+            ->setAutowired(true)
+            ->setAutoconfigured(true)
+            ->setArgument('$cache', new Reference($config['leaked_token']['github']['cache_pool']))
         ;
 
         $container
@@ -495,6 +588,8 @@ final class AnzuSystemsAuthExtension extends Extension
             McpOAuthServerController::class,
             McpOAuthAuthorizationRequestController::class,
             McpOAuthGrantController::class,
+            PersonalAccessTokenController::class,
+            McpLeakedTokenController::class,
             NotifyExpiringMcpOAuthGrantsCommand::class,
         ] as $serviceClass) {
             $container
@@ -503,5 +598,127 @@ final class AnzuSystemsAuthExtension extends Extension
                 ->setAutoconfigured(true)
             ;
         }
+    }
+
+    private function loadApiAlert(ContainerBuilder $container, array $config, array $personalAccessTokenConfig, bool $mcpOAuthEnabled): void
+    {
+        if (false === $config['enabled']) {
+            return;
+        }
+        if (false === $personalAccessTokenConfig['enabled']) {
+            throw new InvalidArgumentException('The "api_alert" config section requires the "personal_access_token" section to be enabled.');
+        }
+        foreach (['entity_class', 'rule_setting_entity_class'] as $option) {
+            if (false === is_string($config[$option])) {
+                throw new InvalidArgumentException(sprintf('Required %s at path "anzu_systems_auth.api_alert.%s".', $option, $option));
+            }
+        }
+        $userEntityClass = '%' . AnzuSystemsCommonExtension::USER_ENTITY_CLASS_PARAM . '%';
+        $grantRepository = $mcpOAuthEnabled ? new Reference(McpOAuthGrantRepository::class) : null;
+
+        $container
+            ->registerForAutoconfiguration(ApiAlertRuleInterface::class)
+            ->addTag(ApiAlertRuleProvider::RULE_TAG)
+        ;
+        $container->registerAttributeForAutoconfiguration(
+            AsApiAlertRule::class,
+            static function (ChildDefinition $definition, AsApiAlertRule $attribute): void {
+                $definition->addTag(ApiAlertRuleProvider::RULE_TAG, [ApiAlertRuleProvider::RULE_TAG_CHANNEL => $attribute->channel->value]);
+            },
+        );
+
+        $container
+            ->register(ApiAlertRepository::class)
+            ->setAutowired(true)
+            ->setAutoconfigured(true)
+            ->setArgument('$entityClass', $config['entity_class'])
+        ;
+
+        $container
+            ->register(ApiAlertRuleSettingRepository::class)
+            ->setAutowired(true)
+            ->setAutoconfigured(true)
+            ->setArgument('$entityClass', $config['rule_setting_entity_class'])
+        ;
+
+        $container
+            ->register(ApiAlertFactory::class)
+            ->setAutowired(true)
+            ->setAutoconfigured(true)
+            ->setArgument('$entityClass', $config['entity_class'])
+            ->setArgument('$userEntityClass', $userEntityClass)
+            ->setArgument('$historyDays', $config['history_days'])
+        ;
+
+        $container
+            ->register(ApiAlertRuleSettingManager::class)
+            ->setAutowired(true)
+            ->setAutoconfigured(true)
+            ->setArgument('$entityClass', $config['rule_setting_entity_class'])
+        ;
+
+        $container
+            ->register(ApiAlertRuleProvider::class)
+        ;
+
+        $container
+            ->register(ApiAlertConnectionResolver::class)
+            ->setAutowired(true)
+            ->setArgument('$grantRepository', $grantRepository)
+            ->setArgument('$protectedRoles', array_values($config['protected_roles']))
+        ;
+
+        $container
+            ->register(ApiAlertConnectionFacade::class)
+            ->setAutowired(true)
+            ->setArgument('$grantManager', $mcpOAuthEnabled ? new Reference(McpOAuthGrantManager::class) : null)
+            ->setArgument('$grantRepository', $grantRepository)
+        ;
+
+        $container
+            ->register(ApiAlertDetectionContextBuilder::class)
+            ->setAutowired(true)
+            ->setArgument('$historyDays', $config['history_days'])
+            ->setArgument('$learningDays', $config['learning_days'])
+        ;
+
+        $container
+            ->register(ApiAlertHistoryResolver::class)
+            ->setAutowired(true)
+            ->setArgument('$cache', is_string($config['history_cache_pool']) ? new Reference($config['history_cache_pool']) : null)
+        ;
+
+        $container
+            ->register(ApiAlertRevocationFacade::class)
+            ->setAutowired(true)
+            ->setArgument('$userEntityClass', $userEntityClass)
+        ;
+
+        $container
+            ->register(NoopApiAlertNotifier::class)
+        ;
+        $container->setAlias(ApiAlertNotifierInterface::class, NoopApiAlertNotifier::class);
+
+        foreach ([
+            ApiAlertManager::class,
+            ApiAlertRuleConfigFactory::class,
+            ApiAlertRuleDtoFactory::class,
+            ApiAlertWindowHourFactory::class,
+            ApiAlertNotificationFacade::class,
+            ApiAlertDetectionFacade::class,
+            ApiAlertFacade::class,
+            ApiAlertRuleFacade::class,
+            ApiAlertRuleUpdateValidValidator::class,
+            ApiAlertComparisonValueHandler::class,
+            ApiAlertComparisonThresholdHandler::class,
+            ApiAlertEvidenceHandler::class,
+        ] as $serviceClass) {
+            $container
+                ->register($serviceClass)
+                ->setAutowired(true)
+                ->setAutoconfigured(true)
+            ;
+        }
+        $container->setAlias(ApiUsageAnomalyDetectorInterface::class, ApiAlertDetectionFacade::class);
     }
 }

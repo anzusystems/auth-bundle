@@ -7,6 +7,10 @@ namespace AnzuSystems\AuthBundle\Domain\McpOAuth\Facade;
 use AnzuSystems\AuthBundle\Configuration\McpOAuthConfiguration;
 use AnzuSystems\AuthBundle\Configuration\McpTokenConfiguration;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Facade\McpConnectionEventFacade;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
+use AnzuSystems\AuthBundle\Domain\McpConnection\Resolver\McpTokenCredentialResolver;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Exception\McpOAuthTokenException;
 use AnzuSystems\AuthBundle\Domain\McpOAuth\Factory\McpOAuthGrantFactory;
@@ -30,6 +34,7 @@ use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Domain\User\CurrentAnzuUserProvider;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
+use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
@@ -40,6 +45,7 @@ use Lcobucci\JWT\Encoding\JoseEncoder;
 use Psr\Log\LoggerInterface;
 use Random\RandomException;
 use RedisException;
+use Symfony\Component\HttpFoundation\RequestStack;
 
 final readonly class McpOAuthTokenFacade
 {
@@ -73,6 +79,11 @@ final readonly class McpOAuthTokenFacade
         private LoggerInterface $logger,
         private McpTokenUtil $tokenUtil,
         private McpTokenConfiguration $tokenConfiguration,
+        private ApiLogCollector $apiLogCollector,
+        private McpConnectionEventFacade $connectionEventFacade,
+        private McpTokenFailureLogChecker $failureLogChecker,
+        private McpTokenCredentialResolver $credentialResolver,
+        private RequestStack $requestStack,
         private string $userEntityClass,
     ) {
     }
@@ -167,6 +178,7 @@ final readonly class McpOAuthTokenFacade
             'writeTools' => $grant->getWriteTools(),
         ]);
         $this->grantNotifier->notifyCreated($grant);
+        $this->connectionEventFacade->recordCreated($grant);
 
         return $this->createTokenResponse(accessToken: $accessToken, refreshToken: $refreshToken);
     }
@@ -206,12 +218,12 @@ final readonly class McpOAuthTokenFacade
      */
     private function findCurrentGrant(McpPlainToken $refreshToken): AbstractMcpOAuthGrant
     {
-        $grant = $this->grantRepository->findOneBySelector((string) $refreshToken->selector)
+        $grant = $this->credentialResolver->resolveGrant($refreshToken)
             ?? throw $this->reject(McpTokenFailureReason::UnknownToken);
-        $refreshTokenHash = $this->tokenUtil->createTokenHash($refreshToken, (int) $grant->getUser()->getId());
-        if (hash_equals($grant->getRefreshTokenHash(), $refreshTokenHash)) {
+        if ($this->credentialResolver->isSecretMatching(credential: $grant, token: $refreshToken)) {
             return $grant;
         }
+        $refreshTokenHash = $this->tokenUtil->createTokenHash($refreshToken, (int) $grant->getUser()->getId());
         $previousRefreshTokenHash = $grant->getPreviousRefreshTokenHash();
         if (is_string($previousRefreshTokenHash) && hash_equals($previousRefreshTokenHash, $refreshTokenHash)) {
             $this->revokeAfterReuseGrace(grant: $grant, rotatedAt: $grant->getRefreshTokenRotatedAt(), isRotatedAgain: false);
@@ -234,12 +246,11 @@ final readonly class McpOAuthTokenFacade
      */
     private function findCurrentGrantByLegacyToken(McpPlainToken $refreshToken): AbstractMcpOAuthGrant
     {
-        $refreshTokenHash = $this->tokenUtil->createLegacyTokenHash($refreshToken);
-        $grant = $this->grantRepository->findOneByRefreshTokenHash($refreshTokenHash);
+        $grant = $this->credentialResolver->resolveGrant($refreshToken);
         if ($grant instanceof AbstractMcpOAuthGrant) {
             return $grant;
         }
-        $this->revokeOnReuse($refreshTokenHash);
+        $this->revokeOnReuse($this->tokenUtil->createLegacyTokenHash($refreshToken));
 
         throw new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
     }
@@ -292,7 +303,7 @@ final readonly class McpOAuthTokenFacade
             return;
         }
         $this->currentUserProvider->setCurrentUser($grant->getUser());
-        $this->grantFacade->revoke($grant);
+        $this->grantFacade->revoke(grant: $grant, cause: McpConnectionRevocationCause::createReuse());
         $this->logger->warning(self::LOG_MESSAGE_GRANT_REVOKED_ON_REUSE, [
             ...$this->grantFacade->createLogContext($grant),
             'rotatedAt' => $rotatedAt->format(DATE_ATOM),
@@ -325,6 +336,9 @@ final readonly class McpOAuthTokenFacade
     {
         $failure = McpTokenFailure::createForGrant(reason: $reason, kind: McpTokenKind::RefreshToken, grant: $grant);
         $this->logger->info(McpTokenFailure::LOG_MESSAGE, $failure->toLogContext());
+        if ($this->failureLogChecker->isAccepted(request: $this->requestStack->getMainRequest(), failure: $failure)) {
+            $this->apiLogCollector->recordAuthFailure($failure->toApiLogAuthFailure());
+        }
 
         return new McpOAuthTokenException(McpOAuthException::ERROR_INVALID_GRANT);
     }

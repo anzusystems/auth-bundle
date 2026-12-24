@@ -112,7 +112,12 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
 
     public function isExpired(): bool
     {
-        return $this->expiresAt instanceof DateTimeImmutable && $this->expiresAt <= AnzuApp::date();
+        return self::isExpiredAt(expiresAt: $this->expiresAt, now: AnzuApp::date());
+    }
+
+    public static function isExpiredAt(?DateTimeImmutable $expiresAt, DateTimeImmutable $now): bool
+    {
+        return $expiresAt instanceof DateTimeImmutable && $expiresAt <= $now;
     }
 
     public function getMcpConnection(): McpConnection

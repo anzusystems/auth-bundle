@@ -5,16 +5,20 @@ declare(strict_types=1);
 namespace AnzuSystems\AuthBundle\HttpClient;
 
 use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
+use AnzuSystems\AuthBundle\Exception\SsoUserNotFoundException;
 use AnzuSystems\AuthBundle\Exception\UnsuccessfulAccessTokenRequestException;
 use AnzuSystems\AuthBundle\Exception\UnsuccessfulUserInfoRequestException;
 use AnzuSystems\AuthBundle\Model\AccessTokenDto;
 use AnzuSystems\AuthBundle\Model\AccessTokenResponseDto;
 use AnzuSystems\AuthBundle\Model\OpaqueAccessTokenResponseDto;
 use AnzuSystems\AuthBundle\Model\SsoUserDto;
+use AnzuSystems\CommonBundle\Helper\StringHelper;
 use AnzuSystems\SerializerBundle\Exception\SerializerException;
 use AnzuSystems\SerializerBundle\Serializer;
 use Psr\Cache\CacheItemInterface;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Contracts\HttpClient\Exception\ClientExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
@@ -89,6 +93,11 @@ final class OAuth2HttpClient
         }
     }
 
+    /**
+     * @throws SsoUserNotFoundException
+     * @throws UnsuccessfulAccessTokenRequestException
+     * @throws UnsuccessfulUserInfoRequestException
+     */
     public function getSsoUserInfoByEmail(string $email): SsoUserDto
     {
         try {
@@ -103,9 +112,42 @@ final class OAuth2HttpClient
 
             return $this->serializer->deserialize($response->getContent(), $this->configuration->getSsoUserInfoClass());
         } catch (ExceptionInterface $exception) {
+            if ($exception instanceof ClientExceptionInterface && Response::HTTP_NOT_FOUND === $exception->getResponse()->getStatusCode()) {
+                throw SsoUserNotFoundException::create('SSO user not found!', $exception);
+            }
+
             throw UnsuccessfulUserInfoRequestException::create('User info request failed!', $exception);
         } catch (SerializerException $exception) {
             throw UnsuccessfulUserInfoRequestException::create('User info response deserialization failed!', $exception);
+        }
+    }
+
+    /**
+     * @throws UnsuccessfulAccessTokenRequestException
+     * @throws UnsuccessfulUserInfoRequestException
+     */
+    public function createSsoUser(string $email): SsoUserDto
+    {
+        $url = $this->configuration->getSsoUserCreateUrl();
+        if (StringHelper::isEmpty($url)) {
+            throw UnsuccessfulUserInfoRequestException::create('The "user_create_url" option is not set!');
+        }
+        try {
+            $response = $this->client->request(
+                method: Request::METHOD_POST,
+                url: $url,
+                options: [
+                    'auth_bearer' => $this->requestAccessTokenForClientService()
+                        ->getAccessToken(),
+                    'json' => ['email' => $email],
+                ]
+            );
+
+            return $this->serializer->deserialize($response->getContent(), $this->configuration->getSsoUserInfoClass());
+        } catch (ExceptionInterface $exception) {
+            throw UnsuccessfulUserInfoRequestException::create('User create request failed!', $exception);
+        } catch (SerializerException $exception) {
+            throw UnsuccessfulUserInfoRequestException::create('User create response deserialization failed!', $exception);
         }
     }
 

@@ -31,6 +31,7 @@ final readonly class ApiAlertWindowHourFactory
             hour: $newest->hour,
             calls: $this->sum($groups, static fn (ApiLogHourlyGroup $group): int => $group->toolCalls),
             operationCalls: $this->sumOperationCalls($groups),
+            errors: $this->sum($groups, static fn (ApiLogHourlyGroup $group): int => $group->errors),
             responseBytes: $this->sum($groups, static fn (ApiLogHourlyGroup $group): int => $group->responseBytesSum),
             denied: $this->sum($groups, static fn (ApiLogHourlyGroup $group): int => $group->denied),
             limited: $this->sum($groups, static fn (ApiLogHourlyGroup $group): int => $group->limited),

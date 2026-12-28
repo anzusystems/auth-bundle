@@ -27,6 +27,8 @@ return [
                 'state_token_salt' => 'example-salt',
                 'authorize_url' => 'https://sso.example.com/authorize',
                 'access_token_url' => 'https://sso.example.com/token',
+                'user_info_by_email_url' => 'https://sso.example.com/user/{email}',
+                'user_create_url' => 'https://sso.example.com/user',
                 'redirect_url' => 'http://localhost/auth/authorize',
                 // The tests sign the provider's access token with the application key pair, so both share the audience.
                 'client_id' => 'example-audience',

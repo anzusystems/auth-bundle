@@ -11,6 +11,7 @@ use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
 use AnzuSystems\CommonBundle\Messenger\Message\ApiLogMessage;
 use AnzuSystems\CommonBundle\Messenger\Message\AuditLogMessage;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogEvent;
 use LogicException;
@@ -154,6 +155,8 @@ trait LogAssertionsTrait
     }
 
     /**
+     * @param array<string, string>|null $params
+     *
      * @return array<string, mixed>
      */
     protected function createAuthFailureRecord(
@@ -161,8 +164,12 @@ trait LogAssertionsTrait
         ?McpTokenKind $kind,
         ?McpConnection $connection,
         ?int $userId,
+        ApiLogChannel $channel = ApiLogChannel::Mcp,
+        ?array $params = null,
     ): array {
         return [
+            ApiLog::FIELD_CHANNEL => $channel->value,
+            ApiLog::FIELD_PARAMS => $params,
             ApiLog::FIELD_FAILURE_REASON => $reason->value,
             ApiLog::FIELD_TOKEN_KIND => $kind?->value,
             ApiLog::FIELD_CREDENTIAL => null === $connection ? null : $this->createCredentialRecord($connection),
@@ -177,6 +184,8 @@ trait LogAssertionsTrait
     {
         return array_map(
             static fn (array $record): array => [
+                ApiLog::FIELD_CHANNEL => $record[ApiLog::FIELD_CHANNEL],
+                ApiLog::FIELD_PARAMS => $record[ApiLog::FIELD_PARAMS],
                 ApiLog::FIELD_FAILURE_REASON => $record[ApiLog::FIELD_FAILURE_REASON],
                 ApiLog::FIELD_TOKEN_KIND => $record[ApiLog::FIELD_TOKEN_KIND],
                 ApiLog::FIELD_CREDENTIAL => $record[ApiLog::FIELD_CREDENTIAL],

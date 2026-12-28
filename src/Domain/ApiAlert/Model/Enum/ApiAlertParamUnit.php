@@ -15,6 +15,7 @@ enum ApiAlertParamUnit: string implements EnumInterface
     case Multiplier = 'multiplier';
     case Megabytes = 'megabytes';
     case Hours = 'hours';
+    case Percent = 'percent';
 
     public const Default = self::Count;
 }

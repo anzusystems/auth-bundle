@@ -8,6 +8,7 @@ use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Validator\Constraints\Pers
 use AnzuSystems\AuthBundle\Util\McpTokenUtil;
 use AnzuSystems\CommonBundle\Exception\ValidationException;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\Contracts\AnzuApp;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -23,6 +24,7 @@ use DateTimeImmutable;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 use LogicException;
+use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\MappedSuperclass]
@@ -36,6 +38,9 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
     public const int TOKEN_HASH_LENGTH = 64;
     public const string DEFAULT_EXPIRES_AT_DATE = '+2 months';
     public const string MAX_EXPIRES_AT_DATE = '+1 year';
+    public const int ALLOWED_IPS_MAX = 20;
+
+    private const float DAYS_PER_MONTH = 30.437_5;
 
     #[ORM\ManyToOne(targetEntity: AnzuUser::class)]
     #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
@@ -99,6 +104,27 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
     #[Serialize]
     protected ?DateTimeImmutable $lastUsedAt = null;
 
+    #[ORM\Column(enumType: ApiLogChannel::class, options: ['default' => ApiLogChannel::Mcp->value])]
+    protected ApiLogChannel $channel = ApiLogChannel::Mcp;
+
+    /**
+     * @var list<string>|null
+     */
+    #[ORM\Column(type: Types::JSON, nullable: true)]
+    #[Assert\Count(max: self::ALLOWED_IPS_MAX, maxMessage: ValidationException::ERROR_FIELD_RANGE_MAX)]
+    #[Assert\All([
+        new Assert\NotBlank(message: ValidationException::ERROR_FIELD_INVALID),
+        new Assert\AtLeastOneOf(
+            constraints: [new Assert\Ip(version: Assert\Ip::ALL), new Assert\Cidr()],
+            message: ValidationException::ERROR_FIELD_INVALID,
+            includeInternalMessages: false,
+        ),
+    ])]
+    protected ?array $allowedIps = null;
+
+    #[ORM\Column(type: Types::DATETIME_IMMUTABLE, nullable: true)]
+    protected ?DateTimeImmutable $replacedAt = null;
+
     // @phpstan-ignore doctrine.finalConstructor (PersonalAccessTokenFacade instantiates the configured class-string without arguments)
     final public function __construct()
     {
@@ -120,6 +146,39 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
         return $expiresAt instanceof DateTimeImmutable && $expiresAt <= $now;
     }
 
+    public function isReplaced(): bool
+    {
+        return $this->replacedAt instanceof DateTimeImmutable;
+    }
+
+    public function isActive(): bool
+    {
+        return false === $this->isRevoked() && false === $this->isExpired() && false === $this->isReplaced();
+    }
+
+    public function isIpAllowed(?string $ip): bool
+    {
+        $allowedIps = $this->getAllowedIps();
+        if (empty($allowedIps)) {
+            return true;
+        }
+
+        return is_string($ip) && IpUtils::checkIp($ip, $allowedIps);
+    }
+
+    /**
+     * @return int|null null for a token that never expires
+     */
+    public function getValidityMonths(): ?int
+    {
+        if (null === $this->expiresAt) {
+            return null;
+        }
+        $days = (int) $this->getCreatedAt()->diff($this->expiresAt)->days;
+
+        return max(1, (int) round($days / self::DAYS_PER_MONTH));
+    }
+
     public function getMcpConnection(): McpConnection
     {
         return new McpConnection(
@@ -127,6 +186,7 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
             id: (int) $this->getId(),
             clientId: null,
             clientName: $this->name,
+            channel: $this->channel,
         );
     }
 
@@ -270,6 +330,48 @@ abstract class AbstractPersonalAccessToken implements IdentifiableInterface, Tim
     public function setLastUsedAt(?DateTimeImmutable $lastUsedAt): static
     {
         $this->lastUsedAt = $lastUsedAt;
+
+        return $this;
+    }
+
+    public function getChannel(): ApiLogChannel
+    {
+        return $this->channel;
+    }
+
+    public function setChannel(ApiLogChannel $channel): static
+    {
+        $this->channel = $channel;
+
+        return $this;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getAllowedIps(): array
+    {
+        return $this->allowedIps ?? [];
+    }
+
+    /**
+     * @param array<string> $allowedIps
+     */
+    public function setAllowedIps(array $allowedIps): static
+    {
+        $this->allowedIps = array_map(trim(...), $allowedIps) |> array_values(...);
+
+        return $this;
+    }
+
+    public function getReplacedAt(): ?DateTimeImmutable
+    {
+        return $this->replacedAt;
+    }
+
+    public function setReplacedAt(?DateTimeImmutable $replacedAt): static
+    {
+        $this->replacedAt = $replacedAt;
 
         return $this;
     }

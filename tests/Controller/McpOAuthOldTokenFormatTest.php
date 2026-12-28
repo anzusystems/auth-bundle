@@ -18,6 +18,7 @@ use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Kernel\AnzuKernel;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\Contracts\AnzuApp;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -142,6 +143,8 @@ final class McpOAuthOldTokenFormatTest extends AbstractControllerTestCase
         $personalAccessToken = $this->getStoredToken((int) $result->personalAccessToken->getId());
         self::assertNull($personalAccessToken->getSelector());
         self::assertSame(hash('sha256', $result->token), $personalAccessToken->getTokenHash());
+        $extToken = $this->createToken(userId: UserFixtures::TOKEN_MANAGER_ID, channel: ApiLogChannel::Ext)->personalAccessToken;
+        self::assertMatchesRegularExpression(self::SELECTOR_PATTERN, (string) $extToken->getSelector());
     }
 
     public function testLeakedOldAccessTokenRevokesTheConnection(): void

@@ -18,7 +18,6 @@ abstract class AbstractNotifyExpiringCommand extends Command
 {
     private const int EARLY_NOTICE_DAYS = 7;
     private const int FINAL_NOTICE_DAYS = 1;
-    private const array NOTIFY_DAYS_REMAINING = [self::EARLY_NOTICE_DAYS, self::FINAL_NOTICE_DAYS];
     private const string WINDOW_LENGTH = '+1 day';
 
     /**
@@ -29,7 +28,7 @@ abstract class AbstractNotifyExpiringCommand extends Command
         AnzuApp::throwOnReadOnlyMode();
 
         $notifiedCount = 0;
-        foreach (self::NOTIFY_DAYS_REMAINING as $daysRemaining) {
+        foreach ($this->getNoticeDays() as $daysRemaining) {
             $notifiedCount += $this->notifyWindow($daysRemaining);
         }
 
@@ -47,6 +46,14 @@ abstract class AbstractNotifyExpiringCommand extends Command
      * @param T $expiring
      */
     abstract protected function notifyExpiring(object $expiring, int $daysRemaining): bool;
+
+    /**
+     * @return list<int>
+     */
+    protected function getNoticeDays(): array
+    {
+        return [self::EARLY_NOTICE_DAYS, self::FINAL_NOTICE_DAYS];
+    }
 
     private function notifyWindow(int $daysRemaining): int
     {

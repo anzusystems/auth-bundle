@@ -17,6 +17,9 @@ final class McpOAuthTestConfiguration
     public const string OTHER_RESOURCE_PATH = '/other';
     public const string OTHER_RESOURCE = self::ISSUER . self::OTHER_RESOURCE_PATH;
     public const string RESOURCE_NAME = 'Example';
+    public const string EXT_PATH_PREFIX = '/ext/';
+    public const string EXT_PARAMETER_IDENTIFIER = 'identifier';
+    public const string EXT_AUTHENTICATOR_SERVICE_ID = 'test.ext_personal_access_token_authenticator';
     public const string AUTHORIZE_PATH = '/oauth/authorize';
     public const string AUTHORIZE_COMPLETE_PATH = self::AUTHORIZE_PATH . '/complete';
     public const string TOKEN_PATH = '/oauth/token';
@@ -58,6 +61,8 @@ final class McpOAuthTestConfiguration
     public const string GRANT_TABLE = 'mcp_oauth_grant';
     public const string PERSONAL_ACCESS_TOKEN_TABLE = 'personal_access_token';
     public const string PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT = 'expires_at';
+    public const string PERSONAL_ACCESS_TOKEN_COLUMN_CREATED_AT = 'created_at';
+    public const string PERSONAL_ACCESS_TOKEN_COLUMN_REPLACED_AT = 'replaced_at';
     public const string PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT = 'revoked_at';
     public const string GRANT_COLUMN_ACCESS_TOKEN_EXPIRES_AT = 'access_token_expires_at';
     public const string GRANT_COLUMN_ACCESS_TOKEN_HASH = 'access_token_hash';

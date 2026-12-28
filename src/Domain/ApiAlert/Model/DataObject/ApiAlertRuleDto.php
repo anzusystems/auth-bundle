@@ -32,6 +32,8 @@ final readonly class ApiAlertRuleDto
         #[Serialize]
         public bool $ownerNotifyEditable,
         #[Serialize]
+        public bool $ownerNotifyDefault,
+        #[Serialize]
         public bool $autoDisconnect,
         #[Serialize]
         public bool $autoDisconnectEditable,

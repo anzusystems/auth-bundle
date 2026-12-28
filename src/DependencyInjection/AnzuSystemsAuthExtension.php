@@ -213,6 +213,7 @@ final class AnzuSystemsAuthExtension extends Extension
                     ->setArgument('$ssoScopeDelimiter', $oauth2Section['scope_delimiter'])
                     ->setArgument('$considerAccessTokenAsJwt', $oauth2Section['consider_access_token_as_jwt'])
                     ->setArgument('$accessTokenCachePool', new Reference($oauth2Section['access_token_cache']))
+                    ->setArgument('$ssoUserCreateUrl', $oauth2Section['user_create_url'])
                 ;
 
                 $container

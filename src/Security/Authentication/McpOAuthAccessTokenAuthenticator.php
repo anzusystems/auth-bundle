@@ -176,18 +176,6 @@ final class McpOAuthAccessTokenAuthenticator extends AbstractMcpTokenAuthenticat
         );
     }
 
-    private function createEntryPointFailure(Request $request): McpTokenFailure
-    {
-        if (false === $this->hasBearerHeader($request)) {
-            return McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::MissingToken, kind: null);
-        }
-
-        return McpTokenFailure::createWithoutConnection(
-            reason: McpTokenFailureReason::MalformedToken,
-            kind: McpTokenKind::createFromToken($this->extractPlainToken($request)),
-        );
-    }
-
     private function createWwwAuthenticate(): string
     {
         return sprintf(

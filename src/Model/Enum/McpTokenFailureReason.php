@@ -15,9 +15,11 @@ enum McpTokenFailureReason: string implements EnumInterface
     case UnknownToken = 'unknownToken';
     case InvalidSecret = 'invalidSecret';
     case LegacyTokenRejected = 'legacyTokenRejected';
+    case ChannelMismatch = 'channelMismatch';
     case Revoked = 'revoked';
     case Expired = 'expired';
     case UserDisabled = 'userDisabled';
+    case IpNotAllowed = 'ipNotAllowed';
     case ClientMismatch = 'clientMismatch';
     case ResourceMismatch = 'resourceMismatch';
     case MissingToken = 'missingToken';

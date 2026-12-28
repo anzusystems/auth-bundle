@@ -10,19 +10,24 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Model\Enum\ApiAlertStatus;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocationCause;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpTokenLeak;
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Facade\PersonalAccessTokenFacade;
+use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractApiAlert;
 use AnzuSystems\AuthBundle\Model\Enum\McpLeakedTokenOrigin;
 use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Tests\Controller\AbstractControllerTestCase;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\ApiAlertTestTrait;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
+use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestLeakRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestRevocationRule;
 use AnzuSystems\AuthBundle\Tests\Data\Event\FailingFlushListener;
 use AnzuSystems\AuthBundle\Tests\Data\Fixtures\UserFixtures;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Helper\StringHelper;
+use AnzuSystems\CommonBundle\Log\Model\ApiLog;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
+use AnzuSystems\Contracts\AnzuApp;
 use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Level;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -82,6 +87,22 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         ];
     }
 
+    public function testLeakOfAnExtTokenStaysInItsChannel(): void
+    {
+        $personalAccessToken = $this->createToken(userId: UserFixtures::TOKEN_MANAGER_ID, channel: ApiLogChannel::Ext)->personalAccessToken;
+        $connection = $personalAccessToken->getMcpConnection();
+
+        self::getContainer()->get(PersonalAccessTokenFacade::class)->revoke(personalAccessToken: $personalAccessToken, cause: $this->createLeakCause());
+
+        $alert = $this->findAlert($connection);
+        self::assertSame(TestLeakRevocationRule::CODE, $alert->getRule());
+        self::assertSame(ApiLogChannel::Ext, $alert->getChannel());
+        self::assertEquals($connection, $alert->getMcpConnection());
+        $details = self::getContainer()->get(PersonalAccessTokenRepository::class)->findAllConnectionDetailsByIds([$connection->id], AnzuApp::date());
+        self::assertEquals($connection, $details->first()->connection);
+        self::assertSame([ApiLogChannel::Ext->value], array_column($this->getRevocationRecords(), ApiLog::FIELD_CHANNEL));
+    }
+
     public function testFailingRevocationRuleDoesNotFailTheRevocation(): void
     {
         $personalAccessToken = $this->createToken(UserFixtures::TOKEN_MANAGER_ID)->personalAccessToken;
@@ -130,12 +151,7 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
             );
         }
         if (StringHelper::isSame($revocation, self::REVOCATION_LEAK)) {
-            $facade->revoke(
-                personalAccessToken: $personalAccessToken,
-                cause: McpConnectionRevocationCause::createLeak(
-                    new McpTokenLeak(origin: McpLeakedTokenOrigin::Public, tokenKind: McpTokenKind::PersonalAccessToken),
-                ),
-            );
+            $facade->revoke(personalAccessToken: $personalAccessToken, cause: $this->createLeakCause());
         }
         if (StringHelper::isSame($revocation, self::REVOCATION_COMMAND)) {
             $commandTester = new CommandTester(new Application(self::$kernel)->find(self::REVOKE_COMMAND_NAME));
@@ -143,6 +159,13 @@ final class ApiAlertRevocationTest extends AbstractControllerTestCase
         }
 
         return $personalAccessToken->getMcpConnection();
+    }
+
+    private function createLeakCause(): McpConnectionRevocationCause
+    {
+        return McpConnectionRevocationCause::createLeak(
+            new McpTokenLeak(origin: McpLeakedTokenOrigin::Public, tokenKind: McpTokenKind::PersonalAccessToken),
+        );
     }
 
     /**

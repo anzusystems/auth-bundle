@@ -22,6 +22,7 @@ final readonly class ApiAlertWindowHour
         public DateTimeImmutable $hour,
         public int $calls,
         public array $operationCalls,
+        public int $errors,
         public int $responseBytes,
         public int $denied,
         public int $limited,

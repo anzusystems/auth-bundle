@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionDetail;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Mcp\Security\McpConnection;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
 use AnzuSystems\CommonBundle\Repository\AbstractAnzuRepository;
 use AnzuSystems\Contracts\Entity\AnzuUser;
@@ -35,14 +36,16 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
     /**
      * @return Collection<int, AbstractPersonalAccessToken>
      */
-    public function findAllActiveByUserId(int $userId, DateTimeImmutable $now): Collection
+    public function findAllActiveByUserId(int $userId, ApiLogChannel $channel, DateTimeImmutable $now): Collection
     {
         return new ArrayCollection(
             $this->createQueryBuilder('personalAccessToken')
                 ->where('IDENTITY(personalAccessToken.user) = :userId')
+                ->andWhere('personalAccessToken.channel = :channel')
                 ->andWhere('personalAccessToken.revokedAt IS NULL')
                 ->andWhere('personalAccessToken.expiresAt IS NULL OR personalAccessToken.expiresAt > :now')
                 ->setParameter('userId', $userId)
+                ->setParameter('channel', $channel)
                 ->setParameter('now', $now)
                 ->orderBy('personalAccessToken.lastUsedAt', Order::Descending->value)
                 ->addOrderBy('personalAccessToken.id', Order::Descending->value)
@@ -75,6 +78,7 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
             $this->createQueryBuilder('personalAccessToken')
                 ->select('personalAccessToken.id AS id')
                 ->addSelect('personalAccessToken.name AS name')
+                ->addSelect('personalAccessToken.channel AS channel')
                 ->addSelect('personalAccessToken.revokedAt AS revokedAt')
                 ->addSelect('personalAccessToken.expiresAt AS expiresAt')
                 ->addSelect('IDENTITY(personalAccessToken.user) AS userId')
@@ -90,6 +94,7 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
                 id: (int) $row['id'],
                 clientId: null,
                 clientName: (string) $row['name'],
+                channel: $row['channel'],
             ),
             ownerId: (int) $row['userId'],
             ownerRoles: array_values($row['roles'] ?? []),
@@ -139,6 +144,7 @@ final class PersonalAccessTokenRepository extends AbstractAnzuRepository
         return new ArrayCollection(
             $this->createQueryBuilder('personalAccessToken')
                 ->where('personalAccessToken.revokedAt IS NULL')
+                ->andWhere('personalAccessToken.replacedAt IS NULL')
                 ->andWhere('personalAccessToken.expiresAt > :from')
                 ->andWhere('personalAccessToken.expiresAt <= :until')
                 ->setParameter('from', $from)

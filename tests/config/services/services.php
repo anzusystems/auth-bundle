@@ -6,6 +6,8 @@ namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
 use AnzuSystems\AuthBundle\Contracts\ApiAlertNotifierInterface;
 use AnzuSystems\AuthBundle\Contracts\McpOAuthGrantNotifierInterface;
+use AnzuSystems\AuthBundle\Contracts\PersonalAccessTokenExpiryNotifierInterface;
+use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthenticator;
 use AnzuSystems\AuthBundle\Tests\AnzuTestKernel;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\RecordingApiAlertNotifier;
 use AnzuSystems\AuthBundle\Tests\Data\ApiAlert\TestCallVolumeRule;
@@ -21,6 +23,7 @@ use AnzuSystems\AuthBundle\Tests\Data\HttpClient\McpOAuthClientMetadataMockClien
 use AnzuSystems\AuthBundle\Tests\Data\Mcp\ExampleTool;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\RecordingMcpOAuthGrantNotifier;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\RecordingPersonalAccessTokenExpiryNotifier;
 use AnzuSystems\AuthBundle\Tests\Data\RefreshTokenStorage\InMemoryRefreshTokenStorage;
 use AnzuSystems\AuthBundle\Tests\Data\Repository\UserRepository;
 use AnzuSystems\AuthBundle\Tests\Data\Security\ExampleToolVoter;
@@ -29,6 +32,7 @@ use AnzuSystems\CommonBundle\Mcp\McpToolDefinitions;
 use AnzuSystems\CommonBundle\Mcp\Model\McpToolDefinition;
 use AnzuSystems\CommonBundle\Mcp\Security\McpHostChecker;
 use AnzuSystems\CommonBundle\Mcp\Security\McpToolAccessChecker;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Redis;
@@ -140,11 +144,22 @@ return static function (ContainerConfigurator $configurator): void {
     ;
     $services->alias(McpOAuthGrantNotifierInterface::class, RecordingMcpOAuthGrantNotifier::class);
 
+    $services->set(RecordingPersonalAccessTokenExpiryNotifier::class)
+        ->public()
+    ;
+    $services->alias(PersonalAccessTokenExpiryNotifierInterface::class, RecordingPersonalAccessTokenExpiryNotifier::class);
+
     $services->set(RecordingApiAlertNotifier::class)
         ->autoconfigure()
         ->public()
     ;
     $services->alias(ApiAlertNotifierInterface::class, RecordingApiAlertNotifier::class);
+
+    $services->set(McpOAuthTestConfiguration::EXT_AUTHENTICATOR_SERVICE_ID, PersonalAccessTokenAuthenticator::class)
+        ->autowire()
+        ->arg('$channel', ApiLogChannel::Ext)
+        ->arg('$loggedRouteParams', [McpOAuthTestConfiguration::EXT_PARAMETER_IDENTIFIER])
+    ;
 
     $services->set(McpEndpointController::class)
         ->autowire()

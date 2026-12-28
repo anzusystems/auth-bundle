@@ -162,6 +162,7 @@ abstract class AbstractApiAlert implements IdentifiableInterface, TimeTrackingIn
             id: $this->credentialId,
             clientId: $this->credentialClientId,
             clientName: $this->credentialName,
+            channel: $this->channel,
         );
     }
 

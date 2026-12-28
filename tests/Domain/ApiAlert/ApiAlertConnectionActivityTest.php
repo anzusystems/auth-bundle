@@ -145,6 +145,7 @@ final class ApiAlertConnectionActivityTest extends TestCase
             hour: new DateTimeImmutable($hour),
             calls: $calls,
             operationCalls: [],
+            errors: 0,
             responseBytes: 0,
             denied: 0,
             limited: $limited,

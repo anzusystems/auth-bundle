@@ -14,6 +14,14 @@
 * New `ApiAlertNotifierInterface` for the notifications of the host: `notifyEscalated()`, `notifyAutoDisconnected()`, `notifyAutoDisconnectFailed()`, `notifyConnectionRevoked()`, `notifyOwnerWarning()` and `notifyRuleChanged()`. `NoopApiAlertNotifier` is the default; alias your own implementation, which must not throw.
 * `ApiAlertNotificationFacade` logs a warning with every escalation, automatic disconnect and failed automatic disconnect (`LOG_MESSAGE_ESCALATED`, `LOG_MESSAGE_AUTO_DISCONNECTED`, `LOG_MESSAGE_AUTO_DISCONNECT_FAILED`).
 * Services for the admin API of the host, which check no permissions: `ApiAlertRepository::findByFilter()` with an `ApiAlertFilterDto`, `findAllVisibleToOwner()` with an `ApiAlertMyFilterDto` and `countOpenBySeverity()`; `ApiAlertFacade::resolve()` and `confirmByOwner()`; `ApiAlertRuleFacade::listRules()` and `update()`. New error codes `api_alert_not_open`, `api_alert_rule_not_editable` and `entity_changed_meantime`.
+* A personal access token belongs to an API log channel (`channel`, `mcp` by default). `PersonalAccessTokenAuthenticator` takes the channel it accepts as `$channel`, so a host can register a second service for another API; a token of another channel is refused with the new reason `channelMismatch`. Outside the `mcp` channel its entry point records `missingToken`, and `$loggedRouteParams` names the route parameters saved with a refusal.
+* A personal access token can be limited to IP addresses and CIDR ranges (`allowedIps`, at most 20). Another address is refused with the new reason `ipNotAllowed`.
+* `PersonalAccessTokenFacade::create()` takes `channel`, `allowedIps` and `maxActive`. A token outside the `mcp` channel always has a selector, also with `token_format: old`.
+* New `PersonalAccessTokenFacade::regenerate()` replaces a token with a new one of the same settings and lets the old one work for the given number of days.
+* New `PersonalAccessTokenRefusedException` with a `PersonalAccessTokenRefusalReason`: too many active tokens, a revoked token or a replaced token.
+* `anzu:personal-access-token:notify-expiring` notifies the owners of `ext` tokens 30, 7 and 1 day before the end and skips replaced tokens.
+* New `ApiAlertRuleSwitch::OptionalOn`: an admin can change the switch and it is on by default; `ApiAlertRuleDto` has `ownerNotifyDefault`. `ApiAlertWindowHour` has the number of `errors` and `ApiAlertParamUnit` a new `Percent`.
+* New `OAuth2HttpClient::createSsoUser()` with the option `authorization.oauth2.user_create_url`. `getSsoUserInfoByEmail()` throws the new `SsoUserNotFoundException` for 404, a child of `UnsuccessfulUserInfoRequestException`.
 
 ### Changes
 * BC change: requires `anzusystems/common-bundle` ^13.0 and `ext-openssl`.
@@ -28,6 +36,11 @@
 * BC change: to enable `api_alert`, add entities that extend `AbstractApiAlert` and `AbstractApiAlertRuleSetting` with the tables, indexes and unique index of the README and a migration, with the collation `utf8mb4_bin` of the column `credential_name`, and set `anzu_systems_common.api_log.usage_hourly_entity_class`.
 * `/oauth/token` keeps its request body out of the application log (`excludeContentFromLogs`).
 * `PersonalAccessTokenFacade::create()` trims the name of the token, so a name of white space only is refused as empty (`error_field_empty`).
+* BC change: requires `anzusystems/common-bundle` ^13.1.
+* BC change: add the columns `channel` (VARCHAR NOT NULL DEFAULT 'mcp'), `allowed_ips` (JSON, nullable) and `replaced_at` (DATETIME, nullable) to the personal access token table with a migration.
+* BC change: `PersonalAccessTokenRepository::findAllActiveByUserId()` takes the channel as its second argument, and `ApiAlertWindowHour` has a new required argument `errors`.
+* `PersonalAccessTokenController` lists and revokes only tokens of the `mcp` channel.
+* Revocation rules of API alerts run in the channel of the revoked connection.
 
 ## [8.0.0](https://github.com/anzusystems/auth-bundle/compare/7.1.1...8.0.0) (2026-12-16)
 

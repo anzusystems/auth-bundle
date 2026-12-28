@@ -225,8 +225,13 @@ trait McpOAuthTestTrait
 
     protected function requestMcpEndpoint(string $token): Response
     {
+        return $this->requestEndpoint(token: $token, uri: self::MCP_URI);
+    }
+
+    protected function requestEndpoint(string $token, string $uri): Response
+    {
         $this->sendBearerToken($token);
-        self::$client->request(Request::METHOD_GET, self::MCP_URI);
+        self::$client->request(Request::METHOD_GET, $uri);
 
         return self::$client->getResponse();
     }

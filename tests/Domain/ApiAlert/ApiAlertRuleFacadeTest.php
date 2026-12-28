@@ -91,6 +91,7 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
         self::assertTrue($callRule->ownerNotifyEditable);
         self::assertTrue($callRule->autoDisconnectEditable);
         self::assertFalse($callRule->autoDisconnect);
+        self::assertFalse($callRule->ownerNotifyDefault);
         self::assertEquals(new ApiAlertRuleCountsDto(alerts: 4, ok: 1, disconnected: 2, ownerConfirmed: 1), $callRule->counts);
         self::assertSame(AbstractApiAlert::RULE_COUNTS_DAYS, $callRule->counts->days);
         self::assertNull($callRule->lockingVersion);
@@ -98,6 +99,10 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
         self::assertTrue($rules[TestNewCountryRule::CODE]->editable);
         self::assertFalse($rules[TestNewCountryRule::CODE]->ownerNotifyEditable);
         self::assertEquals(new ApiAlertRuleCountsDto(), $rules[TestNewCountryRule::CODE]->counts);
+        $leakRule = $rules[TestLeakRevocationRule::CODE];
+        self::assertTrue($leakRule->ownerNotify);
+        self::assertTrue($leakRule->ownerNotifyEditable);
+        self::assertTrue($leakRule->ownerNotifyDefault);
         $revocationRule = $rules[TestRevocationRule::CODE];
         self::assertFalse($revocationRule->editable);
         self::assertTrue($revocationRule->ownerNotify);
@@ -113,14 +118,16 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
      */
     #[DataProvider('updateDataProvider')]
     public function testUpdate(
+        string $code,
         ?array $storedParams,
         array $params,
         bool $ownerNotify,
         bool $autoDisconnect,
         ?array $expectedParams,
         ?array $expectedChanges,
+        bool $expectedOwnerNotifyDefault,
     ): void {
-        $setting = is_array($storedParams) ? $this->createRuleSetting(params: $storedParams) : null;
+        $setting = is_array($storedParams) ? $this->createRuleSetting(rule: $code, params: $storedParams) : null;
         $dto = $this->createUpdateDto(
             params: $params,
             ownerNotify: $ownerNotify,
@@ -128,12 +135,13 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             lockingVersion: $setting?->getLockingVersion(),
         );
 
-        $rule = $this->getFacade()->update(channel: ApiLogChannel::Mcp, code: TestCallVolumeRule::CODE, dto: $dto, by: $this->getUser(UserFixtures::SUPER_ADMIN_ID));
+        $rule = $this->getFacade()->update(channel: ApiLogChannel::Mcp, code: $code, dto: $dto, by: $this->getUser(UserFixtures::SUPER_ADMIN_ID));
 
         self::assertSame($ownerNotify, $rule->ownerNotify);
+        self::assertSame($expectedOwnerNotifyDefault, $rule->ownerNotifyDefault);
         self::assertSame($autoDisconnect, $rule->autoDisconnect);
         $this->getEntityManager()->clear();
-        $stored = $this->getSettingRepository()->findOneByChannelAndRule(ApiLogChannel::Mcp, TestCallVolumeRule::CODE);
+        $stored = $this->getSettingRepository()->findOneByChannelAndRule(ApiLogChannel::Mcp, $code);
         self::assertEquals($expectedParams, $stored?->getParams());
         self::assertSame(null === $expectedParams ? null : $autoDisconnect, $stored?->isAutoDisconnect());
         self::assertSame(null === $expectedParams ? null : $ownerNotify, $stored?->isOwnerNotify());
@@ -144,24 +152,34 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             return;
         }
         self::assertEquals(
-            [['rule' => TestCallVolumeRule::CODE, 'changes' => $expectedChanges, 'changedById' => UserFixtures::SUPER_ADMIN_ID]],
+            [['rule' => $code, 'changes' => $expectedChanges, 'changedById' => UserFixtures::SUPER_ADMIN_ID]],
             $ruleChanges,
         );
     }
 
     /**
      * @return iterable<string, array{
+     *     code: string,
      *     storedParams: array<string, int>|null,
      *     params: array<string, int>,
      *     ownerNotify: bool,
      *     autoDisconnect: bool,
      *     expectedParams: array<string, int>|null,
      *     expectedChanges: list<ApiAlertRuleChange>|null,
+     *     expectedOwnerNotifyDefault: bool,
      * }>
      */
     public static function updateDataProvider(): iterable
     {
-        $row = ['storedParams' => null, 'params' => [], 'ownerNotify' => false, 'autoDisconnect' => false, 'expectedParams' => []];
+        $row = [
+            'code' => TestCallVolumeRule::CODE,
+            'storedParams' => null,
+            'params' => [],
+            'ownerNotify' => false,
+            'autoDisconnect' => false,
+            'expectedParams' => [],
+            'expectedOwnerNotifyDefault' => false,
+        ];
 
         yield 'changed threshold and owner warning' => [
             ...$row,
@@ -194,6 +212,12 @@ final class ApiAlertRuleFacadeTest extends AbstractKernelTestCase
             'params' => [TestCallVolumeParam::MinCalls->value => TestCallVolumeParam::MIN_CALLS],
             'expectedParams' => null,
             'expectedChanges' => null,
+        ];
+        yield 'owner warning on by default turned off' => [
+            ...$row,
+            'code' => TestLeakRevocationRule::CODE,
+            'expectedChanges' => [new ApiAlertRuleChange(name: ApiAlertRuleConfig::CHANGE_OWNER_NOTIFY, old: true, new: false)],
+            'expectedOwnerNotifyDefault' => true,
         ];
     }
 

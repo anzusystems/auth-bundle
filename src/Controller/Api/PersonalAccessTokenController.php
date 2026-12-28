@@ -11,6 +11,7 @@ use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Security\McpPermission;
 use AnzuSystems\CommonBundle\Controller\AbstractAnzuApiController;
 use AnzuSystems\CommonBundle\Log\Helper\AuditLogResourceHelper;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\OpenApi\Parameter\OAParameterPath;
 use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponse;
 use AnzuSystems\CommonBundle\Model\OpenApi\Response\OAResponseForbidden;
@@ -44,7 +45,7 @@ final class PersonalAccessTokenController extends AbstractAnzuApiController
     {
         $this->denyAccessUnlessGranted(McpPermission::MCP_MANAGE_CONNECTIONS);
 
-        return $this->okResponse($this->repository->findAllActiveByUserId($userId, AnzuApp::date()));
+        return $this->okResponse($this->repository->findAllActiveByUserId(userId: $userId, channel: ApiLogChannel::Mcp, now: AnzuApp::date()));
     }
 
     /**
@@ -60,7 +61,7 @@ final class PersonalAccessTokenController extends AbstractAnzuApiController
         $personalAccessToken = $this->isGranted(McpPermission::MCP_MANAGE_CONNECTIONS)
             ? $this->repository->find($id)
             : $this->repository->findOneByIdAndUser($id, $this->getUser());
-        if (null === $personalAccessToken) {
+        if (null === $personalAccessToken || $personalAccessToken->getChannel()->isNot(ApiLogChannel::Mcp)) {
             throw $this->createNotFoundException();
         }
         AuditLogResourceHelper::setResourceByEntity(request: $request, entity: $personalAccessToken);

@@ -9,8 +9,12 @@ use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Model\PersonalAccessTokenC
 use AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Repository\PersonalAccessTokenRepository;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\User;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\Data\Repository\UserRepository;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
+use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
 
@@ -38,19 +42,30 @@ trait DatabaseTestTrait
      * @param list<string> $writeTools
      * @param list<string>|null $readTools
      * @param list<string> $explicitReadTools
+     * @param list<string> $allowedIps
      */
     protected function createToken(
         int $userId,
         array $writeTools = [],
         ?array $readTools = null,
         array $explicitReadTools = [],
+        ?DateTimeImmutable $expiresAt = null,
+        bool $neverExpires = false,
+        ApiLogChannel $channel = ApiLogChannel::Mcp,
+        array $allowedIps = [],
+        ?int $maxActive = null,
     ): PersonalAccessTokenCreateResult {
         return self::getContainer()->get(PersonalAccessTokenFacade::class)->create(
             user: $this->getUser($userId),
             name: self::TOKEN_NAME,
+            expiresAt: $expiresAt,
+            neverExpires: $neverExpires,
             writeTools: $writeTools,
             readTools: $readTools,
             explicitReadTools: $explicitReadTools,
+            channel: $channel,
+            allowedIps: $allowedIps,
+            maxActive: $maxActive,
         );
     }
 
@@ -74,6 +89,19 @@ trait DatabaseTestTrait
         }
 
         throw new LogicException(sprintf('Personal access token "%d" is not stored.', $tokenId));
+    }
+
+    /**
+     * @param array<string, DateTimeImmutable|null> $columns
+     */
+    protected function stampToken(int $tokenId, array $columns): void
+    {
+        $this->getConnection()->update(
+            table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
+            data: $columns,
+            criteria: ['id' => $tokenId],
+            types: array_map(static fn (): string => Types::DATETIME_IMMUTABLE, $columns),
+        );
     }
 
     protected function getEntityManager(): EntityManagerInterface

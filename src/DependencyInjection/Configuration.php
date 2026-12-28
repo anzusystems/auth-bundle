@@ -464,6 +464,10 @@ final class Configuration implements ConfigurationInterface
                         OAuth2Configuration::SSO_USER_ID_PLACEHOLDER_URL,
                     ))
                 ->end()
+                ->scalarNode('user_create_url')
+                    ->defaultValue('')
+                    ->info('The address that creates a user, used by OAuth2HttpClient::createSsoUser().')
+                ->end()
                 ->scalarNode('access_token_cache')
                     ->cannotBeEmpty()
                     ->defaultValue('cache.app')

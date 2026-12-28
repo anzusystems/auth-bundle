@@ -6,6 +6,8 @@ namespace AnzuSystems\AuthBundle\Security\Authentication;
 
 use AnzuSystems\AuthBundle\Domain\McpConnection\Checker\McpTokenFailureLogChecker;
 use AnzuSystems\AuthBundle\Exception\McpTokenAuthenticationException;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenFailureReason;
+use AnzuSystems\AuthBundle\Model\Enum\McpTokenKind;
 use AnzuSystems\AuthBundle\Model\McpTokenFailure;
 use AnzuSystems\CommonBundle\Log\Collector\ApiLogCollector;
 use AnzuSystems\CommonBundle\Log\Model\ApiLogAuthFailure;
@@ -72,6 +74,18 @@ abstract class AbstractMcpTokenAuthenticator extends AbstractAuthenticator imple
         $header = (string) $request->headers->get(self::AUTHORIZATION_HEADER);
 
         return str_starts_with(strtolower($header), strtolower(self::BEARER_PREFIX));
+    }
+
+    protected function createEntryPointFailure(Request $request): McpTokenFailure
+    {
+        if (false === $this->hasBearerHeader($request)) {
+            return McpTokenFailure::createWithoutConnection(reason: McpTokenFailureReason::MissingToken, kind: null);
+        }
+
+        return McpTokenFailure::createWithoutConnection(
+            reason: McpTokenFailureReason::MalformedToken,
+            kind: McpTokenKind::createFromToken($this->extractPlainToken($request)),
+        );
     }
 
     protected function rejectWith(

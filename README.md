@@ -69,6 +69,23 @@ $routes
     ->prefix('/api/auth/');
 ```
 
+With `type: oauth2`, `OAuth2HttpClient` also works with the users of the provider as the service of the application:
+
+```yaml
+anzu_systems_auth:
+  authorization:
+    type: oauth2
+    oauth2:
+      user_info_by_email_url: 'https://sso.example.com/user/{email}'
+      user_create_url: 'https://sso.example.com/user'
+```
+
+`getSsoUserInfoByEmail()` finds a user and throws `SsoUserNotFoundException` when the provider answers 404.
+`createSsoUser()` sends `POST` with the JSON body `{"email": "…"}` to `user_create_url` and reads the created user from the
+answer. Any other failure of either method, an empty `user_create_url` included, is an
+`UnsuccessfulUserInfoRequestException`, the parent of `SsoUserNotFoundException`, or an
+`UnsuccessfulAccessTokenRequestException` when the provider gives no service token.
+
 ## Personal access tokens
 
 Opt-in personal access token (PAT) authentication: a bearer token bound to a user and stored as an HMAC with a server
@@ -77,8 +94,9 @@ key, with optional expiration, revocation and expiry notifications. A token has 
 (`anzu_pat_` and a SHA-256 hash in the database) is still accepted until a later release removes it. Disabled by default — a project that does not enable it needs no schema or
 configuration changes after a bundle upgrade.
 
-Tokens are issued and changed only with the `anzu:personal-access-token:*` commands; with `mcp_oauth` enabled,
-`PersonalAccessTokenController` (*Routes* below) lists and revokes them as well. They are meant for systems and
+Tokens are issued and changed with the `anzu:personal-access-token:*` commands, or by the host through
+`PersonalAccessTokenFacade`; with `mcp_oauth` enabled, `PersonalAccessTokenController` (*Routes* below) lists and revokes
+the ones of the `mcp` channel as well. They are meant for systems and
 clients without OAuth; people connect MCP clients through the `mcp_oauth` section (*OAuth for MCP clients* below).
 
 Enable it by subclassing the mapped superclass and pointing the config to it:
@@ -123,7 +141,9 @@ read from Redis again, so a write to Redis gives access to any connection.
 
 The migration adds the nullable `selector` with a unique index to the personal access token table, and `selector`,
 `access_token_hash` and `access_token_expires_at` to the MCP connection table. Give every existing connection a random
-selector of 16 lower-case hex characters, in MySQL `LOWER(HEX(RANDOM_BYTES(8)))`.
+selector of 16 lower-case hex characters, in MySQL `LOWER(HEX(RANDOM_BYTES(8)))`. The personal access token table also has
+`channel` (not null, `mcp` by default), `allowed_ips` (nullable JSON) and `replaced_at` (nullable), see *Channels and IP
+addresses* and *Regeneration* below.
 
 The `user` relation targets `AnzuSystems\Contracts\Entity\AnzuUser` — make sure doctrine
 `resolve_target_entities` maps it to the project user class. Add the doctrine mapping for the bundle's `Entity`
@@ -216,10 +236,72 @@ Console commands:
   of these options where it cannot ask (`--no-interaction`, or no terminal, such as a cron job), it saves nothing and
   fails with a message that names the options; with `--quiet` it fails without the message. Answers piped to it are
   read like answers typed in a terminal.
-* `anzu:personal-access-token:notify-expiring` — daily cron; notifies owners of tokens expiring in 7 days or 1 day
-  through `PersonalAccessTokenExpiryNotifierInterface` (no-op by default — alias your own implementation). The
-  final-notice windows of consecutive runs overlap, so the implementation must be idempotent per
-  (token, daysRemaining) pair — e.g. dispatch under an event name containing both.
+* `anzu:personal-access-token:notify-expiring` — daily cron; notifies owners of tokens expiring in 7 days or 1 day, of
+  the `ext` channel also in 30 days, and skips replaced tokens. It notifies through
+  `PersonalAccessTokenExpiryNotifierInterface` (no-op by default — alias your own implementation). The final-notice
+  windows of consecutive runs overlap, so the implementation must be idempotent per (token, daysRemaining) pair — e.g.
+  dispatch under an event name containing both.
+
+### Channels and IP addresses
+
+A token belongs to one API log channel (`ApiLogChannel` of common-bundle), `mcp` by default, set at creation:
+`PersonalAccessTokenFacade::create(channel: ApiLogChannel::Ext, …)`. `PersonalAccessTokenAuthenticator` accepts only the
+tokens of its own channel; the one the bundle registers accepts `mcp`. For another API register a second service of the
+same class and use it as the entry point and the authenticator of its firewall:
+
+```php
+$services->set('app.ext_token_authenticator', PersonalAccessTokenAuthenticator::class)
+    ->autowire()
+    ->arg('$channel', ApiLogChannel::Ext)
+    ->arg('$loggedRouteParams', ['identifier'])
+;
+```
+
+```yaml
+security:
+  firewalls:
+    ext:
+      pattern: ^/api/ext/
+      stateless: true
+      provider: app_user_provider_id
+      entry_point: app.ext_token_authenticator
+      custom_authenticators:
+        - app.ext_token_authenticator
+  access_control:
+    - { path: ^/api/ext/, roles: IS_AUTHENTICATED_FULLY }
+```
+
+The `access_control` rule is required: the authenticator does not refuse a request without a personal access token by itself,
+only the entry point does, and without the rule such a request reaches the controller.
+
+`$loggedRouteParams` names the route parameters saved with a refusal in the API log, each cut to 255 characters. A token
+outside the `mcp` channel always has a selector, also with `token_format: old`. `anzu:personal-access-token:create`
+creates only `mcp` tokens; the other commands work with the tokens of every channel.
+
+`allowedIps` limits a token to at most `AbstractPersonalAccessToken::ALLOWED_IPS_MAX` (20) IPv4 or IPv6 addresses and CIDR
+ranges; an empty list allows every address. An invalid or empty item fails the validation on its index, such as
+`allowedIps[1]`. The address comes from `Request::getClientIp()`, so configure the trusted proxies of the host.
+
+A token of another channel is refused with the reason `channelMismatch` and another address with `ipNotAllowed`, both
+only after the secret is verified. The answer is the same 401 as for every other refused token.
+
+With `maxActive`, `create()` throws `PersonalAccessTokenRefusedException` with the reason `ActiveLimit` when the user
+already has that many active tokens in the channel. A revoked, expired or replaced token does not count. Two concurrent
+requests can both pass the check.
+
+### Regeneration
+
+`PersonalAccessTokenFacade::regenerate($personalAccessToken, $graceDays, $by, $maxActive)` replaces a token with a new one
+of the same user, name, channel, IP addresses, tools and length of validity in whole months; a token that never expires is
+replaced by one that never expires. The old token is marked as replaced (`replacedAt`) and works for the grace days, at most
+until its own end. With 0 days it is revoked at once by the user `$by`.
+
+It throws `PersonalAccessTokenRefusedException` with the reason `Revoked` or `Replaced` for a token that was revoked or
+already replaced, also by a concurrent request, and stores no new token then. `$maxActive` is checked only for an expired
+token, because the replacement of an active one adds none (`ActiveLimit`).
+
+The new token is validated like in `create()`, so a token with a tool that is no longer registered fails with a
+`ValidationException` and stays as it was. Change its tools with `updateTools()` first.
 
 ## OAuth for MCP clients
 
@@ -402,7 +484,8 @@ routes carry `McpHostRouteListener::ALLOWED_ON_MCP_HOST` and answer 404 on any o
 `/oauth/register` answers 404 when the registration is disabled. `McpLeakedTokenController` is imported without a
 prefix and its routes answer on every host, the MCP one included. `PersonalAccessTokenController` serves the admin:
 `GET personal-access-token/user/{userId}` lists the active personal access tokens of a user (latest use first) and
-`PATCH personal-access-token/{id}/revoke` revokes one.
+`PATCH personal-access-token/{id}/revoke` revokes one. Both see only the tokens of the `mcp` channel; a token of another
+channel answers 404.
 
 ### Leaked tokens
 
@@ -495,7 +578,7 @@ and `token_format` is `new`.
 
 A refused personal access token, access token or refresh token is logged at info level as `MCP token refused.` with
 `reason` (`malformedToken`, `unknownToken`, `invalidSecret`, `legacyTokenRejected`, `revoked`, `expired`,
-`userDisabled`, `clientMismatch`, `resourceMismatch`), `tokenKind`, `credentialType`, `credentialId`, `userId` and
+`userDisabled`, `clientMismatch`, `resourceMismatch`, `channelMismatch`, `ipNotAllowed`), `tokenKind`, `credentialType`, `credentialId`, `userId` and
 `clientId`. A registration is logged at info level with
 `redirect_uris`, `grant_types`, `response_types`, `token_endpoint_auth_method` and `client_name` of the document, a
 refused one also with `error`; strings are cut to 512 characters, lists to 10 items, and another type is logged by its
@@ -511,7 +594,10 @@ The bundle also writes records to the API log of common-bundle (`ApiLogCollector
   `McpOAuthTokenFacade` for a refresh token, with
   `failureReason`, `tokenKind`, and the connection and user when the token belongs to a known connection. The entry
   point of `McpOAuthAccessTokenAuthenticator` records a request without a bearer token (`missingToken`) and with a
-  bearer token of no accepted kind (`malformedToken`).
+  bearer token of no accepted kind (`malformedToken`), and so does the entry point of a
+  `PersonalAccessTokenAuthenticator` of another channel than `mcp`, which also logs them at info level. The record has the
+  channel of the token when the token is known, otherwise the channel of the authenticator, and in `params` the route
+  parameters named in `$loggedRouteParams`.
 * `connection` when a connection is created (`created`) or revoked (`revoked` with `byUserId`, `reuseRevoked`,
   `leakRevoked` with `origin`, `source`, `url` and `tokenKind`, `autoRevoked` with `rule` and `alertId`). An already
   revoked connection records nothing. The API log cuts the texts in `params` to `ApiLog::PARAMS_TEXT_MAX_LENGTH`
@@ -687,14 +773,15 @@ in each. The rule implements one of two interfaces; the interface and the attrib
 * `ApiAlertWindowRuleInterface`: `evaluate(ApiAlertConnectionActivity $activity, ApiAlertDetectionContext $context,
   ApiAlertRuleConfig $config)` yields the `ApiAlertFinding`s of one connection for the recomputed hours.
 * `ApiAlertRevocationRuleInterface`: `getOperation()` names the revocation the rule reports
-  (`ApiLogConnectionOperation`, such as `reuseRevoked` or `leakRevoked`). When an MCP connection is revoked with that
-  operation, the engine creates the alert of each such rule of the `mcp` channel, once per connection.
+  (`ApiLogConnectionOperation`, such as `reuseRevoked` or `leakRevoked`). When a connection is revoked with that
+  operation, the engine creates the alert of each such rule of the channel of the connection, once per connection.
 
 Both define a code (`getCode()`, at most 32 characters, unique in a channel) and an `ApiAlertRuleDefinition`
 (`getDefinition()`): the base severity, the switches `ownerNotify` and `autoDisconnect`, the parameters and, for a
 window rule, the tools whose calls it reads in the history hours (`historyOperations`). A switch
-(`ApiAlertRuleSwitch`) is `On` or `Off`, which an admin cannot change, or `Optional`, which is off until an admin turns
-it on. `ApiAlertRuleConfig` holds the values in force: the stored setting of the rule, or the defaults.
+(`ApiAlertRuleSwitch`) is `On` or `Off`, which an admin cannot change, `Optional`, which is off until an admin turns it
+on, or `OptionalOn`, which is on until an admin turns it off. `ApiAlertRuleDto` tells the default of `ownerNotify` in
+`ownerNotifyDefault`. `ApiAlertRuleConfig` holds the values in force: the stored setting of the rule, or the defaults.
 
 The parameters of a rule are the cases of a string-backed enum of the host that implements `ApiAlertParamInterface`.
 The value of a case is the name of the parameter: the admin API shows it, and the rule setting and the evidence of an
@@ -829,7 +916,8 @@ window. The history is the summary of the last `history_days` before the window.
 history hour is less than `learning_days` before the window, or when its history has no hour or neither a country nor a
 user agent family; so a connection that comes back after a break longer than `history_days` learns again for
 `learning_days`. Other connections of the same client count only through
-`countClientConnectionsByAsn()`. The history is cached per connection in `history_cache_pool`; after each batch the
+`countClientConnectionsByAsn()`. A window hour (`ApiAlertWindowHour`) also has `errors`, the number of its failed calls.
+The history is cached per connection in `history_cache_pool`; after each batch the
 engine renews the lock of the usage processing of common-bundle (`ApiUsageProcessLock::renew()`) and stops the channel
 when another process took it over.
 

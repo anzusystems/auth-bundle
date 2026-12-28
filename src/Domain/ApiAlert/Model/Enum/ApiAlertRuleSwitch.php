@@ -14,16 +14,17 @@ enum ApiAlertRuleSwitch: string implements EnumInterface
     case On = 'on';
     case Off = 'off';
     case Optional = 'optional';
+    case OptionalOn = 'optionalOn';
 
     public const Default = self::Off;
 
     public function isOnByDefault(): bool
     {
-        return $this->is(self::On);
+        return $this->in([self::On, self::OptionalOn]);
     }
 
     public function isEditable(): bool
     {
-        return $this->is(self::Optional);
+        return $this->in([self::Optional, self::OptionalOn]);
     }
 }

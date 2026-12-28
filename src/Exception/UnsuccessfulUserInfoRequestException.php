@@ -7,10 +7,13 @@ namespace AnzuSystems\AuthBundle\Exception;
 use AnzuSystems\Contracts\Exception\AnzuException;
 use Throwable;
 
-final class UnsuccessfulUserInfoRequestException extends AnzuException
+/**
+ * @phpstan-consistent-constructor
+ */
+class UnsuccessfulUserInfoRequestException extends AnzuException
 {
-    public static function create(string $message, ?Throwable $previous = null): self
+    public static function create(string $message, ?Throwable $previous = null): static
     {
-        return new self($message, 0, $previous);
+        return new static(message: $message, code: 0, previous: $previous);
     }
 }

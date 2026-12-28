@@ -11,9 +11,9 @@ use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Log\Model\ApiLog;
+use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use DateTimeImmutable;
-use Doctrine\DBAL\Types\Types;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -37,6 +37,7 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
         $this->createStampedToken([McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_REVOKED_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
         $this->createStampedToken([McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_COLUMN_EXPIRES_AT => new DateTimeImmutable(McpOAuthTestConfiguration::ONE_HOUR_AGO)]);
         $this->createToken(UserFixtures::TOKEN_MANAGER_ID);
+        $this->createToken(userId: UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID, channel: ApiLogChannel::Ext);
         $this->grantManagePermission(UserFixtures::TOKEN_MANAGER_ID);
         $this->loginUser(UserFixtures::TOKEN_MANAGER_ID);
 
@@ -61,9 +62,9 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
     }
 
     #[DataProvider('revokeDataProvider')]
-    public function testRevoke(int $ownerId, bool $managePermission, int $expectedStatus): void
+    public function testRevoke(int $ownerId, bool $managePermission, int $expectedStatus, ApiLogChannel $channel = ApiLogChannel::Mcp): void
     {
-        $result = $this->createToken($ownerId);
+        $result = $this->createToken(userId: $ownerId, channel: $channel);
         $tokenId = (int) $result->personalAccessToken->getId();
         if ($managePermission) {
             $this->grantManagePermission(UserFixtures::TOKEN_MANAGER_ID);
@@ -98,7 +99,7 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
     }
 
     /**
-     * @return iterable<string, array{ownerId: int, managePermission: bool, expectedStatus: int}>
+     * @return iterable<string, array{ownerId: int, managePermission: bool, expectedStatus: int, channel?: ApiLogChannel}>
      */
     public static function revokeDataProvider(): iterable
     {
@@ -116,6 +117,12 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
             'ownerId' => UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID,
             'managePermission' => false,
             'expectedStatus' => Response::HTTP_NOT_FOUND,
+        ];
+        yield 'own ext token with the permission' => [
+            'ownerId' => UserFixtures::TOKEN_MANAGER_ID,
+            'managePermission' => true,
+            'expectedStatus' => Response::HTTP_NOT_FOUND,
+            'channel' => ApiLogChannel::Ext,
         ];
     }
 
@@ -139,12 +146,7 @@ final class PersonalAccessTokenControllerTest extends AbstractControllerTestCase
     private function createStampedToken(array $columns, int $userId = UserFixtures::READ_TOOLS_TOKEN_MANAGER_ID): int
     {
         $tokenId = (int) $this->createToken($userId)->personalAccessToken->getId();
-        $this->getEntityManager()->getConnection()->update(
-            table: McpOAuthTestConfiguration::PERSONAL_ACCESS_TOKEN_TABLE,
-            data: $columns,
-            criteria: ['id' => $tokenId],
-            types: array_map(static fn (): string => Types::DATETIME_IMMUTABLE, $columns),
-        );
+        $this->stampToken(tokenId: $tokenId, columns: $columns);
         $this->getEntityManager()->clear();
 
         return $tokenId;

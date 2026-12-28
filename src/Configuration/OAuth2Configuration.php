@@ -35,6 +35,7 @@ final class OAuth2Configuration
         private readonly string $ssoScopeDelimiter,
         private readonly bool $considerAccessTokenAsJwt,
         private readonly CacheItemPoolInterface $accessTokenCachePool,
+        private readonly string $ssoUserCreateUrl = '',
     ) {
     }
 
@@ -60,6 +61,11 @@ final class OAuth2Configuration
     public function getSsoUserInfoByEmailUrl(string $email): string
     {
         return str_replace(self::SSO_USER_EMAIL_PLACEHOLDER_URL, urlencode($email), $this->ssoUserInfoByEmailUrl);
+    }
+
+    public function getSsoUserCreateUrl(): string
+    {
+        return $this->ssoUserCreateUrl;
     }
 
     /**

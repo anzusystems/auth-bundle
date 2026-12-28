@@ -10,6 +10,7 @@ use AnzuSystems\AuthBundle\Security\Authentication\PersonalAccessTokenAuthentica
 use AnzuSystems\AuthBundle\Security\AuthenticationFailureHandler;
 use AnzuSystems\AuthBundle\Security\AuthenticationSuccessHandler;
 use AnzuSystems\AuthBundle\Tests\Data\Entity\User;
+use AnzuSystems\AuthBundle\Tests\Data\McpOAuth\McpOAuthTestConfiguration;
 
 return [
     'security' => [
@@ -65,6 +66,13 @@ return [
                 'security' => false,
                 'stateless' => true,
             ],
+            'ext' => [
+                'pattern' => '^' . McpOAuthTestConfiguration::EXT_PATH_PREFIX,
+                'stateless' => true,
+                'provider' => 'user_by_id',
+                'entry_point' => McpOAuthTestConfiguration::EXT_AUTHENTICATOR_SERVICE_ID,
+                'custom_authenticators' => [McpOAuthTestConfiguration::EXT_AUTHENTICATOR_SERVICE_ID],
+            ],
             'main' => [
                 'stateless' => true,
                 'provider' => 'user_by_id',
@@ -74,6 +82,7 @@ return [
         // The entry point alone does not require a login, and the admin routes of a host sit behind such a rule.
         'access_control' => [
             ['path' => '^/mcp$', 'roles' => 'IS_AUTHENTICATED_FULLY'],
+            ['path' => '^' . McpOAuthTestConfiguration::EXT_PATH_PREFIX, 'roles' => 'IS_AUTHENTICATED_FULLY'],
             ['path' => '^/(token-api/)?mcp-oauth-', 'roles' => 'IS_AUTHENTICATED_FULLY'],
             ['path' => '^/(token-api/)?personal-access-token', 'roles' => 'IS_AUTHENTICATED_FULLY'],
         ],

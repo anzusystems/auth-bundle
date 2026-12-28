@@ -7,6 +7,7 @@ namespace AnzuSystems\AuthBundle\Domain\PersonalAccessToken\Manager;
 use AnzuSystems\AuthBundle\Entity\AbstractPersonalAccessToken;
 use AnzuSystems\CommonBundle\Domain\AbstractManager;
 use AnzuSystems\Contracts\AnzuApp;
+use DateTimeImmutable;
 
 final class PersonalAccessTokenManager extends AbstractManager
 {
@@ -42,6 +43,36 @@ final class PersonalAccessTokenManager extends AbstractManager
         $this->entityManager->refresh($personalAccessToken);
 
         return $revokedCount > 0;
+    }
+
+    /**
+     * @return bool false when the token was already replaced or revoked, so only one of two concurrent requests replaces it
+     */
+    public function replace(AbstractPersonalAccessToken $personalAccessToken, ?DateTimeImmutable $expiresAt, ?DateTimeImmutable $revokedAt): bool
+    {
+        $this->trackModification($personalAccessToken);
+        $replacedCount = (int) $this->entityManager->createQueryBuilder()
+            ->update($personalAccessToken::class, 'personalAccessToken')
+            ->set('personalAccessToken.replacedAt', ':replacedAt')
+            ->set('personalAccessToken.expiresAt', ':expiresAt')
+            ->set('personalAccessToken.revokedAt', ':revokedAt')
+            ->set('personalAccessToken.modifiedAt', ':modifiedAt')
+            ->set('personalAccessToken.modifiedBy', ':modifiedBy')
+            ->where('personalAccessToken.id = :id')
+            ->andWhere('personalAccessToken.replacedAt IS NULL')
+            ->andWhere('personalAccessToken.revokedAt IS NULL')
+            ->setParameter('replacedAt', AnzuApp::date())
+            ->setParameter('expiresAt', $expiresAt)
+            ->setParameter('revokedAt', $revokedAt)
+            ->setParameter('modifiedAt', $personalAccessToken->getModifiedAt())
+            ->setParameter('modifiedBy', $personalAccessToken->getModifiedBy())
+            ->setParameter('id', $personalAccessToken->getId())
+            ->getQuery()
+            ->execute()
+        ;
+        $this->entityManager->refresh($personalAccessToken);
+
+        return $replacedCount > 0;
     }
 
     public function updateTools(

@@ -17,7 +17,6 @@ use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Repository\ApiAlertRuleSettingRepository;
 use AnzuSystems\AuthBundle\Domain\ApiAlert\Resolver\ApiAlertConnectionResolver;
 use AnzuSystems\AuthBundle\Domain\McpConnection\Model\McpConnectionRevocation;
-use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogConnectionOperation;
 use AnzuSystems\Contracts\Entity\AnzuUser;
 use Doctrine\ORM\EntityManagerInterface;
@@ -29,7 +28,6 @@ final readonly class ApiAlertRevocationFacade
 {
     public const string LOG_MESSAGE_REVOCATION_RULE_FAILED = 'API alert revocation rule failed.';
     public const string LOG_MESSAGE_CLOSING_FAILED = 'Closing the API alerts of a revoked connection failed.';
-    private const ApiLogChannel CHANNEL = ApiLogChannel::Mcp;
 
     /**
      * @param class-string<AnzuUser> $userEntityClass
@@ -51,7 +49,7 @@ final readonly class ApiAlertRevocationFacade
 
     public function process(McpConnectionRevocation $revocation): void
     {
-        foreach ($this->ruleProvider->provideRevocationRules(self::CHANNEL) as $rule) {
+        foreach ($this->ruleProvider->provideRevocationRules($revocation->connection->channel) as $rule) {
             try {
                 $this->applyRevocationRule(rule: $rule, revocation: $revocation);
             } catch (Throwable $exception) {
@@ -84,12 +82,12 @@ final readonly class ApiAlertRevocationFacade
         }
         $config = $this->ruleConfigFactory->createFromSetting(
             rule: $rule,
-            setting: $this->settingRepository->findOneByChannelAndRule(self::CHANNEL, $rule::getCode()),
+            setting: $this->settingRepository->findOneByChannelAndRule($revocation->connection->channel, $rule::getCode()),
         );
         $connection = $this->connectionResolver->resolveConnection($revocation->connection)
             ?? throw new LogicException(sprintf('The revoked connection "%s" does not exist.', $revocation->connection->getKey()));
         $alert = $this->alertManager->create($this->alertFactory->createFromRevocationFinding(
-            channel: self::CHANNEL,
+            channel: $revocation->connection->channel,
             rule: $rule,
             config: $config,
             finding: ApiAlertFinding::createForRevocation($rule::getCode()),

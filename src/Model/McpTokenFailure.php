@@ -16,11 +16,16 @@ final readonly class McpTokenFailure
 {
     public const string LOG_MESSAGE = 'MCP token refused.';
 
+    /**
+     * @param array<string, string>|null $params the logged route parameters
+     */
     public function __construct(
         public McpTokenFailureReason $reason,
         public ?McpTokenKind $kind,
         public ?McpConnection $connection = null,
         public ?int $userId = null,
+        public ApiLogChannel $channel = ApiLogChannel::Mcp,
+        public ?array $params = null,
     ) {
     }
 
@@ -55,6 +60,17 @@ final readonly class McpTokenFailure
     }
 
     /**
+     * @param array<string, string>|null $params
+     */
+    public function withRequestContext(ApiLogChannel $channel, ?array $params): self
+    {
+        return clone ($this, [
+            'channel' => $channel,
+            'params' => $params,
+        ]);
+    }
+
+    /**
      * @return array{
      *     reason: string,
      *     tokenKind: string|null,
@@ -79,11 +95,12 @@ final readonly class McpTokenFailure
     public function toApiLogAuthFailure(): ApiLogAuthFailure
     {
         return new ApiLogAuthFailure(
-            channel: ApiLogChannel::Mcp,
+            channel: $this->connection->channel ?? $this->channel,
             failureReason: $this->reason->value,
             tokenKind: $this->kind?->value,
             connection: $this->connection,
             userId: $this->userId,
+            params: $this->params,
         );
     }
 

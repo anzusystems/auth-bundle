@@ -35,6 +35,7 @@ final readonly class ApiAlertRuleDtoFactory
             ),
             ownerNotify: $config->ownerNotify,
             ownerNotifyEditable: $definition->ownerNotify->isEditable(),
+            ownerNotifyDefault: $definition->ownerNotify->isOnByDefault(),
             autoDisconnect: $config->autoDisconnect,
             autoDisconnectEditable: $definition->autoDisconnect->isEditable(),
             counts: $counts,

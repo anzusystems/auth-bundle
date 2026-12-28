@@ -918,8 +918,8 @@ user agent family; so a connection that comes back after a break longer than `hi
 `learning_days`. Other connections of the same client count only through
 `countClientConnectionsByAsn()`. A window hour (`ApiAlertWindowHour`) also has `errors`, the number of its failed calls.
 The history is cached per connection in `history_cache_pool`; after each batch the
-engine renews the lock of the usage processing of common-bundle (`ApiUsageProcessLock::renew()`) and stops the channel
-when another process took it over.
+engine renews the lock of the usage processing of common-bundle (`ApiUsageProcessLock::renew()`) and stops the whole
+detection, the remaining channels too, when another process took it over.
 
 `ApiAlertConnectionActivity` also does the computations rules share:
 

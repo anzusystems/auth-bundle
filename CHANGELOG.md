@@ -41,7 +41,7 @@
 * BC change: `PersonalAccessTokenRepository::findAllActiveByUserId()` takes the channel as its second argument, and `ApiAlertWindowHour` has a new required argument `errors`.
 * `PersonalAccessTokenController` lists and revokes only tokens of the `mcp` channel.
 * Revocation rules of API alerts run in the channel of the revoked connection.
-* Before a revert to an older version revoke the tokens outside the `mcp` channel and delete the API alerts and rule settings with the channel `ext`. The older version accepts such a token in the MCP API, cannot read these rows and ignores `allowedIps`.
+* Before a revert to an older version revoke the tokens outside the `mcp` channel and the tokens with `allowedIps`: the older version accepts both in the MCP API from any address. After the revert delete the API alerts with the channel `ext`, the older version cannot load them.
 
 ## [8.0.0](https://github.com/anzusystems/auth-bundle/compare/7.1.1...8.0.0) (2026-12-16)
 

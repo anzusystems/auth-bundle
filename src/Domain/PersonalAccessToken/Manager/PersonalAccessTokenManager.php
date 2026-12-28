@@ -55,7 +55,7 @@ final class PersonalAccessTokenManager extends AbstractManager
     /**
      * @return bool false when the token was already replaced or revoked, so only one of two concurrent requests replaces it
      */
-    public function replace(AbstractPersonalAccessToken $personalAccessToken, ?DateTimeImmutable $expiresAt, ?DateTimeImmutable $revokedAt): bool
+    public function replace(AbstractPersonalAccessToken $personalAccessToken, DateTimeImmutable $expiresAt, ?DateTimeImmutable $revokedAt): bool
     {
         $this->trackModification($personalAccessToken);
         $replacedCount = (int) $this->entityManager->createQueryBuilder()

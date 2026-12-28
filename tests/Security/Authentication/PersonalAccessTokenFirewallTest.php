@@ -18,6 +18,7 @@ use AnzuSystems\AuthBundle\Tests\LogAssertionsTrait;
 use AnzuSystems\AuthBundle\Tests\McpOAuthTestTrait;
 use AnzuSystems\CommonBundle\Model\Enum\ApiLogChannel;
 use AnzuSystems\CommonBundle\Model\Enum\McpAuthMethod;
+use AnzuSystems\Contracts\AnzuApp;
 use DateTimeImmutable;
 use LogicException;
 use Monolog\Level;
@@ -202,13 +203,15 @@ final class PersonalAccessTokenFirewallTest extends AbstractControllerTestCase
         ];
     }
 
-    public function testExtTokenFromAnAllowedNetworkReachesTheExtApi(): void
+    public function testReplacedExtTokenFromAnAllowedNetworkReachesTheExtApi(): void
     {
         $token = $this->createToken(
             userId: UserFixtures::TOKEN_MANAGER_ID,
             channel: ApiLogChannel::Ext,
             allowedIps: [self::OTHER_CLIENT_IP, '127.0.0.0/8'],
         );
+        $token->personalAccessToken->setReplacedAt(AnzuApp::date());
+        $this->getEntityManager()->flush();
 
         $response = $this->requestEndpoint(token: $token->token, uri: self::EXT_URI);
 

@@ -11,6 +11,13 @@ use DateTimeImmutable;
 
 final class PersonalAccessTokenManager extends AbstractManager
 {
+    private const string ALIAS = 'personalAccessToken';
+    private const string FIELD_ID = self::ALIAS . '.id';
+    private const string FIELD_REVOKED_AT = self::ALIAS . '.revokedAt';
+    private const string FIELD_REPLACED_AT = self::ALIAS . '.replacedAt';
+    private const string FIELD_MODIFIED_AT = self::ALIAS . '.modifiedAt';
+    private const string FIELD_MODIFIED_BY = self::ALIAS . '.modifiedBy';
+
     public function create(AbstractPersonalAccessToken $personalAccessToken, bool $flush = true): AbstractPersonalAccessToken
     {
         $this->trackCreation($personalAccessToken);
@@ -27,12 +34,12 @@ final class PersonalAccessTokenManager extends AbstractManager
     {
         $this->trackModification($personalAccessToken);
         $revokedCount = (int) $this->entityManager->createQueryBuilder()
-            ->update($personalAccessToken::class, 'personalAccessToken')
-            ->set('personalAccessToken.revokedAt', ':revokedAt')
-            ->set('personalAccessToken.modifiedAt', ':modifiedAt')
-            ->set('personalAccessToken.modifiedBy', ':modifiedBy')
-            ->where('personalAccessToken.id = :id')
-            ->andWhere('personalAccessToken.revokedAt IS NULL')
+            ->update($personalAccessToken::class, self::ALIAS)
+            ->set(self::FIELD_REVOKED_AT, ':revokedAt')
+            ->set(self::FIELD_MODIFIED_AT, ':modifiedAt')
+            ->set(self::FIELD_MODIFIED_BY, ':modifiedBy')
+            ->where(self::FIELD_ID . ' = :id')
+            ->andWhere(self::FIELD_REVOKED_AT . ' IS NULL')
             ->setParameter('revokedAt', AnzuApp::date())
             ->setParameter('modifiedAt', $personalAccessToken->getModifiedAt())
             ->setParameter('modifiedBy', $personalAccessToken->getModifiedBy())
@@ -52,15 +59,15 @@ final class PersonalAccessTokenManager extends AbstractManager
     {
         $this->trackModification($personalAccessToken);
         $replacedCount = (int) $this->entityManager->createQueryBuilder()
-            ->update($personalAccessToken::class, 'personalAccessToken')
-            ->set('personalAccessToken.replacedAt', ':replacedAt')
-            ->set('personalAccessToken.expiresAt', ':expiresAt')
-            ->set('personalAccessToken.revokedAt', ':revokedAt')
-            ->set('personalAccessToken.modifiedAt', ':modifiedAt')
-            ->set('personalAccessToken.modifiedBy', ':modifiedBy')
-            ->where('personalAccessToken.id = :id')
-            ->andWhere('personalAccessToken.replacedAt IS NULL')
-            ->andWhere('personalAccessToken.revokedAt IS NULL')
+            ->update($personalAccessToken::class, self::ALIAS)
+            ->set(self::FIELD_REPLACED_AT, ':replacedAt')
+            ->set(self::ALIAS . '.expiresAt', ':expiresAt')
+            ->set(self::FIELD_REVOKED_AT, ':revokedAt')
+            ->set(self::FIELD_MODIFIED_AT, ':modifiedAt')
+            ->set(self::FIELD_MODIFIED_BY, ':modifiedBy')
+            ->where(self::FIELD_ID . ' = :id')
+            ->andWhere(self::FIELD_REPLACED_AT . ' IS NULL')
+            ->andWhere(self::FIELD_REVOKED_AT . ' IS NULL')
             ->setParameter('replacedAt', AnzuApp::date())
             ->setParameter('expiresAt', $expiresAt)
             ->setParameter('revokedAt', $revokedAt)

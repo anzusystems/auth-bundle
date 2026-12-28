@@ -75,14 +75,18 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
             if (empty($rules)) {
                 continue;
             }
-            $this->detectChannel(channel: $channel, rules: $rules, hours: $hours);
+            if (false === $this->detectChannel(channel: $channel, rules: $rules, hours: $hours)) {
+                return;
+            }
         }
     }
 
     /**
+     * False when the EntityManager closed or another process took over the lock.
+     *
      * @param list<ApiAlertWindowRuleInterface> $rules
      */
-    private function detectChannel(ApiLogChannel $channel, array $rules, ApiUsageProcessedHours $hours): void
+    private function detectChannel(ApiLogChannel $channel, array $rules, ApiUsageProcessedHours $hours): bool
     {
         $groups = $hours->groups->filter(
             static fn (ApiLogHourlyGroup $group): bool => $group->channel->is($channel) && $group->credential instanceof ApiLogCredential,
@@ -101,15 +105,17 @@ final readonly class ApiAlertDetectionFacade implements ApiUsageAnomalyDetectorI
                 historyOperations: $historyOperations,
             );
             if (false === $this->detectBatch(context: $context, rules: $rules, configs: $configs, connections: $connections)) {
-                return;
+                return false;
             }
             $this->alertManager->clear();
             if (false === $this->processLock->renew()) {
                 $this->logger->warning(self::LOG_MESSAGE_LOCK_LOST, ['channel' => $channel->value]);
 
-                return;
+                return false;
             }
         }
+
+        return true;
     }
 
     /**

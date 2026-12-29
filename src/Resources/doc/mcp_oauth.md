@@ -17,11 +17,9 @@ Requirements:
   (`rate_limiter`);
 * Redis ≥ 6.2 and phpredis ≥ 6 (`GETDEL`, `SET … KEEPTTL`).
 
-The server is the host of the MCP endpoint, so a client finds the resource and the issuer on one host. It is an own
-implementation, not `league/oauth2-server`, which lacks the `resource` parameter, loopback redirect ports, client ID
-metadata documents and the `iss` parameter. The tokens are opaque, not JWT. There is one scope, `mcp`: the lists
-`readTools`, `explicitReadTools` and `writeTools` stored on the connection narrow its tools, with the same meaning as on
-a [personal access token](personal_access_tokens.md).
+The server is the host of the MCP endpoint, so a client finds the resource and the issuer on one host. The tokens are
+opaque, not JWT. There is one scope, `mcp`: the lists `readTools`, `explicitReadTools` and `writeTools` stored on the
+connection narrow its tools, with the same meaning as on a [personal access token](personal_access_tokens.md).
 
 ## Entity
 

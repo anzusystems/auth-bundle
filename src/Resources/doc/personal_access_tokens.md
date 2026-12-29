@@ -38,11 +38,11 @@ anzu_systems_auth:
 
 `token_hash_key` is required: a secret of at least 64 characters (`openssl rand -hex 32`), the same for every process of
 the host. It hashes personal access tokens, MCP access and refresh tokens, and signs authorization codes, authorization
-requests and cached client metadata documents. The hash of a token is an HMAC-SHA256 of its kind, selector, user id and
-secret, so a copy of the database verifies no token. It is checked when a token is first created or verified, not when the
-container is built, so an env placeholder works. Change it only when it leaks: a new value invalidates every token of
-the new format, every MCP connection (each client connects again with a consent) and every authorization flow in
-progress. List the personal access tokens to issue again with
+requests and cached client metadata documents. The hash of a token of the new format is an HMAC-SHA256 of its kind,
+selector, user id and secret, so a copy of the database does not verify it without the key. The key is checked when a
+token is first created or verified, not when the container is built, so an env placeholder works. Change it only when it
+leaks: a new value invalidates every token of the new format, every MCP connection (each client connects again with a
+consent) and every authorization flow in progress. List the personal access tokens to issue again with
 `SELECT id, user_id, name, expires_at FROM personal_access_token WHERE selector IS NOT NULL AND revoked_at IS NULL;`,
 revoke each with `anzu:personal-access-token:revoke` and create it again.
 

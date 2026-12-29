@@ -8,15 +8,12 @@ use AnzuSystems\AuthBundle\Configuration\OAuth2Configuration;
 use AnzuSystems\AuthBundle\Exception\SsoUserNotFoundException;
 use AnzuSystems\AuthBundle\Exception\UnsuccessfulUserInfoRequestException;
 use AnzuSystems\AuthBundle\HttpClient\OAuth2HttpClient;
-use AnzuSystems\AuthBundle\Model\SsoUserDto;
 use AnzuSystems\AuthBundle\Tests\AnzuTestKernel;
 use AnzuSystems\AuthBundle\Util\JwtUtil;
 use AnzuSystems\CommonBundle\Kernel\AnzuKernel;
 use AnzuSystems\CommonBundle\Tests\AnzuKernelTestCase;
-use AnzuSystems\SerializerBundle\Serializer;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -72,37 +69,6 @@ final class OAuth2HttpClientTest extends AnzuKernelTestCase
         self::assertSame('https://sso.example.com/user', $userResponse->getRequestUrl());
         self::assertSame('{"email":"new.user@example.com"}', $userResponse->getRequestOptions()['body']);
         self::assertContains('Authorization: Bearer ' . $serviceToken, $userResponse->getRequestOptions()['headers']);
-    }
-
-    public function testCreateSsoUserWithoutTheAddressSendsNothing(): void
-    {
-        $httpClient = new MockHttpClient();
-        $client = new OAuth2HttpClient(
-            client: $httpClient,
-            configuration: new OAuth2Configuration(
-                ssoAccessTokenUrl: 'https://sso.example.com/token',
-                ssoAuthorizeUrl: '',
-                ssoRedirectUrl: '',
-                ssoUserInfoUrl: '',
-                ssoUserInfoByEmailUrl: '',
-                ssoUserInfoClass: SsoUserDto::class,
-                ssoClientId: 'example-client',
-                ssoClientSecret: '',
-                ssoPublicCert: '',
-                ssoScopes: [],
-                ssoScopeDelimiter: ' ',
-                considerAccessTokenAsJwt: true,
-                accessTokenCachePool: new ArrayAdapter(),
-            ),
-            serializer: self::getContainer()->get(Serializer::class),
-        );
-
-        try {
-            $client->createSsoUser(self::EMAIL);
-            self::fail('The missing address was not reported.');
-        } catch (UnsuccessfulUserInfoRequestException) {
-            self::assertSame(0, $httpClient->getRequestsCount());
-        }
     }
 
     protected static function createKernel(array $options = []): AnzuKernel

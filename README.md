@@ -280,7 +280,10 @@ creates only `mcp` tokens; the other commands work with the tokens of every chan
 
 `allowedIps` limits a token to at most `AbstractPersonalAccessToken::ALLOWED_IPS_MAX` (20) IPv4 or IPv6 addresses and CIDR
 ranges; an empty list allows every address. An invalid or empty item fails the validation on its index, such as
-`allowedIps[1]`. The address comes from `Request::getClientIp()`, so configure the trusted proxies of the host.
+`allowedIps[1]`. The address comes from `Request::getClientIp()`, so configure the trusted proxies of the host. A kernel that
+extends `AnzuKernel` of common-bundle also trusts the address in the request header `X-LoadBalancer-IP`: when a client can
+reach the application without the proxy that overwrites this header, remove the header in `handle()` of the kernel before
+the parent call, otherwise the client can forge its address.
 
 A token of another channel is refused with the reason `channelMismatch` and another address with `ipNotAllowed`, both
 only after the secret is verified. The answer is the same 401 as for every other refused token.

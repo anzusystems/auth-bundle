@@ -43,9 +43,10 @@ selector, user id and secret, so a copy of the database does not verify it witho
 token is first created or verified, not when the container is built, so an env placeholder works. Change it only when it
 leaks: a new value invalidates every token of the new format, every MCP connection (each client connects again with a
 consent) and every authorization flow in progress. List the personal access tokens to issue again with
-`SELECT id, user_id, channel, name, allowed_ips, expires_at FROM personal_access_token WHERE selector IS NOT NULL AND revoked_at IS NULL AND replaced_at IS NULL AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP());`.
+`SELECT id, user_id, channel, name, allowed_ips, expires_at, read_tools, explicit_read_tools, write_tools FROM personal_access_token WHERE selector IS NOT NULL AND revoked_at IS NULL AND replaced_at IS NULL AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP());`.
 Revoke each token of the `mcp` channel without `allowed_ips` with `anzu:personal-access-token:revoke` and create it
-again. The command creates only `mcp` tokens without `allowedIps`, so do not revoke a token of another channel or with
+again with the same tools: without `--read-tool` or `--no-read-tools` the new token gets every read tool its user may use.
+The command creates only `mcp` tokens without `allowedIps`, so do not revoke a token of another channel or with
 `allowed_ips`: replace it with `PersonalAccessTokenFacade::regenerate()` and 0 grace days, which refuses a token that is
 already revoked.
 
@@ -203,7 +204,9 @@ ranges; an empty list allows every address. An invalid or empty item fails the v
 extends `AnzuKernel` of common-bundle also trusts the address in the request header `X-LoadBalancer-IP`: when a client can
 reach the application without the proxy that overwrites this header, remove the header in `handle()` of the kernel before
 the parent call, otherwise the client can forge its address. The addresses of the proxy must then be in the configured trusted
-proxies: without the header `getClientIp()` returns the address of an unlisted proxy instead of the client.
+proxies: without the header `getClientIp()` returns the address of an unlisted proxy instead of the client. List only the
+addresses of the proxy, not `REMOTE_ADDR` or a range that such a client can call from: the client would then be a trusted
+proxy itself and could forge its address in `X-Forwarded-For`.
 
 A token of another channel is refused with the reason `channelMismatch` and another address with `ipNotAllowed`, both
 only after the secret is verified. The answer is the same 401 as for every other refused token.

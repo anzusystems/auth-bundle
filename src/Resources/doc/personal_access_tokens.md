@@ -43,10 +43,11 @@ selector, user id and secret, so a copy of the database does not verify it witho
 token is first created or verified, not when the container is built, so an env placeholder works. Change it only when it
 leaks: a new value invalidates every token of the new format, every MCP connection (each client connects again with a
 consent) and every authorization flow in progress. List the personal access tokens to issue again with
-`SELECT id, user_id, channel, name, allowed_ips, expires_at FROM personal_access_token WHERE selector IS NOT NULL AND revoked_at IS NULL AND replaced_at IS NULL;`.
-Revoke each token of the `mcp` channel with `anzu:personal-access-token:revoke` and create it again. The command creates only
-`mcp` tokens without `allowedIps`, so do not revoke a token of another channel or with `allowed_ips`: replace it with
-`PersonalAccessTokenFacade::regenerate()` and 0 grace days, which refuses a token that is already revoked.
+`SELECT id, user_id, channel, name, allowed_ips, expires_at FROM personal_access_token WHERE selector IS NOT NULL AND revoked_at IS NULL AND replaced_at IS NULL AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP());`.
+Revoke each token of the `mcp` channel without `allowed_ips` with `anzu:personal-access-token:revoke` and create it
+again. The command creates only `mcp` tokens without `allowedIps`, so do not revoke a token of another channel or with
+`allowed_ips`: replace it with `PersonalAccessTokenFacade::regenerate()` and 0 grace days, which refuses a token that is
+already revoked.
 
 `token_format: old` issues tokens as 7.x did (SHA-256, MCP access tokens in Redis, personal access tokens without a
 selector) and reads both formats. `new` issues the new format, keeps the MCP access token on its connection in the

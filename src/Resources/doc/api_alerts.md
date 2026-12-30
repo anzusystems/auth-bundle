@@ -2,7 +2,7 @@ API alerts
 ==========
 
 Opt-in alert engine over the hourly API usage summary of common-bundle (`api_alert`). Rules of the host application
-read the recent activity of every MCP connection, and the engine turns their findings into alerts, notifies the owner
+read the recent activity of every connection of their channel, and the engine turns their findings into alerts, notifies the owner
 and can revoke the connection.
 
 Requirements:

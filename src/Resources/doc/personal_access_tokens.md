@@ -43,8 +43,10 @@ selector, user id and secret, so a copy of the database does not verify it witho
 token is first created or verified, not when the container is built, so an env placeholder works. Change it only when it
 leaks: a new value invalidates every token of the new format, every MCP connection (each client connects again with a
 consent) and every authorization flow in progress. List the personal access tokens to issue again with
-`SELECT id, user_id, name, expires_at FROM personal_access_token WHERE selector IS NOT NULL AND revoked_at IS NULL;`,
-revoke each with `anzu:personal-access-token:revoke` and create it again.
+`SELECT id, user_id, channel, name, allowed_ips, expires_at FROM personal_access_token WHERE selector IS NOT NULL AND revoked_at IS NULL AND replaced_at IS NULL;`.
+Revoke each token of the `mcp` channel with `anzu:personal-access-token:revoke` and create it again. The command creates only
+`mcp` tokens without `allowedIps`, so do not revoke a token of another channel or with `allowed_ips`: replace it with
+`PersonalAccessTokenFacade::regenerate()` and 0 grace days, which refuses a token that is already revoked.
 
 `token_format: old` issues tokens as 7.x did (SHA-256, MCP access tokens in Redis, personal access tokens without a
 selector) and reads both formats. `new` issues the new format, keeps the MCP access token on its connection in the
@@ -199,7 +201,8 @@ ranges; an empty list allows every address. An invalid or empty item fails the v
 `allowedIps[1]`. The address comes from `Request::getClientIp()`, so configure the trusted proxies of the host. A kernel that
 extends `AnzuKernel` of common-bundle also trusts the address in the request header `X-LoadBalancer-IP`: when a client can
 reach the application without the proxy that overwrites this header, remove the header in `handle()` of the kernel before
-the parent call, otherwise the client can forge its address.
+the parent call, otherwise the client can forge its address. The addresses of the proxy must then be in the configured trusted
+proxies: without the header `getClientIp()` returns the address of an unlisted proxy instead of the client.
 
 A token of another channel is refused with the reason `channelMismatch` and another address with `ipNotAllowed`, both
 only after the secret is verified. The answer is the same 401 as for every other refused token.
@@ -220,4 +223,5 @@ already replaced, also by a concurrent request, and stores no new token then. `$
 token, because the replacement of an active one adds none (`ActiveLimit`).
 
 The new token is validated like in `create()`, so a token with a tool that is no longer registered fails with a
-`ValidationException` and stays as it was. Change its tools with `updateTools()` first.
+`ValidationException` and stays as it was. Change its tools with `updateTools()` first. That method refuses an expired token,
+so create a new token instead of such an expired one.
